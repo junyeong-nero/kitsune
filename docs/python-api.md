@@ -95,6 +95,9 @@ result = tab.snapshot()
   page and run only the remaining work, never replay the script. An approval stop names a
   `recovery_tool` for `browser_tools_call`. A tool [you require approval for](your-tabs.md#tools-that-need-your-approval)
   pauses the script instead, without counting against the deadline.
+- A failure's `hint`, in `failed_operation` or a caught `KitsuneError`, names `tab.snapshot()`
+  and `tab.wait_for(target=...)` where a direct tool's names `browser_snapshot` and
+  `browser_wait_for` (#685).
 - A ref dies when an action loads another document, even a reload of the same URL. Links and
   fields are followed: when the tab is your client's own and its new page lists exactly one link
   with the same name and the same destination, or (#616) is back at the URL the ref's snapshot

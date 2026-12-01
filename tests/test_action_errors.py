@@ -204,7 +204,8 @@ class McpErrorResultTests(unittest.TestCase):
                            "currentRef": "s2e3", "tabId": 7, "url": "https://example.com/é",
                            "status": "complete"}}
         missing = {"error": "Element not found", "code": "not_found", "retryable": True,
-                   "hint": "No element matches; take a new browser_snapshot."}
+                   "hint": "No element matches; take a new browser_snapshot, or browser_wait_for the element if "
+                           "the page is still updating."}
         for name, arguments, reply in (("browser_click", {"target": "e1"}, stale),
                                        ("browser_type", {"target": "e1", "text": "hi"}, stale),
                                        ("browser_snapshot", {"target": "e1"}, stale),

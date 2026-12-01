@@ -548,6 +548,31 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
                     self.assertEqual(self.field_value(tab_id), "")
         self.run_scenario(run)
 
+    def test_a_not_found_in_a_script_names_the_tabs_methods_and_a_direct_call_the_tools(self):
+        # #685: the code-first surface publishes neither browser_snapshot nor browser_wait_for.
+        scripted = "take a new tab.snapshot(), or tab.wait_for(target=...) if the page is still updating"
+        direct = "take a new browser_snapshot, or browser_wait_for the element if the page is still updating"
+
+        async def run(session, tab_id):
+            stopped = await session.call_tool("browser_run_python", {"code": "tab.click('#missing')"})
+            failed = json.loads(stopped.content[0].text)["failed_operation"]
+            self.assertEqual(failed["code"], "not_found")
+            self.assertIn(scripted, failed["hint"])
+            self.assertNotIn("browser_", failed["hint"])
+            caught = await session.call_tool("browser_run_python", {
+                "code": "try:\n    tab.snapshot(target='#missing')\nexcept KitsuneError as error:\n"
+                        "    result = [error.code, error.hint]"})
+            code, hint = json.loads(caught.content[0].text)["result"]
+            self.assertEqual(code, "not_found")
+            self.assertIn(scripted, hint)
+            clicked = await session.call_tool("browser_tools_call", {
+                "name": "browser_click", "arguments": {"target": "#missing"}})
+            self.assertTrue(clicked.isError, clicked)
+            failed = json.loads(clicked.content[0].text)
+            self.assertEqual(failed["code"], "not_found")
+            self.assertIn(direct, failed["hint"])
+        self.run_scenario(run)
+
     def test_a_direct_tool_does_not_follow_a_field_ref(self):
         async def run(session, tab_id):
             read = await session.call_tool("browser_run_python", {

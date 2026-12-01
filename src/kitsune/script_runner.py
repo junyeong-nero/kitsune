@@ -112,14 +112,27 @@ OTHER_DOCUMENT_REF_HINT = (
     "new refs in the navigating action's r['snapshot'] or a new tab.snapshot().")
 
 
-def _stale_ref_hint(reply):
-    """A stale_ref reply's hint in a script's terms."""
+# The extension and the bridge word failure hints for the direct tools, which the code-first surface
+# does not publish; a script's failures name the tab's methods and arguments (#573, #685). In order.
+SCRIPT_HINT_FORMS = (
+    ("browser_wait_for the element", "tab.wait_for(target=...)"),
+    ("browser_wait_for", "tab.wait_for"),
+    ("browser_snapshot", "tab.snapshot()"),
+    ("first: true", "first=True"),
+)
+
+
+def _script_hint(reply):
+    """A failed reply's hint in a script's terms, None when it has none."""
     state = reply.get("state")
-    if isinstance(state, dict) and state.get("reason") == "other_document":
+    if reply.get("code") == "stale_ref" and isinstance(state, dict) and state.get("reason") == "other_document":
         return OTHER_DOCUMENT_REF_HINT
     hint = reply.get("hint")
-    return (hint.replace("browser_snapshot", "tab.snapshot()") if isinstance(hint, str)
-            else "Take a new tab.snapshot() and use its refs.")
+    if not isinstance(hint, str):
+        return "Take a new tab.snapshot() and use its refs." if reply.get("code") == "stale_ref" else None
+    for direct, script in SCRIPT_HINT_FORMS:
+        hint = hint.replace(direct, script)
+    return hint
 
 
 NOTHING_WRITTEN_HINT = "Nothing was written: every operation was a read or a navigation. Fix the script and run it again."
@@ -373,8 +386,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
                         dialogs.extend({"operation": len(operations) - 1, **d} for d in shown)
                         if "dialog_hint" in reply:
                             reply["dialog_hint"] = DIALOG_HINT
-                    if failed(reply) and reply.get("code") == "stale_ref":
-                        reply["hint"] = _stale_ref_hint(reply)
+                    if failed(reply) and (hint := _script_hint(reply)) is not None:
+                        reply["hint"] = hint
                     delivered = reply if failed(reply) and _catchable(route, body, reply) else None
                     if failed(reply) and delivered is None:
                         if reply.get("code") == "needs_user":
@@ -383,9 +396,6 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
                             reply["hint"] = ("Use browser_tools_call(name=recovery_tool) to inspect the direct tool, "
                                              "then execute only the held operation with arguments for approval/help. "
                                              "Earlier script operations remain done; never replay them.")
-                        elif reply.get("code") == "ambiguous_target" and isinstance(reply.get("hint"), str):
-                            # The extension words its hint for the JSON tools; a script passes first=True (#573).
-                            reply["hint"] = reply["hint"].replace("first: true", "first=True")
                         raise operation_failed(reply)
                     await send({"reply": reply, "seconds_left": max(0, deadline - time.monotonic())})
                 else:
