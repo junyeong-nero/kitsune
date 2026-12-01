@@ -143,7 +143,7 @@ const rowLines = snapshot => snapshot.split('\n').filter(line => line.includes('
   const [, omitted, scopeRef] = page.snapshot.match(MARKER);
   assert.equal(omitted, '7');
   assert.doesNotMatch(page.snapshot, /마이크/);
-  assert.match(page.snapshot, /- button "1" \[ref=e\d+\]/, 'the marker is followed by the rest of the page');
+  assert.match(page.snapshot, /- button "1" \[ref=e\d+\]$/m, 'the marker is followed by the rest of the page');
 
   // 2. browser_find reads the snapshot without collapse: 마이크 has refs that actions take.
   const found = await send('getSnapshot', { collapse: false });

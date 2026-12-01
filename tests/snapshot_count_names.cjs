@@ -31,8 +31,9 @@ class Element {
 const h = (tagName, attrs, ...nodes) => new Element(tagName, attrs, nodes);
 
 (async () => {
-  const counted = ['6', '1,204', '3.4K', '12m', '+1', '•', '×', '★★★★☆'];
-  const worded = ['Follow @citydesk', '팔로우', 'K', '3.4 Kilo', '6 replies'];
+  const counted = ['6', '1,204', '3.4K', '1k', '+1', '•', '×', '★★★★☆'];
+  // A time ("12m", "5h", "2d") or ordinal is worded: only K, M, B or k is a count's suffix.
+  const worded = ['Follow @citydesk', '팔로우', 'K', '3.4 Kilo', '6 replies', '12m', '5h', '2d', '1st'];
   const main = h('MAIN', {},
     // The issue's reproduction.
     h('BUTTON', { 'data-testid': 'retweet-post-t1' }, h('svg', {}), h('SPAN', {}, '6')),

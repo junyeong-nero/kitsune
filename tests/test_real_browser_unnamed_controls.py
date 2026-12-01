@@ -37,7 +37,8 @@ SELECTORS_PAGE = """<!doctype html><meta charset="utf-8"><title>x-lite</title>
 <form action="/follow/u2" method=post><button><svg></svg></button><button><svg></svg></button></form>
 <button data-testid="share-post"><svg></svg></button><button data-testid="share-post"><svg></svg></button>
 <input data-test="search-box">"""
-# #684: the issue's reproduction, a worded name and a count without a test id or form.
+# #684: the issue's reproduction, a worded name, a count without a test id or form, a count link
+# and a count with only an icon.
 COUNTS_PAGE = """<!doctype html><meta charset="utf-8"><title>x-lite</title>
 <button data-testid="retweet-post-t1"><svg width="8" height="8"></svg><span>6</span></button>
 <form action="/like/t1" method="post"><button data-testid="like-post-t1"><svg width="8" height="8"></svg><span>47</span></button></form>
@@ -45,7 +46,9 @@ COUNTS_PAGE = """<!doctype html><meta charset="utf-8"><title>x-lite</title>
 <button data-testid="follow-citydesk">Follow @citydesk</button>
 <button data-testid="follow-ko">팔로우</button>
 <button data-testid="views-post-t1"><svg width="8" height="8"></svg><span>3.4K</span></button>
-<button>1,204</button>"""
+<button>1,204</button>
+<a href="/t/1/replies" data-testid="reply-count-t1">14</a>
+<button><svg width="8" height="8"><use href="#icon-share"></use></svg><span>3</span></button>"""
 
 
 class XLiteSite:
@@ -132,10 +135,10 @@ class RealBrowserUnnamedControlTests(harness.RealBrowserTestCase):
         self.assert_ok(self.call("/api/click", {"tabId": tab, "ref": ref}))
         self.assertEqual(self.site.take_posts(1), ["/bookmark/t835"])
 
-    def test_a_control_named_only_by_a_count_carries_its_form_action_or_testid(self):
+    def test_a_control_named_only_by_a_count_carries_its_form_action_testid_or_icon(self):
         tab = self.open_tab(self.site.origin + "/counts")
         snapshot = self.call("/api/snapshot", {"tabId": tab, "text": False})["snapshot"]
-        lines = [line.strip() for line in snapshot.splitlines() if line.strip().startswith("- button")]
+        lines = [line.strip() for line in snapshot.splitlines() if line.strip().startswith(("- button", "- link"))]
         self.assertEqual([re.sub(r" \[ref=\w+\]", "", line) for line in lines], [
             '- button "6" [testid="retweet-post-t1"]',
             # The form action comes first, as on an unnamed control.
@@ -146,6 +149,8 @@ class RealBrowserUnnamedControlTests(harness.RealBrowserTestCase):
             '- button "팔로우"',
             '- button "3.4K" [testid="views-post-t1"]',
             '- button "1,204"',
+            '- link "14" [testid="reply-count-t1"]',
+            '- button "3" [icon="icon-share"]',
         ], snapshot)
 
     def test_a_selector_reading_action_or_testid_as_an_attribute_names_the_working_one(self):
