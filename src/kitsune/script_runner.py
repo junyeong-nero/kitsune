@@ -7,6 +7,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -115,6 +116,10 @@ OTHER_DOCUMENT_REF_HINT = (
 # The extension and the bridge word failure hints for the direct tools, which the code-first surface
 # does not publish; a script's failures name the tab's methods and arguments (#573, #685). In order.
 SCRIPT_HINT_FORMS = (
+    # A target naming a tab (content.js tabTargetError).
+    ("Use browser_tabs action=list, then action=select with an index from that list; then call browser_snapshot. "
+     "Do not guess an index from this target. Python browser.tab(id) instead takes an actual ID from browser.tabs().",
+     "Use browser.tab(id).snapshot() with an ID from browser.tabs(); do not guess one from this target."),
     ("browser_wait_for the element", "tab.wait_for(target=...)"),
     ("browser_wait_for", "tab.wait_for"),
     ("browser_snapshot", "tab.snapshot()"),
@@ -130,6 +135,8 @@ def _script_hint(reply):
     hint = reply.get("hint")
     if not isinstance(hint, str):
         return "Take a new tab.snapshot() and use its refs." if reply.get("code") == "stale_ref" else None
+    # The bridge's outcome_not_observed names the tab an action opened (#87).
+    hint = re.sub(r"browser_snapshot tab_id=(\d+)", r"browser.tab(\1).snapshot()", hint)
     for direct, script in SCRIPT_HINT_FORMS:
         hint = hint.replace(direct, script)
     return hint

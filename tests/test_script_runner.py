@@ -583,6 +583,10 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["result"][:2], ["not_found", scripted])
         self.assertNotIn("browser_", result["result"][2])
         # The bridge's timeouts and the extension's ambiguous_target and navigating hints too.
+        tab_target = ("Use browser_tabs action=list, then action=select with an index from that list; then call "
+                      "browser_snapshot. Do not guess an index from this target. Python browser.tab(id) instead "
+                      "takes an actual ID from browser.tabs().")
+        self.assertIn(tab_target, content.replace("' +\n      '", ""))
         cases = [("tab.wait_for(text='Booked', timeout=100)", "/api/wait-for-text",
                   {"ok": False, "error": "Timed out after 100ms", "code": "timeout", "retryable": True,
                    "hint": "The condition did not hold in time. Take a browser_snapshot to see what the page shows; "
@@ -605,7 +609,19 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                   {"error": "The tab is loading", "code": "navigating", "retryable": True,
                    "hint": "The tab is loading a new document; wait for it with browser_wait_for, then take a new "
                            "browser_snapshot."},
-                  "The tab is loading a new document; wait for it with tab.wait_for, then take a new tab.snapshot().")]
+                  "The tab is loading a new document; wait for it with tab.wait_for, then take a new tab.snapshot()."),
+                 # The bridge names the tab the action opened: a script reads it with browser.tab(id).
+                 ("tab.click('#book')", "/api/click",
+                  {"ok": False, "error": "Expected outcome not observed within 30ms", "code": "outcome_not_observed",
+                   "retryable": False, "opened_tabs": [{"tabId": 4, "url": "http://127.0.0.1:8000/ok2"}],
+                   "hint": "The command was dispatched and opened tab 4, where the outcome may have happened; "
+                           "inspect it with browser_snapshot tab_id=4 instead of repeating the action."},
+                  "The command was dispatched and opened tab 4, where the outcome may have happened; "
+                  "inspect it with browser.tab(4).snapshot() instead of repeating the action."),
+                 ("tab.click('tab 3')", "/api/click",
+                  {"error": "Unsupported selector: tab 3", "code": "unsupported_selector", "retryable": False,
+                   "hint": tab_target},
+                  "Use browser.tab(id).snapshot() with an ID from browser.tabs(); do not guess one from this target.")]
         for call, route, failure, hint in cases:
             with self.subTest(code=failure["code"], call=call):
                 result = await script_runner.run_python(call, Client({route: failure}), tab_id=7)
