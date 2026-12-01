@@ -140,7 +140,12 @@ method-specific recovery hint. See the [method matrix](python-api.md#selector-co
 Images, `<area>` and `<svg>` graphics are named as snapshots name images: by
 `aria-labelledby`, `aria-label`, `alt` (an `<svg>`'s `<title>`), then `title` unless
 `alt=""`. `<input type=image>` is a `button` named by its `alt`. Text and names are read
-redacted, so masked text and sensitive values never match. Write actions stay
+redacted, so masked text and sensitive values never match. As in a browser's accessible
+name, the text of a child that is not inline by computed display (a block, flex or grid
+item, table cell or list item) and a `<br>` are separated by a space:
+`<button><div>Chicago</div><div>$128</div></button>` is `button "Chicago $128"` in
+snapshots, `role=` and `text=`, while `<span>All Items</span><span>8</span>` stays
+`"All Items8"`. `browser_find` shows and matches the same text. Write actions stay
 [strict](#strict-selectors) for every form. Anything else (other engines such as `id=`
 or `data-testid=`, `:near()` and other layout pseudo-classes, Playwright pseudo-classes
 inside `:has()`, a ref after the start of a chain, invalid CSS, XPath or regex) fails
