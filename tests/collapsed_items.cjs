@@ -23,6 +23,7 @@ class Element {
   removeAttribute(key) { delete this.attrs[key]; }
   matches() { return false; }
   closest() { return null; }
+  querySelector() { return null; }
   focus() { this.focused = true; }
   scrollIntoView() {}
   dispatchEvent(event) { this.onEvent?.(event); return true; }

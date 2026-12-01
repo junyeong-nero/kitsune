@@ -1458,6 +1458,9 @@
         (use?.getAttribute('href') || use?.getAttribute('xlink:href') || '').split('#')[1]);
       return icon ? `icon=${JSON.stringify(icon)}` : null;
     }
+    // A name that says nothing about what its control does (#684), such as a count: it has no
+    // letter, but for a count's K, M or B suffix ("6", "1,204", "3.4K", "+1", "•", "×").
+    const letterlessName = name => !/\p{L}/u.test(name.replace(/(\d)[KMB]$/i, '$1'));
     // The last entry under each parent entry, for a link's previous sibling line.
     const lastChild = new Map();
     function append(entry) {
@@ -1521,7 +1524,8 @@
         ref = full ? elementRefs.get(el) || `s${refGeneration}e${refCounter++}` : null;
         const name = shownPopup ? popupName(el) : nameOf(el, interactive || el === target);
         const states = [];
-        const identity = !name && interactive && !media ? unnamedControlIdentity(el) : null;
+        const identity = (!name || letterlessName(name)) && interactive && !media
+          ? unnamedControlIdentity(el) : null;
         if (identity) states.push(identity);
         if (role === 'heading') states.push(`level=${el.getAttribute('aria-level') || el.tagName.slice(1)}`);
         // A date/time/color input reads as a textbox; say which, with its bounds (#614).

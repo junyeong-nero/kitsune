@@ -2756,7 +2756,10 @@ from its unnamed neighbors (#632), the first that exists: a submit control's for
 never its query or fragment (`button "" [ref=e263] [action="/bookmark/t835"]`);
 its `data-testid` or `data-test` (`[testid="bookmark-post-t836"]`); or its icon,
 an inner `<svg>`'s `<title>` or the id after `#` in a `<use href>` (`[icon="icon-repost"]`).
-Named controls and sensitive fields have none. These states are not attributes of the control:
+A control named only by a count or symbol, a name with no letter but a count's `K`, `M` or `B`
+suffix (`"6"`, `"1,204"`, `"3.4K"`, `"+1"`, `"×"`), carries it too (#684):
+`button "6" [ref=e12] [testid="retweet-post-t1"]`. Controls with a worded name, in any script
+(`"Follow @citydesk"`, `"팔로우"`), and sensitive fields have none. These states are not attributes of the control:
 select by `form[action="/bookmark/t835"] button` or `[data-testid="bookmark-post-t836"]`. A
 selector that reads one as an attribute and matches nothing still names the element it means
 when exactly one is (#670): `button[action="/bookmark/t835"]` the one submit control matching the
