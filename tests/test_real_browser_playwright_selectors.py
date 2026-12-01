@@ -183,6 +183,11 @@ class RealBrowserPlaywrightSelectorTests(harness.RealBrowserTestCase):
         self.assertEqual(query["items"], [{"tag": "button", "id": "p2"}])
         # A ref is not a query handle; it is reported instead of matching nothing (#691).
         self.assert_error(self.call("/api/query", {"tabId": tab, "selector": ref}), "unsupported_selector", False)
+        # Nor is it an attribute, as snapshots print it (#691).
+        for selector in (f"[ref={ref}]", f"button[ref='{ref}']"):
+            rejected = self.call("/api/click", {"tabId": tab, "selector": selector, "includeSnapshot": False})
+            self.assert_error(rejected, "unsupported_selector", False)
+            self.assertIn(f"use the ref on its own, {ref}", rejected["error"])
         for path, method in (("/api/query", "tab.query"), ("/api/wait-for-element", "tab.wait_for")):
             for selector in [*extended, 'button:has-text("2")', "#p2 >> nth=0"]:
                 rejected = self.call(path, {"tabId": tab, "selector": selector, "timeout": 100})

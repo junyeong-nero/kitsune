@@ -468,6 +468,9 @@ async function testUnsupportedSyntaxIsNotRetryable() {
     'tab=x': /tab= selector engine/,
     '저장': /not an element name/,
     'e12 > button': /not an element name/,
+    // #691: snapshots print [ref=e12], but a ref is not an attribute.
+    '[ref=e12]': /\[ref=e12\] is not an attribute; .*use the ref on its own, e12/,
+    'button[ref="s1e2"]': /\[ref=s1e2\] is not an attribute/,
     'div[': /not valid CSS/,
   };
   for (const [selector, reason] of Object.entries(selectors)) {
@@ -898,6 +901,13 @@ async function testPlainCssIsUnchanged() {
   // One rendered match among hidden ones is the target, for CSS too.
   assert.equal((await send({ action: 'click', selector: 'option, #p1' })).ok, true);
   assert.deepEqual(clicks([dom.nativeOption, ...dom.pages]), [0, 1, 1, 0]);
+  // A page's own ref attribute still matches (#691 refuses [ref=e12] only when it matches nothing).
+  const own = page();
+  own.pages[2].setAttribute('ref', 'e12');
+  const sendOwn = load(own);
+  assert.equal((await sendOwn({ action: 'click', selector: '[ref=e12]' })).ok, true);
+  assert.equal((await sendOwn({ action: 'click', selector: 'button[ref="e12"]' })).ok, true);
+  assert.deepEqual(clicks(own.pages), [0, 0, 2]);
 }
 
 async function testEquivalentMatchesAreOneTarget() {

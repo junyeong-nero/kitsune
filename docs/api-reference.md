@@ -117,8 +117,8 @@ resolve a target with one shared resolver. It accepts a ref, CSS (including shad
 trees), and this subset of Playwright's selectors; it is not Playwright's engine.
 This is **not** the contract of every read: `tab.query(...)` accepts native CSS in the current
 document only (no refs or extended forms), while `tab.wait_for(target=...)` accepts native CSS
-or a ref, but not extended forms. Invalid CSS there returns `unsupported_selector` with a
-method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
+or a ref, but not extended forms. Invalid CSS there, and a ref passed to `query`, returns
+`unsupported_selector` with a method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
 
 
 | Form | Matches |
@@ -150,7 +150,8 @@ snapshots, `role=` and `text=`, while `<span>All Items</span><span>8</span>` sta
 or `data-testid=`, `:near()` and other layout pseudo-classes, Playwright pseudo-classes
 inside `:has()`, a ref after the start of a chain, invalid CSS, XPath or regex) fails
 with `unsupported_selector` (not retryable) before anything is dispatched. A valid
-selector that matches nothing is `not_found`, for scoped snapshots too.
+selector that matches nothing is `not_found`, for scoped snapshots too, unless it uses a ref
+as CSS (`e12 > button`, or `[ref=e12]` as snapshots print it): that is `unsupported_selector`.
 
 Regular expressions and XPath run on the page's main thread, as in Playwright, and are
 not capped: a pathological pattern (such as `text=/(a+)+$/` on long text) can block the
