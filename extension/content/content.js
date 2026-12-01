@@ -5061,13 +5061,16 @@
   function queryElements(selector, fields, limit, full = false) {
     if (!selector) return { error: 'queryElements requires selector' };
     if (valueSelectorBlocked(selector)) return { error: VALUE_SELECTOR_ERROR };
+    const notCss = () => unsupportedSelector(selector,
+      'query accepts native CSS only, not refs or Playwright selector forms',
+      'Use tab.query("#id", fields=["text"], limit=20) with CSS. For text matching, filter a scoped ' +
+      'snapshot or bounded query in Python; query does not resolve :has-text, text=/role= or snapshot refs.');
     let nodes;
     try { nodes = document.querySelectorAll(selector); } catch (e) {
-      return errorResult(e?.name === 'SyntaxError' ? unsupportedSelector(selector,
-        'query accepts native CSS only, not refs or Playwright selector forms',
-        'Use tab.query("#id", fields=["text"], limit=20) with CSS. For text matching, filter a scoped ' +
-        'snapshot or bounded query in Python; query does not resolve :has-text, text=/role= or snapshot refs.') : e);
+      return errorResult(e?.name === 'SyntaxError' ? notCss() : e);
     }
+    // A snapshot ref (e12) parses as a type selector no element has (#691): say so, not [].
+    if (!nodes.length && impossibleTypeSelector(selector)) return errorResult(notCss());
     const cap = Math.min(limit || QUERY_LIMIT, QUERY_LIMIT);
     const want = (fields && fields.length) ? fields : DEFAULT_FIELDS;
     const items = [];

@@ -2,7 +2,7 @@
 
     uv run python scripts/tool_schema_size.py           # table, with deltas vs the snapshot
     uv run python scripts/tool_schema_size.py --json    # machine-readable sizes
-    uv run python scripts/tool_schema_size.py --update  # rewrite the committed snapshot
+    uv run python scripts/tool_schema_size.py --update  # rewrite the committed snapshots
 
 Tool definitions are resent with every model request, so their size is per-request
 context (#88, #31). Sizes are characters of compact JSON (no whitespace, non-ASCII
@@ -17,6 +17,12 @@ total or a single tool grows past its budget below, in either view, which only a
 deliberate bump raises. The server instructions are resent with every request too, so
 the table ends with their size, and the test fails when they grow past
 INSTRUCTIONS_BUDGETS (#386).
+
+The default code-first surface (KITSUNE_SCRIPTING=1, #525) is what agents get, so it is
+measured the same way (#691): every tool its tools/list publishes, snapshot in
+tests/tool_schema_sizes_code_first.json, its total under CODE_FIRST_TOTAL_BUDGET and each
+tool under CODE_FIRST_TOOL_BUDGET (full view; browser_run_python has no blank line, so
+truncating clients send all of it).
 """
 
 from __future__ import annotations
@@ -31,6 +37,7 @@ import sys
 from pathlib import Path
 
 SNAPSHOT = Path(__file__).resolve().parent.parent / "tests" / "tool_schema_sizes.json"
+CODE_FIRST_SNAPSHOT = SNAPSHOT.with_name("tool_schema_sizes_code_first.json")
 
 # Ceilings in compact JSON characters (#88). Growth past one fails the size test; raise it
 # deliberately, with the reason in the change, rather than alongside a snapshot update.
@@ -45,7 +52,14 @@ TOOL_BUDGET = 3_000  # any single core tool, full view
 # which makes them longest. About 5% headroom (#405), well within v0.7.1's 747 characters. Do not
 # drop permission/recovery rules to fit: a rule may leave the instructions only when the result
 # that needs it says it in its hint.
-INSTRUCTIONS_BUDGETS = {"legacy": 590}
+INSTRUCTIONS_BUDGETS = {"legacy": 590, "code-first": 660}
+# The code-first surface (#691): 8,655 characters of definitions before #691, 5,914 after it,
+# when browser_run_python's description became a signature sheet and its caveats moved to
+# docstrings and to the errors raised when the mistake happens. Two lines stayed after the local
+# fixtures cost calls without them: a tab a script opens is reached with browser.tab(id), and
+# handle_dialogs goes before a confirm to accept. About 2% headroom.
+CODE_FIRST_TOTAL_BUDGET = 6_030
+CODE_FIRST_TOOL_BUDGET = 2_330  # any single code-first tool; browser_run_python is the largest
 
 
 def _compact(value) -> int:
@@ -57,14 +71,15 @@ def first_paragraph(description: str) -> str:
     return re.split(r"\n[ \t]*\n", description, maxsplit=1)[0]
 
 
-def measure() -> dict:
-    """Sizes of every core tool."""
-    os.environ["KITSUNE_SCRIPTING"] = "0"  # the legacy surface these budgets cover (#525)
+def measure(code_first: bool = False) -> dict:
+    """Sizes of every core tool, or of every tool the code-first surface lists. The server reads
+    KITSUNE_SCRIPTING at import, so one process measures one surface."""
+    os.environ["KITSUNE_SCRIPTING"] = "1" if code_first else "0"  # legacy: the surface TOTAL_BUDGETS cover (#525)
     from kitsune.server import GATEWAY_TOOLS, mcp
 
     tools = {}
     for tool in asyncio.run(mcp.list_tools()):
-        if tool.name in GATEWAY_TOOLS:
+        if tool.name in GATEWAY_TOOLS and not code_first:
             continue
         definition = tool.model_dump(mode="json", exclude_none=True)
         first = first_paragraph(definition.get("description", ""))
@@ -78,13 +93,20 @@ def measure() -> dict:
     return dict(sorted(tools.items()))
 
 
+def measure_code_first() -> dict:
+    """measure(code_first=True), in a new process."""
+    return json.loads(subprocess.run([sys.executable, __file__, "--json", "--code-first"],
+                                     capture_output=True, text=True, check=True).stdout)
+
+
 def measure_instructions() -> dict:
-    """Characters of the legacy server instructions. They are built at import from the environment,
-    so this imports the server anew."""
+    """Characters of the legacy and code-first server instructions. They are built at import from
+    the environment, so this imports the server anew for each."""
     env = {key: value for key, value in os.environ.items() if key != "KITSUNE_USER_TABS"}
     script = "from kitsune import server; print(len(server.mcp._mcp_server.instructions))"
-    return {"legacy": int(subprocess.run([sys.executable, "-c", script], env={**env, "KITSUNE_SCRIPTING": "0"},
-                                         capture_output=True, text=True, check=True).stdout)}
+    return {mode: int(subprocess.run([sys.executable, "-c", script], env={**env, "KITSUNE_SCRIPTING": value},
+                                     capture_output=True, text=True, check=True).stdout)
+            for mode, value in (("legacy", "0"), ("code-first", "1"))}
 
 
 def instructions_over_budget(sizes: dict) -> list[str]:
@@ -119,7 +141,16 @@ def over_budget(tools: dict) -> list[str]:
                        for name, sizes in tools.items() if sizes["total"] > TOOL_BUDGET]
 
 
-def report(tools: dict, snapshot: dict) -> str:
+def code_first_over_budget(tools: dict) -> list[str]:
+    """The code-first total and tools whose full size exceeds CODE_FIRST_TOTAL_BUDGET or
+    CODE_FIRST_TOOL_BUDGET."""
+    total = totals(tools)["total"]
+    problems = [f"code-first: {total} > budget {CODE_FIRST_TOTAL_BUDGET}"] if total > CODE_FIRST_TOTAL_BUDGET else []
+    return problems + [f"code-first {name}: {sizes['total']} > per-tool budget {CODE_FIRST_TOOL_BUDGET}"
+                       for name, sizes in tools.items() if sizes["total"] > CODE_FIRST_TOOL_BUDGET]
+
+
+def report(tools: dict, snapshot: dict, code_first: dict, code_first_snapshot: dict) -> str:
     def delta(now: int, before: int | None) -> str:
         return "new" if before is None else f"{now - before:+d}" if now != before else ""
 
@@ -142,10 +173,20 @@ def report(tools: dict, snapshot: dict) -> str:
     removed = sorted(set(snapshot) - set(tools))
     if removed:
         lines.append("removed since snapshot: " + ", ".join(removed))
+    lines.append("code-first surface (default):")
+    for name, sizes in code_first.items():
+        lines.append(row(name, sizes, code_first_snapshot.get(name, {})))
+    now, before = totals(code_first), totals(code_first_snapshot)
+    lines.append(row(f"code-first ({now['tools']} tools)", now, before)
+                 + f"  budget {CODE_FIRST_TOTAL_BUDGET}, per tool {CODE_FIRST_TOOL_BUDGET} (full view)")
+    removed = sorted(set(code_first_snapshot) - set(code_first))
+    if removed:
+        lines.append("removed since code-first snapshot: " + ", ".join(removed))
     instructions = measure_instructions()
     lines.append("instructions (characters): " + ", ".join(
         f"{mode} {size} / budget {INSTRUCTIONS_BUDGETS[mode]}" for mode, size in instructions.items()))
-    lines += ["OVER BUDGET " + problem for problem in over_budget(tools) + instructions_over_budget(instructions)]
+    lines += ["OVER BUDGET " + problem for problem in over_budget(tools) + code_first_over_budget(code_first)
+              + instructions_over_budget(instructions)]
     return "\n".join(lines)
 
 
@@ -153,17 +194,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--json", action="store_true", help="print sizes as JSON")
-    mode.add_argument("--update", action="store_true", help=f"write sizes to {SNAPSHOT.name}")
+    mode.add_argument("--update", action="store_true",
+                      help=f"write sizes to {SNAPSHOT.name} and {CODE_FIRST_SNAPSHOT.name}")
+    parser.add_argument("--code-first", action="store_true", help="with --json: the code-first surface's sizes")
     args = parser.parse_args(argv)
-    tools = measure()
+    if args.code_first and not args.json:
+        parser.error("--code-first needs --json")
+    tools = measure(code_first=args.code_first)
     if args.json:
         print(json.dumps(tools, indent=2))
-    elif args.update:
-        SNAPSHOT.write_text(json.dumps(tools, indent=2) + "\n")
-        print(f"wrote {SNAPSHOT}")
+        return 0
+    code_first = measure_code_first()
+    if args.update:
+        for path, sizes in ((SNAPSHOT, tools), (CODE_FIRST_SNAPSHOT, code_first)):
+            path.write_text(json.dumps(sizes, indent=2) + "\n")
+            print(f"wrote {path}")
     else:
-        snapshot = json.loads(SNAPSHOT.read_text()) if SNAPSHOT.exists() else {}
-        print(report(tools, snapshot))
+        load = lambda path: json.loads(path.read_text()) if path.exists() else {}  # noqa: E731
+        print(report(tools, load(SNAPSHOT), code_first, load(CODE_FIRST_SNAPSHOT)))
     return 0
 
 

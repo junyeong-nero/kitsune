@@ -851,8 +851,14 @@ async function testMethodSelectorContractMatrix() {
   assert.deepEqual(clicks(dom.pages), [0, 5, 0]);
   const extracted = await send({ action: 'query', selector: '#p2', fields: ['id'] });
   assert.deepEqual(extracted.items, [{ tag: 'button', id: 'p2' }]);
-  // A ref is merely a CSS tag name to query, never a handle. Do not reinterpret valid CSS.
-  assert.deepEqual((await send({ action: 'query', selector: ref })).items, []);
+  // A ref is merely a CSS tag name to query, never a handle. Like an action's CSS miss, a type
+  // selector no element can have is reported instead of an empty list (#691).
+  const asRef = await send({ action: 'query', selector: ref });
+  assert.equal(asRef.code, 'unsupported_selector', JSON.stringify(asRef));
+  assert.equal(asRef.retryable, false);
+  assert.match(asRef.hint, /snapshot refs/);
+  assert.deepEqual((await send({ action: 'query', selector: `${ref}, #p2`, fields: ['id'] })).items,
+    [{ tag: 'button', id: 'p2' }], 'a list that matches is not refused');
   for (const selector of ['#p2', ref]) {
     const waited = await send({ action: 'waitForElement', selector, timeout: 0 });
     assert.equal(waited.ok, true, JSON.stringify(waited));
