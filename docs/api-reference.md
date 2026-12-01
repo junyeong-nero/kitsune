@@ -2742,6 +2742,11 @@ share names neither. `browser_forms` (`label`) and `role=textbox[name=…]` use 
 field named by a label keeps its placeholder as a state:
 `textbox "Email" [ref=e18] [placeholder="john@example.com" value=""]`.
 
+A field is named by its labels, never by its own content (#678): a `<select>` inside its
+`<label>` is `combobox "City"`, not the label followed by its options' text, and a `<textarea>`
+is not named by its text. `browser_forms` (`label`), `role=` and `internal:label=` use the
+same name, including for a field labelled with `<label for>`.
+
 A line's `value` is the element's own: a `<form>` that holds a control named `value` has none,
 and neither does its row in `browser_query(fields=["value"])` (#648).
 
