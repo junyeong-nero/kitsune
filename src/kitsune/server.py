@@ -116,10 +116,9 @@ _SCRIPTING_DESCRIPTIONS: dict[str, dict[str, str | None]] = {
                      "slowly": "Type one character at a time, for key handlers"},
     "browser_press_key": {"key": "Key name or character, e.g. ArrowLeft or a"},
     "browser_navigate": {"url": None},
-    "browser_take_screenshot": {"type": "Default: from filename, else png",
-                                "filename": "Workspace-relative file; default page-{timestamp} in the output dir",
-                                "fullPage": "Full scrollable page; not with target",
-                                "scale": "css pixels (smaller) or device pixels"},
+    # #691: its schema was longer than its description; enums and names say the rest.
+    "browser_take_screenshot": {"type": None, "filename": "Workspace-relative file",
+                                "fullPage": "Not with target", "scale": None},
     "browser_snapshot": {"depth": "Max tree depth",
                          "boxes": "Add [box=x,y,width,height], viewport CSS pixels"},
     "browser_click": {"doubleClick": None, "button": None, "modifiers": None},
@@ -665,11 +664,12 @@ mcp._mcp_server.instructions = (
 if SCRIPTING:
     mcp._mcp_server.instructions = mcp._mcp_server.instructions.replace(
         "Batch/workflow newTab and tabs opened from current become current. ", "")
+    # Each rule is stated once on the code-first surface (#691): a script's default tab and
+    # browser.tab(id) are in browser_run_python's description, and what browser_tools_call is for in
+    # its own.
     mcp._mcp_server.instructions += (
         " Use browser_run_python for reads, input and waits. Group known actions and return only the next "
-        "needed observation; inspect before choosing unknown targets. Scripts do not change selection "
-        "and do not need it: their tab defaults to the viewed tab, browser.tab(id) reaches the others. "
-        "Use browser_tools_call only for direct recovery/approval, not the ordinary browsing loop.")
+        "needed observation; inspect before choosing unknown targets.")
 
 # The tool browser_tools_call is running; its bridge requests name it for the audit log.
 _gateway_call: ContextVar[str | None] = ContextVar("kitsune_gateway_call", default=None)
@@ -1404,10 +1404,9 @@ if GATEWAY:
     PUBLISHED_TOOLS |= GATEWAY_TOOLS
 elif SCRIPTING:
     mcp.tool(description=(
-        "Recover one operation after a Python script stops for user approval/help. "
-        "Pass an existing direct tool name alone to inspect its schema; pass arguments ({} for no args) "
-        "to execute it with normal validation, approvals and error handling. Never replay completed "
-        "script work. Use browser_run_python for ordinary reads, actions and waits."),
+        "Only to recover one operation after a Python script stops for user approval/help, not for "
+        "ordinary browsing. A direct tool name alone returns its schema; with arguments ({} for none) it "
+        "runs with normal validation, approvals and error handling. Never replay completed script work."),
         annotations=ToolAnnotations(title="Recover a browser operation", **DESTRUCTIVE))(browser_tools_call)
     PUBLISHED_TOOLS.add("browser_tools_call")
 
@@ -1427,55 +1426,27 @@ async def browser_run_python(
                                min_length=1, max_length=64000)],
     timeout: Annotated[float, Field(description="Execution deadline in seconds, including browser calls.", gt=0, le=120)] = 30,
 ) -> CallToolResult:
-    """Browse with Python: read, click, scroll, hover, drag, type, fill and wait in one call.
-    Trusted local Python with host file/network access, NOT a sandbox. The supplied browser
-    uses this client's session and permissions. time, re and json are preloaded; import other
-    modules yourself. kitsune.connect() is not needed.
-    Variables reset each call; tabs persist. tab is the MCP-selected Tab, else the tab the user
-    views (None with several windows). Scripts need no browser_tabs list/select first:
-    browser.tabs() lists tabs and browser.tab(id) reads or acts on any of them.
-    browser.tabs() returns list[dict] (id, url, title, owned); browser.tab(id) wraps a tab ID,
-    NOT a list index. browser.new_tab(url) returns a Tab; scripts do not change MCP selection.
-    Return JSON via result or print selected output. Group actions whose targets are already
-    known, then read the needed result once. Do not guess refs or replay a failed script.
-    Refs die when an action loads a new document; only a link's ref is followed to the one same
-    link with the same destination there, and a field's to the same field back at the same URL
-    (reported as remapped). Else use a selector, or the new refs in r = tab.navigate(url); r['snapshot'].
-    Print/result share 16,000 UTF-8 bytes: scope reads, filter locally, return evidence with coverage.
-
-    Action/scoped-snapshot targets: refs like e12 or supported selectors, not DOM ref attributes.
-    tab.snapshot(target=None, max_depth=None, text=True) includes visible text; no depth/boxes args.
-    tab.find(query) searches descriptions, not text/regex; filter scoped reads in Python for those.
-    tab.query(selector, fields=['text', 'href'], limit=20) is CSS-only, current document; no refs.
-    Its href/src are absolute URLs; tab.navigate(url) also takes a path like '/deals/48'.
-    tab.text(); tab.forms(); tab.info().
-    tab.click(target); tab.double_click(target); tab.hover(target); tab.drag(source, destination).
-    tab.scroll('down', 700, target=None) scrolls window or element; also up/left/right/top/bottom.
-    tab.fill(target, value) replaces; tab.type(target, text): fields append, editors insert at caret.
-    tab.fill_form({'#name': 'Ada'}); tab.check(target, True); tab.select_option(target, value, by_text=False).
-    tab.press('Enter', target=None, modifiers={'ctrl': True}); omitted target uses focus, not the last target.
-    tab.navigate(url); tab.back().
-    tab.handle_dialogs(accept=True, prompt_text=None) answers later confirm/prompt dialogs; an agent tab
-    dismisses them by default, and the reply's dialogs list says so. Then repeat the action.
-    tab.wait_for(text='Done', timeout=10000) or target/url/text_gone (one condition, timeout in ms).
-    wait_for(target=...) accepts CSS/refs, not :has-text or text=/role=; actions may use those.
+    """Browse with Python: read, act and wait in one call. Trusted local Python with
+    host file/network access, NOT a sandbox. Variables reset each call; tabs persist; time/re/json
+    are preloaded. Return JSON in result or print it (16 KB in all: filter in Python, state
+    coverage). tab is the current tab, else the viewed one (None with several windows).
+    browser.tabs() -> list[dict] (id, url, title, owned); browser.tab(t["id"]) -> Tab (not a list
+    index); browser.new_tab(url) -> Tab; tab never changes, so later scripts use browser.tab(tab_id).
+    Targets: refs (e12) or selectors (CSS, text=, role=).
+    Reads: tab.snapshot(target=None, max_depth=None, text=False) -> str; text() -> str;
+    forms() -> list[dict]; info() -> dict; find(query: a description) -> list[dict];
+    query(selector: CSS, fields=None, limit=None: 50) -> list[dict].
+    Actions -> dict; r['snapshot'] holds what changed, with refs (the new page after navigating):
+    click(target); double_click; hover; drag(source, destination); fill(target, value) replaces;
+    type(target, text) appends; fill_form({target: value}); check(target, True);
+    select_option(target, value, by_text=False); press(key, target=None: the focused element);
+    scroll('down', 500, target=None); navigate(url); back(); handle_dialogs(accept=True) before a
+    confirm to accept (else dismissed).
+    wait_for(text= | text_gone= | target= | url=, timeout=10000) -> dict; raises TimedOut.
     Example: tab.fill('e12', 'Ada'); r = tab.click('e15'); result = r['snapshot'].
-    click/fill/type/check/select_option/press/hover/navigate return what changed, with refs, in
-    r['snapshot'] (the new page after a navigation; max 4,000 chars). A script that prints nothing
-    and sets no result returns its last action's snapshot. Call tab.snapshot() only if that is not enough.
-    help(tab.scroll) prints a specific method's signature. Prefer this API over page evaluate.
-
-    Limits: 16 KB output/result, 100 API calls, fresh variables, no top-level await.
-    Past 100 calls or the deadline, a call raises ScriptLimit (not caught by except Exception; finally
-    runs) and the next stops the script. In long loops check browser.calls_left/seconds_left and print.
-    Browser calls run one at a time, also from threads; for many pages use several tabs with
-    browser.parallel([[{'action': 'navigate', 'url': u, 'tabId': t.id}], ...]), one sequence per tab.
-    A failed read or wait_for raises KitsuneError (TimedOut on a timeout); try/except may catch it.
-    Any other failed call, and any needs_user or policy refusal, stops even if caught; earlier writes
-    remain. For needs_user use the failed operation's direct tool via browser_tools_call, then run
-    ONLY remaining work.
-    Never put confirm/resume tokens in scripts. Use browser_tabs for handoff (request),
-    browser_ask_user for human help, and browser_take_screenshot for images.
+    A script that prints nothing and sets no result returns its last action's snapshot.
+    help(tab.query) prints a method's details. Max 100 calls. A failed read or wait raises
+    KitsuneError (catchable); other failures stop the script: follow the hint, do not replay.
     """
     from .script_runner import run_python
     async def approve(tool):
@@ -1493,7 +1464,6 @@ async def browser_run_python(
 # The minimal surface with local Python is the default; KITSUNE_SCRIPTING=0 keeps the legacy list (#525).
 if SCRIPTING:
     description = inspect.cleandoc(browser_run_python.__doc__)
-    description += ' For a page dict t from browser.tabs(), use browser.tab(t["id"]).snapshot(text=True).'
     mcp.tool(description=description, annotations=ToolAnnotations(title="Run Python", **DESTRUCTIVE))(browser_run_python)
     PUBLISHED_TOOLS.add("browser_run_python")
 

@@ -105,8 +105,8 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             listed = await session.list_tools()
             description = next(tool.description for tool in listed.tools if tool.name == "browser_run_python")
             self.assertIn("list[dict]", description)
+            self.assertIn('browser.tab(t["id"]) -> Tab', description)
             example = 'browser.tab(t["id"]).snapshot(text=True)'
-            self.assertIn(example, description)
             # Read the fixture's page, not browser-owned about:blank or welcome tabs.
             code = f't = next(t for t in browser.tabs() if t["id"] == {tab_id})\nresult = {example}'
             snapshot = await session.call_tool("browser_run_python", {"code": code})

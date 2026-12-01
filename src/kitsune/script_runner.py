@@ -103,6 +103,25 @@ def _limit_error(code):
             else "Python execution reached its deadline")
 
 
+# The extension words stale_ref hints for the direct tools (browser_snapshot, browser_tabs). The
+# browser_run_python description no longer says which refs outlive a new document (#691), so a
+# script's stale_ref says it where the mistake happens.
+OTHER_DOCUMENT_REF_HINT = (
+    "Refs die when an action loads a new document; only a link's ref is followed to the one same link with "
+    "the same destination there, and a field's to the same field back at the same URL. Use a selector, or the "
+    "new refs in the navigating action's r['snapshot'] or a new tab.snapshot().")
+
+
+def _stale_ref_hint(reply):
+    """A stale_ref reply's hint in a script's terms."""
+    state = reply.get("state")
+    if isinstance(state, dict) and state.get("reason") == "other_document":
+        return OTHER_DOCUMENT_REF_HINT
+    hint = reply.get("hint")
+    return (hint.replace("browser_snapshot", "tab.snapshot()") if isinstance(hint, str)
+            else "Take a new tab.snapshot() and use its refs.")
+
+
 NOTHING_WRITTEN_HINT = "Nothing was written: every operation was a read or a navigation. Fix the script and run it again."
 
 
@@ -354,6 +373,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
                         dialogs.extend({"operation": len(operations) - 1, **d} for d in shown)
                         if "dialog_hint" in reply:
                             reply["dialog_hint"] = DIALOG_HINT
+                    if failed(reply) and reply.get("code") == "stale_ref":
+                        reply["hint"] = _stale_ref_hint(reply)
                     delivered = reply if failed(reply) and _catchable(route, body, reply) else None
                     if failed(reply) and delivered is None:
                         if reply.get("code") == "needs_user":

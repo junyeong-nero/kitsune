@@ -1,6 +1,9 @@
 """Minimal-surface registration and real MCP protocol calls, with only the bridge transport mocked."""
+import ast
+import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -128,33 +131,97 @@ class ScriptMcpTests(unittest.TestCase):
                 self.assertNotEqual(reply.returncode, 0)
                 self.assertIn(f"Remove {name} from the MCP server environment", reply.stderr)
 
-    def test_python_guide_names_the_methods_agents_got_wrong(self):
-        description = self.probe(True)["description"]
-        for example in ("browser.tabs()", "browser.new_tab(url)", ".snapshot(text=True)", "tab.fill(target, value)",
-                        "tab.query(", "tab.scroll(", "tab.hover(", "tab.drag(", "tab.press(", "tab.wait_for(",
-                        "browser_tools_call", "NOT a sandbox", "tab.find(query)", "not text/regex",
-                        "max_depth=None", "no depth/boxes args", "CSS-only", "wait_for(target=...) accepts CSS/refs",
-                        "fields append, editors insert at caret", "omitted target uses focus, not the last target",
-                        "16,000 UTF-8 bytes", "filter locally", "coverage", "time, re and json are preloaded",
-                        "tab.select_option(target, value, by_text=False)"):
-            self.assertIn(example, description)
-        self.assertNotIn("help(tab.query)", description)
-        self.assertNotIn("appends with key events", description)
+    def test_python_guide_is_a_signature_sheet_with_return_types(self):
+        # #691: one line per method group, with return types (#686: snapshot() is a str), and no
+        # blank line, so clients that send only a description's first paragraph send all of it.
+        raw = self.probe(True)["description"]
+        self.assertNotIn("\n\n", raw)
+        description = " ".join(raw.split())
+        for signature in ("browser.tabs() -> list[dict] (id, url, title, owned)", 'browser.tab(t["id"]) -> Tab',
+                          "not a list index", "browser.new_tab(url) -> Tab",
+                          "tab.snapshot(target=None, max_depth=None, text=False) -> str", "text() -> str",
+                          "forms() -> list[dict]", "info() -> dict", "find(query: a description) -> list[dict]",
+                          "query(selector: CSS, fields=None, limit=None: 50) -> list[dict]", "fill(target, value) replaces",
+                          "type(target, text) appends", "select_option(target, value, by_text=False)",
+                          "press(key, target=None: the focused element)", "scroll('down', 500, target=None)",
+                          "drag(source, destination)", "wait_for(text= | text_gone= | target= | url=, timeout=10000)",
+                          "raises TimedOut", "NOT a sandbox", "time/re/json are preloaded", "16 KB",
+                          "filter in Python", "coverage", "help(tab.query)", "Max 100 calls", "KitsuneError",
+                          # Kept after the local fixtures (#691): without them agents acted on tab after
+                          # browser.new_tab, and clicked before handle_dialogs, each costing a call.
+                          "tab never changes, so later scripts use browser.tab(tab_id)",
+                          "handle_dialogs(accept=True) before a confirm to accept (else dismissed)"):
+            self.assertIn(signature, description)
 
-    def test_python_guide_says_which_stale_refs_a_script_follows(self):
-        # #572: a link with the same destination; #616: a field back at the same URL. Everything else
-        # needs a selector or the navigation's new refs.
-        description = " ".join(self.probe(True)["description"].split())
-        self.assertIn("Refs die when an action loads a new document; only a link's ref is followed to the one same "
-                      "link with the same destination there, and a field's to the same field back at the same URL "
-                      "(reported as remapped). Else use a selector, or the new refs in r = tab.navigate(url); "
-                      "r['snapshot'].", description)
+    def test_signature_sheet_names_and_defaults_are_the_real_ones(self):
+        # #691: a sheet name that is not the parameter's (find(description) for query) made a keyword
+        # call a TypeError, and a literal that is not the default (scroll's 700) read as one.
+        from kitsune.server import browser_run_python
+
+        calls = re.findall(r"\b([a-z_]+)\(([^()]*)\)", " ".join(browser_run_python.__doc__.split()))
+        self.assertGreater(len(calls), 20)
+        for name, args in calls:
+            if name != "help":
+                with self.subTest(f"{name}({args})"):
+                    self.assert_sheet_call_is_real(name, args)
+
+    def assert_sheet_call_is_real(self, name, args):
+        """name(args) as the sheet writes it: a parameter name is the method's, a keyword's value and a
+        positional literal for a parameter with a default are that default. A literal for a required
+        parameter (tab.click('e15')) or an expression (t["id"]) is an example."""
+        from kitsune.browser import Browser, Tab
+
+        method = getattr(Tab, name, None) or getattr(Browser, name, None)
+        self.assertIsNotNone(method, f"{name}(...) is no Tab or Browser method")
+        parameters = inspect.signature(method).parameters
+        positional = [p for p in list(parameters.values())[1:] if p.kind is p.POSITIONAL_OR_KEYWORD]
+        # Commas outside {...}; wait_for(text= | url=) lists alternatives.
+        parts = [part.strip() for arg in re.split(r",(?![^{]*})", args) for part in arg.split("|") if part.strip()]
+        index = 0
+        for part in parts:
+            keyword, equals, value = part.partition("=")
+            if equals and keyword.isidentifier():
+                self.assertIn(keyword, parameters)
+                value = value.split(":")[0].strip()  # press(key, target=None: the focused element)
+                if value:
+                    self.assertEqual(ast.literal_eval(value), parameters[keyword].default, part)
+                continue
+            self.assertLess(index, len(positional), f"too many positional arguments: {args}")
+            parameter = positional[index]
+            index += 1
+            named = part.split(":")[0].strip()  # find(query: a description)
+            if named.isidentifier() and named not in ("True", "False", "None"):
+                self.assertEqual(named, parameter.name)
+                continue
+            try:
+                literal = ast.literal_eval(part)
+            except (ValueError, SyntaxError):
+                continue
+            if parameter.default is not parameter.empty:
+                self.assertEqual(literal, parameter.default, f"{part} reads as {parameter.name}'s default")
+
+    def test_caveats_left_out_of_the_guide_are_in_help_or_the_error(self):
+        # #691: what the description no longer says is where the mistake happens: a method's help
+        # (docstring) or the error a script gets (tests/test_script_runner.py, tests/*.cjs).
+        from kitsune.browser import Tab
+
+        def doc(method):
+            return " ".join(method.__doc__.split())
+
+        self.assertIn("no text/regex arguments", doc(Tab.find))
+        self.assertIn("no shadow/frame traversal, snapshot refs or Playwright forms", doc(Tab.query))
+        self.assertIn("href and src are absolute URLs", doc(Tab.query))
+        self.assertIn("not Playwright forms (:has-text, text=, role=)", doc(Tab.wait_for))
+        self.assertIn("Python uses max_depth, not depth, and has no boxes/filename arguments", doc(Tab.snapshot))
+        self.assertIn("insert at the caret", doc(Tab.type))
+        self.assertIn("not the last target", doc(Tab.press))
+        self.assertIn("relative one ('/deals/48')", doc(Tab.navigate))
 
     def test_python_guide_explains_tab_dicts_and_the_snapshot_example_works(self):
         result = self.probe(True)
         self.assertIn("list[dict]", result["description"])
         self.assertIn("id, url, title", result["description"])
-        self.assertIn('browser.tab(t["id"]).snapshot(text=True)', result["description"])
+        self.assertIn('browser.tab(t["id"])', result["description"])
         self.assertTrue(result["snapshots"]["ok"], result["snapshots"])
         self.assertEqual(result["snapshots"]["result"], ['- heading "Example"'])
         self.assertEqual(result["ok"]["result"], [{"id": 7}], "tabs() must keep returning JSON-compatible dicts")
@@ -168,7 +235,7 @@ class ScriptMcpTests(unittest.TestCase):
         self.assertEqual([entry["route"] for entry in result["example_result"]["operations"]],
                          ["/api/fill", "/api/click"])
         description = " ".join(result["description"].split())
-        for guidance in ("return what changed, with refs, in r['snapshot']", "the new page after a navigation",
+        for guidance in ("r['snapshot'] holds what changed, with refs", "the new page after navigating",
                          "prints nothing and sets no result returns its last action's snapshot"):
             self.assertIn(guidance, description)
 

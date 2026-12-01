@@ -4527,12 +4527,21 @@
     return null;
   }
 
+  // A snapshot ref written as an attribute, [ref=e12] (#691): snapshots print refs that way, but
+  // they are not in the page's DOM. Group 2 is the ref.
+  const REF_ATTRIBUTE = /\[\s*ref\s*=\s*(["']?)((?:s\d+)?e\d+)\1\s*\]/i;
+
   // A CSS selector that matched nothing: unsupported when it can never match.
   function cssMiss(selector) {
     const type = impossibleTypeSelector(selector);
     if (type) {
       throw unsupportedSelector(selector, `"${type}" is not an element name; it looks like a ref or element ` +
         'text (use the ref on its own, or text=…)');
+    }
+    const ref = REF_ATTRIBUTE.exec(selector)?.[2];
+    if (ref) {
+      throw unsupportedSelector(selector, `[ref=${ref}] is not an attribute; snapshot refs are not in the ` +
+        `page's DOM (use the ref on its own, ${ref})`);
     }
     return null;
   }
@@ -5061,12 +5070,18 @@
   function queryElements(selector, fields, limit, full = false) {
     if (!selector) return { error: 'queryElements requires selector' };
     if (valueSelectorBlocked(selector)) return { error: VALUE_SELECTOR_ERROR };
+    const notCss = () => unsupportedSelector(selector,
+      'query accepts native CSS only, not refs or Playwright selector forms',
+      'Use tab.query("#id", fields=["text"], limit=20) with CSS. For text matching, filter a scoped ' +
+      'snapshot or bounded query in Python; query does not resolve :has-text, text=/role= or snapshot refs.');
     let nodes;
     try { nodes = document.querySelectorAll(selector); } catch (e) {
-      return errorResult(e?.name === 'SyntaxError' ? unsupportedSelector(selector,
-        'query accepts native CSS only, not refs or Playwright selector forms',
-        'Use tab.query("#id", fields=["text"], limit=20) with CSS. For text matching, filter a scoped ' +
-        'snapshot or bounded query in Python; query does not resolve :has-text, text=/role= or snapshot refs.') : e);
+      return errorResult(e?.name === 'SyntaxError' ? notCss() : e);
+    }
+    // A snapshot ref (e12, or [ref=e12] as snapshots print it) is valid CSS no element matches
+    // (#691): say so, not [].
+    if (!nodes.length && (impossibleTypeSelector(selector) || REF_ATTRIBUTE.test(selector))) {
+      return errorResult(notCss());
     }
     const cap = Math.min(limit || QUERY_LIMIT, QUERY_LIMIT);
     const want = (fields && fields.length) ? fields : DEFAULT_FIELDS;

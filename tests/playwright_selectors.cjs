@@ -468,6 +468,9 @@ async function testUnsupportedSyntaxIsNotRetryable() {
     'tab=x': /tab= selector engine/,
     '저장': /not an element name/,
     'e12 > button': /not an element name/,
+    // #691: snapshots print [ref=e12], but a ref is not an attribute.
+    '[ref=e12]': /\[ref=e12\] is not an attribute; .*use the ref on its own, e12/,
+    'button[ref="s1e2"]': /\[ref=s1e2\] is not an attribute/,
     'div[': /not valid CSS/,
   };
   for (const [selector, reason] of Object.entries(selectors)) {
@@ -851,8 +854,17 @@ async function testMethodSelectorContractMatrix() {
   assert.deepEqual(clicks(dom.pages), [0, 5, 0]);
   const extracted = await send({ action: 'query', selector: '#p2', fields: ['id'] });
   assert.deepEqual(extracted.items, [{ tag: 'button', id: 'p2' }]);
-  // A ref is merely a CSS tag name to query, never a handle. Do not reinterpret valid CSS.
-  assert.deepEqual((await send({ action: 'query', selector: ref })).items, []);
+  // A ref is merely a CSS tag name to query, never a handle. Like an action's CSS miss, a type
+  // selector no element can have is reported instead of an empty list (#691).
+  const asRef = await send({ action: 'query', selector: ref });
+  assert.equal(asRef.code, 'unsupported_selector', JSON.stringify(asRef));
+  assert.equal(asRef.retryable, false);
+  assert.match(asRef.hint, /snapshot refs/);
+  const asAttribute = await send({ action: 'query', selector: `[ref=${ref}]` });
+  assert.equal(asAttribute.code, 'unsupported_selector', JSON.stringify(asAttribute));
+  assert.match(asAttribute.hint, /snapshot refs/);
+  assert.deepEqual((await send({ action: 'query', selector: `${ref}, #p2`, fields: ['id'] })).items,
+    [{ tag: 'button', id: 'p2' }], 'a list that matches is not refused');
   for (const selector of ['#p2', ref]) {
     const waited = await send({ action: 'waitForElement', selector, timeout: 0 });
     assert.equal(waited.ok, true, JSON.stringify(waited));
@@ -892,6 +904,15 @@ async function testPlainCssIsUnchanged() {
   // One rendered match among hidden ones is the target, for CSS too.
   assert.equal((await send({ action: 'click', selector: 'option, #p1' })).ok, true);
   assert.deepEqual(clicks([dom.nativeOption, ...dom.pages]), [0, 1, 1, 0]);
+  // A page's own ref attribute still matches (#691 refuses [ref=e12] only when it matches nothing).
+  const own = page();
+  own.pages[2].setAttribute('ref', 'e12');
+  const sendOwn = load(own);
+  assert.equal((await sendOwn({ action: 'click', selector: '[ref=e12]' })).ok, true);
+  assert.equal((await sendOwn({ action: 'click', selector: 'button[ref="e12"]' })).ok, true);
+  assert.deepEqual(clicks(own.pages), [0, 0, 2]);
+  assert.deepEqual((await sendOwn({ action: 'query', selector: '[ref=e12]', fields: ['id'] })).items,
+    [{ tag: 'button', id: 'p12' }]);
 }
 
 async function testEquivalentMatchesAreOneTarget() {
