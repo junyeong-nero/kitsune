@@ -75,6 +75,102 @@ which has every attempt's status, score, time, tool calls, tool errors and token
 the [v0.8.3 check](https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.md)
 and its [CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.csv).
 
+## Navigate throughput on one tab and on four (2026-12-01)
+
+In `wap-247` each TravelMap `navigate` in a script took about 3 s, and four `threading.Thread`s on
+four tabs were no faster than one tab
+([#634](https://github.com/junyeong-nero/kitsune/issues/634)). This measures where that time goes.
+
+**Method.** [`scripts/navigate_throughput.py`](https://github.com/junyeong-nero/kitsune/blob/main/scripts/navigate_throughput.py)
+starts the real-browser harness (headless Zen 1.25b on a temporary profile, its own bridge and
+ports) and times the same navigations as a plain HTTP client (`urllib`), as direct
+`/api/navigate` requests and as `browser_run_python` scripts, on one tab and on four, while it
+samples `/api/scheduler` and reads the bridge audit log. Two sites:
+
+- A local threaded fixture whose document answers after 0, 300 or 2000 ms and renders its content
+  client-side (a `fetch`, then a 50 ms timer), like a small SPA.
+- TravelMap from `webarena-pro` (commit as checked out locally), run with uvicorn on the same host,
+  12 `/?city=…` pages. Each page is about 300 KB with 63 full-size images from Airbnb's CDN.
+
+The tables are from main `059a16c` on an Apple-silicon Mac that other test runs shared, so
+single numbers vary; the fixture rows repeated within a few percent across two runs.
+
+```bash
+KITSUNE_E2E_BROWSER=/Applications/Zen.app/Contents/MacOS/zen uv run python scripts/navigate_throughput.py \
+    --pages 12 [--url URL ...] [--playwright-module DIR]
+```
+
+Fixture, 12 navigations, total seconds:
+
+| Case | 0 ms | 300 ms | 2000 ms |
+| --- | ---: | ---: | ---: |
+| HTTP client, one at a time | 0.03 | 3.70 | 24.11 |
+| HTTP client, 4 at a time | 0.01 | 0.92 | 6.04 |
+| `/api/navigate`, 1 tab | 1.10 | 4.69 | 25.14 |
+| `/api/navigate`, 4 tabs from 4 threads | 0.30 | 1.20 | 6.30 |
+| Script, loop on 1 tab | 0.59 | 4.61 | 25.02 |
+| Script, 4 tabs with `threading.Thread` | 0.65 | 4.66 | 25.05 |
+| Script, `browser.parallel` on 4 tabs | 0.19 | 1.18 | 6.28 |
+
+An earlier run of 24 navigations had the same shape (2000 ms: 51.1 s with threads, 13.2 s with
+`browser.parallel`), and Playwright's Firefox took 51.0 s on one page and 12.3 s on four.
+
+TravelMap, 12 navigations:
+
+| Case | Total s | s per page |
+| --- | ---: | ---: |
+| HTTP client, one at a time | 6.4 | 0.53 |
+| HTTP client, 4 at a time | 10.5 | 0.88 |
+| Script, loop on 1 tab | 23.8 | 1.98 |
+| Script, 4 tabs with `threading.Thread` | 24.3 | 2.03 |
+| Script, `browser.parallel` on 4 tabs | 24.0 | 2.00 |
+
+The HTTP rows were measured after that run, on a less busy host; at the start of the run the HTTP
+client had taken 4.3 s per page.
+
+One navigation on one tab, medians in ms. The page's timings are its Navigation Timing from the
+navigation's start; "navigate" is the call as the caller sees it:
+
+| Page | First byte | DOMContentLoaded | Load event | Navigate | Without the snapshot |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixture, 0 ms | 1 | 32 | 33 | 43 | 38 |
+| Fixture, 300 ms | 312 | 356 | 360 | 389 | 372 |
+| Fixture, 2000 ms | 2013 | 2059 | 2062 | 2087 | 2079 |
+| TravelMap | 570–590 | 630–640 | not yet, 17 of 20 | 2170–2290 | 1630–1640 |
+
+The bridge audit's time for each navigation was within 3 ms of the caller's.
+
+**Results.**
+
+- **Across tabs, only a script's threads are serialized.** Four direct `/api/navigate` requests on
+  four tabs ran together: `/api/scheduler` showed 4 tab scopes active at once and none queued, and
+  4 tabs took a quarter of the time of 1. In `browser_run_python` a script's browser calls run one
+  at a time (#647): with four threads each navigate call took about four times its bridge time
+  (8355 ms in the script, 2084 ms in the bridge at 2000 ms), and the navigations' summed bridge time
+  equalled the run's total. `browser.parallel` on four tabs ran as fast as direct requests.
+- **On TravelMap, the site is the bottleneck.** Its home page loads all 10,300 listings and filters
+  them in Python on every request, so concurrent requests share one interpreter and answer no
+  sooner: four at a time took longer than one at a time. `browser.parallel` on four tabs was no
+  faster than one tab there, while it was four times as fast on the fixture.
+- **Background tabs load at full speed, but their page timers are slowed.** Agent tabs are hidden
+  (`visibilityState` `hidden`); there a navigate ended 10–30 ms after the load event, and four of
+  them loaded in a quarter of one tab's time. The fixture's 50 ms render
+  timer fired 1000 ms after the load event in a hidden tab and 52 ms after it in the active tab
+  (Firefox's minimum timer delay in background tabs). A client-rendered page can thus need about a
+  second more before `tab.wait_for(text=...)` or `content=True` holds.
+- **Kitsune's fixed cost per navigate is 10–30 ms after the load event** on the fixture, of which
+  5–17 ms is the post-navigate snapshot. Over the HTTP client's time for the same document a
+  navigate adds 40–80 ms, which includes the browser parsing the page and running its script.
+- **What a script may not need: on TravelMap a navigate took 1.6 s more than the first byte.** The
+  page's load event waits for 63 large images; navigate stops waiting about 500 ms after the page's
+  DOM is parsed, with `load_pending` (#601), which with its 200 ms polling ended about 1 s after
+  DOMContentLoaded. The post-navigate snapshot of the 300 KB page took another 0.55–0.65 s. A
+  script that reads the page with `tab.text()` or `tab.query()` uses neither.
+
+Not reproduced: the Codespace and its SSH port forward, where the original ~3 s per page came
+from. The local TravelMap answered in 0.5 s per page and a navigate took about 2 s; a slower host
+would add to the server's part of that, not to Kitsune's.
+
 ## Earlier results
 
 ### Four-way, 12 tasks (2026-11-19)
