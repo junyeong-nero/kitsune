@@ -1609,7 +1609,8 @@ async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnap
       await carryPageText(tabId, PAGE_TEXT_ACTIONS.get(params.action), result, actionCaller(params));
     }
   }
-  if (params.action === 'navigate' || (params.action === 'newTab' && params.wait)) {
+  // #683: the Python API's first read after a page looked like it was still rendering checks it again.
+  if (params.action === 'navigate' || (params.action === 'newTab' && params.wait) || params.renderingCheck === true) {
     await addRenderingHint(params.action === 'newTab' ? result?.tabId : params.tabId, result);
   }
   if (blankLink && params.tabId != null) await openBlockedLink(params.tabId, blankLink, result, params.ownerId, params);

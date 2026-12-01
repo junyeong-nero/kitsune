@@ -187,21 +187,24 @@ class TabRequestTests(BridgeTestCase):
     def test_a_read_after_navigate_or_new_tab_warns_while_the_page_renders(self):
         # #631: a page read right after its DOM is parsed may still show only a placeholder.
         # #651: the warning comes at the first read, once, and not after a wait_for.
+        # #683: that read checks the page again (renderingCheck) and warns with what it found then.
         rendering = {"ok": True, "rendering": True, "placeholder": "Loading...", "rendering_hint": "..."}
         self.reply("/api/navigate", rendering)
-        self.reply("/api/page-text", {"text": "Loading..."})
+        self.reply("/api/page-text", {"text": "Loading...", "rendering": True, "placeholder": "Loading..."})
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             self.assertEqual(self.tab.navigate("/deals/48"), rendering)
         with self.assertWarnsRegex(UserWarning, r"still shows 'Loading\.\.\.'.*tab\.wait_for\(text_gone='Loading\.\.\.'\)") as caught:
             self.assertEqual(self.tab.text(), "Loading...")
         self.assertEqual(caught.filename, __file__, "the warning names the caller's line")
+        self.assertEqual(self.bridge.last.body, {"full": True, "renderingCheck": True, "tabId": 7})
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             self.tab.text()
+        self.assertEqual(self.bridge.last.body, {"full": True, "tabId": 7}, "only the first read checks")
 
         self.reply("/api/new-tab", {"ok": True, "tabId": 9, "rendering": True})
-        self.reply("/api/snapshot", {"snapshot": ""})
+        self.reply("/api/snapshot", {"snapshot": "", "rendering": True})
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             opened = self.browser.new_tab("https://example.com/")
@@ -218,6 +221,16 @@ class TabRequestTests(BridgeTestCase):
             self.reply("/api/navigate", {"ok": True})
             self.tab.navigate("https://example.com/")
             self.tab.text()
+
+    def test_a_read_after_the_page_rendered_does_not_warn(self):
+        # #683: a script that slept until the page rendered was told it still showed "Loading...".
+        self.reply("/api/navigate", {"ok": True, "rendering": True, "placeholder": "Loading..."})
+        self.reply("/api/page-text", {"text": "Vault"})
+        self.tab.navigate("/vault")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(self.tab.text(), "Vault")
+        self.assertEqual(self.bridge.last.body, {"full": True, "renderingCheck": True, "tabId": 7})
 
     def test_cached_page_text_warns(self):
         # #627: an opted-in read cache can serve text the page has since replaced.

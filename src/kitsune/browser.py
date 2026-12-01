@@ -88,7 +88,7 @@ def _cut(result: dict, what: str, instead: str = "read a part of the page with a
 
 
 def _rendering_warning(result: dict) -> str | None:
-    """The warning for a navigate or new tab whose page looks like it is still rendering (#631)."""
+    """The warning for a page that a read found still rendering after a navigate or new tab (#631, #683)."""
     if not result.get("rendering"):
         return None
     placeholder = result.get("placeholder")
@@ -148,16 +148,15 @@ class Browser:
         self.pool = Pool(self)
         self.intercept = Intercept(self)
         self.policy = Policy(self)
-        # #651: the rendering warning of a tab's last navigate or new tab, raised by the tab's next
-        # read unless a wait_for on the tab comes first, by tab id.
-        self._rendering: dict[int, str] = {}
+        # #651: the tabs whose last navigate or new tab left the page rendering; the tab's next read
+        # checks the page again and warns, unless a wait_for on the tab comes first.
+        self._rendering: set[int] = set()
 
     def _note_rendering(self, tab_id: int, result: dict) -> None:
-        warning = _rendering_warning(result)
-        if warning:
-            self._rendering[tab_id] = warning
+        if result.get("rendering"):
+            self._rendering.add(tab_id)
         else:
-            self._rendering.pop(tab_id, None)
+            self._rendering.discard(tab_id)
 
     def request(self, route: str, body: dict | None = None, *, timeout: float = 15) -> dict:
         """Send a bridge request, GET without a body, else POST; return its result or raise KitsuneError.
@@ -207,7 +206,8 @@ class Browser:
         wait=True waits up to timeout ms for the load; a load that does not finish raises
         TimedOut and leaves the tab open, with its id in error.result["tabId"], unless the
         page's DOM is parsed by then, so that it can be read and acted on. A page that looks like
-        it is still rendering warns at the tab's next read, unless a tab.wait_for comes first.
+        it is still rendering warns at the tab's next read if it still is then, unless a
+        tab.wait_for comes first.
         """
         body = _with_confirm({"url": url}, confirm)
         if not wait:
@@ -611,11 +611,17 @@ class Tab:
     def _request(self, route: str, body: dict | None = None, *, timeout: float = 15) -> dict:
         return self.browser.request(route, {**(body or {}), "tabId": self.id}, timeout=timeout)
 
-    def _warn_rendering(self) -> None:
-        """At the first read after a navigate or new tab left the page rendering, with no wait_for since (#651)."""
-        warning = self.browser._rendering.pop(self.id, None)
+    def _read(self, route: str, body: dict) -> dict:
+        """A read of the page. The first after a navigate or new tab left the page rendering, with no
+        wait_for since, warns (#651) when the page is still rendering as it is read (#683)."""
+        if self.id not in self.browser._rendering:
+            return self._request(route, body)
+        self.browser._rendering.discard(self.id)
+        result = self._request(route, {**body, "renderingCheck": True})
+        warning = _rendering_warning(result)
         if warning:
             warnings.warn(warning, stacklevel=3)
+        return result
 
     def _action(self, route: str, body: dict, *, wait: bool = False, timeout: int = 10000,
                 expect: dict | None = None, first: bool = False, confirm: str | None = None,
@@ -645,8 +651,7 @@ class Tab:
         Up to 500,000 characters, unlike the direct MCP tool's 20,000: a script's reads are not
         model-visible, only what it prints.
         """
-        self._warn_rendering()
-        result = _cut(self._request("/api/page-text", {"full": True}), "Page text",
+        result = _cut(self._read("/api/page-text", {"full": True}), "Page text",
                       "read a part of the page with tab.snapshot(target=..., text=True) or tab.query(...)")
         if result.get("_cached"):
             warnings.warn("Page text came from the bridge's read cache and may be stale; "
@@ -663,11 +668,10 @@ class Tab:
         """
         if max_depth is not None and (type(max_depth) is not int or max_depth < 0):
             raise ValueError("max_depth must be a non-negative integer")
-        self._warn_rendering()
         body = {**_scope(target), "text": text}
         if max_depth is not None:
             body["maxDepth"] = max_depth
-        return _cut(self._request("/api/snapshot", body), "Snapshot")["snapshot"]
+        return _cut(self._read("/api/snapshot", body), "Snapshot")["snapshot"]
 
     def forms(self) -> list[dict]:
         """Every form field with its label and value; sensitive values read redacted/hasValue instead.
@@ -675,8 +679,7 @@ class Tab:
         Values are whole up to 100,000 characters, unlike the direct MCP tool's 100: a script's
         reads are not model-visible. A longer value ends with … and its row has valueClipped (warned).
         """
-        self._warn_rendering()
-        fields = self._request("/api/forms", {"full": True})["fields"]
+        fields = self._read("/api/forms", {"full": True})["fields"]
         clipped = sum(1 for field in fields if field.get("valueClipped"))
         if clipped:
             warnings.warn(f"Form field values were cut ({clipped} field{'s' if clipped > 1 else ''}; a cut value "
@@ -692,8 +695,7 @@ class Tab:
         there are no text/regex arguments. Filter a scoped snapshot or bounded query in Python
         for those; matches only cover that returned subset, not the whole page.
         """
-        self._warn_rendering()
-        return self._request("/api/find", {"query": query})["results"]
+        return self._read("/api/find", {"query": query})["results"]
 
     def query(self, selector: str, fields: list[str] | None = None, *, limit: int | None = None) -> list[dict]:
         """Fields (text, href, value, src, alt, id, name by default) of elements matching native CSS.
@@ -708,12 +710,11 @@ class Tab:
         href and src are absolute URLs even when the attribute is relative ('/deals/48'), so
         pass them to navigate as they are.
         """
-        self._warn_rendering()
         # #650: a script's reads are not model-visible, so values come whole.
         body = {"selector": selector, "limit": _QUERY_DEFAULT_LIMIT if limit is None else limit, "full": True}
         if fields:
             body["fields"] = fields
-        result = self._request("/api/query", body)
+        result = self._read("/api/query", body)
         if not result["items"] and result.get("hint"):
             warnings.warn(f"Query matched no elements: {result['hint']}", stacklevel=2)
         # #633: an explicit limit below the ceiling chose its rows; the advice is noise there.
@@ -734,13 +735,11 @@ class Tab:
 
     def html(self, target: str) -> str:
         """The outerHTML of one element ("html" for the whole page), with sensitive values redacted."""
-        self._warn_rendering()
-        return _cut(self._request("/api/html", _action_target(target)), "HTML")["html"]
+        return _cut(self._read("/api/html", _action_target(target)), "HTML")["html"]
 
     def markdown(self, target: str | None = None) -> str:
         """The page, or target's subtree, as Markdown; an input or textarea target reads as its exact value."""
-        self._warn_rendering()
-        return _cut(self._request("/api/markdown", _scope(target)), "Markdown")["markdown"]
+        return _cut(self._read("/api/markdown", _scope(target)), "Markdown")["markdown"]
 
     def links(self, *, internal_only: bool = False) -> list[dict]:
         return self._request("/api/links", {"internalOnly": internal_only})["links"]
@@ -867,7 +866,7 @@ class Tab:
         """Load url: an absolute URL, or a relative one ('/deals/48') resolved against the tab's
         current URL. One that does not parse fails with code invalid_url. A page that looks like it
         is still rendering (no content, a "Loading..." line, aria-busy) warns with the wait to use at
-        the next read of the tab, unless a tab.wait_for comes first."""
+        the next read of the tab if it still is then, unless a tab.wait_for comes first."""
         result = self._action("/api/navigate", {"url": url}, expect=expect, confirm=confirm,
                               base_seconds=NAVIGATE_REQUEST_SECONDS)
         self.browser._note_rendering(self.id, result)
@@ -1161,7 +1160,7 @@ class Tab:
         else:
             route = "/api/wait-for-network-idle"
             body["idleMs"] = 500
-        self.browser._rendering.pop(self.id, None)  # #651: the script waits before it reads
+        self.browser._rendering.discard(self.id)  # #651: the script waits before it reads
         try:
             return self._request(route, body, timeout=timeout / 1000 + 10)
         except KitsuneError as error:

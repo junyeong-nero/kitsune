@@ -31,6 +31,9 @@ PAGES = {
     # #652: the flight-search start page, empty for 800 ms.
     "/flights": """<!doctype html><title>Flights</title><div id="root"></div>
 <script>setTimeout(() => { root.innerHTML = '<h1>Flights</h1><p>Explore the world</p>' }, 800)</script>""",
+    # #683: the vault list, rendered 600 ms after its DOM.
+    "/vault": """<!doctype html><title>Vault</title><div id="root"><div>Loading...</div></div>
+<script>setTimeout(() => { root.innerHTML = '<h1>Vault</h1><p>Visa Platinum</p>' }, 600)</script>""",
     "/busy": """<!doctype html><title>Vault</title><h1>Vault</h1><section aria-busy="true">Items</section>""",
     "/plain": "<!doctype html><title>Plain</title><h1>Plain page</h1>",
 }
@@ -145,6 +148,20 @@ class RealBrowserRenderingTests(harness.RealBrowserTestCase):
         message, line = read["warnings"][0]
         self.assertIn("tab.wait_for(text_gone='Loading...')", message)
         self.assertEqual(line, 5, "the warning names the text() line")
+
+    def test_a_script_that_slept_until_the_page_rendered_is_not_warned(self):
+        # #683: the warning was the state navigate returned, raised above a read of the rendered page.
+        url = f"{self.site.origin}/vault"
+        tab = self.open_tab(f"{self.site.origin}/plain")
+        slept = self.run_script(tab, [f"tab.navigate({url!r})", "time.sleep(2)", "text = tab.text()"])
+        self.assertEqual(slept, {"text": "Vault\n\nVisa Platinum", "warnings": []})
+        read = self.run_script(tab, [f"tab.navigate({url!r})", "text = tab.text()"])
+        self.assertEqual(read["text"], "Loading...")
+        self.assertEqual(len(read["warnings"]), 1, read)
+        self.assertIn("still shows 'Loading...'", read["warnings"][0][0])
+        # Every read checks again, a snapshot too.
+        snapshot = self.run_script(tab, [f"tab.navigate({url!r})", "text = tab.snapshot(text=True)"])
+        self.assertEqual(len(snapshot["warnings"]), 1, snapshot)
 
     def test_a_script_waits_for_content_it_knows_no_text_of(self):
         url = f"{self.site.origin}/flights"
