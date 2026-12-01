@@ -1100,6 +1100,12 @@
     'I', 'KBD', 'LABEL', 'MARK', 'Q', 'S', 'SAMP', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP',
     'TIME', 'U', 'VAR']);
   const FIELD_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION']);
+  // Elements whose text a name separates from its neighbors' with a space when their style is
+  // unknown (#679); otherwise separatesText decides by computed display.
+  const BLOCK_TEXT_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'CAPTION', 'DD',
+    'DETAILS', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3',
+    'H4', 'H5', 'H6', 'HEADER', 'HR', 'LEGEND', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY',
+    'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL']);
   // A run of similar siblings shows its first COLLAPSED_ITEM_LIMIT items. A snapshot scoped to
   // their container shows up to SCOPED_ITEM_LIMIT of its own; browser_find searches the rest.
   const COLLAPSED_ITEM_LIMIT = 5;
@@ -1404,7 +1410,7 @@
       if (labelledBy) {
         const label = labelledBy.split(/\s+/).map(id => {
           const labelEl = elementByIdNear(el, id);
-          return labelEl ? redactedText(labelEl) : '';
+          return labelEl ? redactedText(labelEl, false, true) : '';
         }).join(' ');
         if (clean(label)) return clean(label);
       }
@@ -1421,13 +1427,13 @@
         const name = clean(ALTERNATIVE_NAMED_TAGS.has(el.tagName.toUpperCase()) ? alternativeName(el)
           : el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt') || directText(el));
         if (name) return name;
-        const text = metadata.get(el).nodes <= 5 ? normalize(redactedText(el)) : '';
+        const text = metadata.get(el).nodes <= 5 ? normalize(redactedText(el, false, true)) : '';
         return text.length <= 80 ? text : '';
       }
       let fallback;
       if (isField) fallback = el.placeholder || el.title;
       else if (isLandmark) fallback = el.title;
-      else fallback = redactedText(el) || el.title;
+      else fallback = redactedText(el, false, true) || el.title;
       return clean(el.getAttribute('aria-label') || findLabel(el) ||
         (el.type === 'image' ? el.alt : '') ||
         // A <button> is named by its text, as role= selectors match it (#649), not its value.
@@ -1602,7 +1608,7 @@
       }
       const childDepth = depth + (include ? 1 : 0);
       named ||= interactive || role === 'heading' || image ||
-        (namedTarget && nameOf(el, false) === normalize(redactedText(el)));
+        (namedTarget && nameOf(el, false) === normalize(redactedText(el, false, true)));
       // A hidden container on the way to a popup has other hidden content.
       if (withText && !named && !metadata.get(el).pathOnly && (el === root || !INLINE_TAGS.has(el.tagName)) &&
           !FIELD_TAGS.has(el.tagName) && !isSensitiveField(el)) {
@@ -2105,7 +2111,7 @@
     return {
       ref,
       tag: el.tagName.toLowerCase(),
-      text: redactedText(el).trim().slice(0, 120),
+      text: redactedText(el, false, true).replace(/\s+/g, ' ').trim().slice(0, 120),
       selector: buildSelector(el),
       bounds: [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)],
       interactive: isInteractiveElement(el)
@@ -2115,7 +2121,7 @@
   // Scores el against a parsed query, or returns null when el does not match it.
   // Each term counts once, at the weight of the best field it matches.
   function scoreMatch(el, { terms, phrases }) {
-    const text = redactedText(el).replace(/\s+/g, ' ').trim();
+    const text = redactedText(el, false, true).replace(/\s+/g, ' ').trim();
     const role = el.getAttribute('role') || inferRole(el) ||
       (/^H[1-6]$/.test(el.tagName) ? 'heading' : el.tagName === 'IMG' ? 'img' : '');
     const fields = [
@@ -4333,7 +4339,7 @@
     if (el.tagName === 'INPUT' && ['button', 'submit', 'reset'].includes(String(el.type).toLowerCase())) {
       return isSensitiveField(el) ? '' : String(el.value || '');
     }
-    return redactedText(el, true);
+    return redactedText(el, true, true);
   }
 
   // The role snapshots and role= selectors give el.
@@ -4792,7 +4798,8 @@
 
   function withRedactionCache(read) {
     if (redactionCache) return read();
-    redactionCache = { masked: new WeakMap(), region: new WeakMap(), text: new WeakMap(), pageText: new WeakMap() };
+    redactionCache = { masked: new WeakMap(), region: new WeakMap(), text: new WeakMap(), pageText: new WeakMap(),
+      spacedText: new WeakMap(), spacedPageText: new WeakMap() };
     try { return read(); } finally { redactionCache = null; }
   }
 
@@ -4865,18 +4872,34 @@
   // el.textContent without sensitive text. A masked element's children that set
   // `-webkit-text-security: none` keep their text; sensitive fields lose all of it.
   // pageTextOnly also leaves out TEXTLESS_TAGS elements (scripts, styles), as selectors do.
-  function redactedText(el, pageTextOnly = false) {
-    return withRedactionCache(() => cachedFor(pageTextOnly ? 'pageText' : 'text', el, () => {
+  // spaced separates the text of children that are not inline (and <br>) with spaces, as a
+  // browser does for a name (#679): <div>Chicago</div><div>ORD</div> reads "Chicago ORD".
+  function redactedText(el, pageTextOnly = false, spaced = false) {
+    const kind = spaced ? (pageTextOnly ? 'spacedPageText' : 'spacedText') : (pageTextOnly ? 'pageText' : 'text');
+    return withRedactionCache(() => cachedFor(kind, el, () => {
       if (isSensitiveTextField(el) || (pageTextOnly && TEXTLESS_TAGS.has(el.tagName))) return '';
       const sensitive = holdsSensitiveText(el);
       if (!el.firstElementChild) return sensitive ? '' : el.textContent || '';
       let text = '';
       for (const node of el.childNodes) {
         if (node.nodeType === 3) text += sensitive ? '' : node.textContent;
-        else if (node.nodeType === 1) text += redactedText(node, pageTextOnly);
+        else if (node.nodeType === 1) {
+          const part = redactedText(node, pageTextOnly, spaced);
+          text += spaced && separatesText(node) ? ` ${part} ` : part;
+        }
       }
       return text;
     }));
+  }
+
+  // Whether a name separates el's text from its neighbors' with a space, as a browser does (#679):
+  // a <br>, or a box whose computed display is not inline (block, flex or grid item, table cell,
+  // list item). Inline and inline-block boxes join their neighbors.
+  function separatesText(el) {
+    if (el.tagName === 'BR') return true;
+    const display = styleOf(el)?.display;
+    if (!display) return BLOCK_TEXT_TAGS.has(el.tagName);
+    return !display.startsWith('inline') && display !== 'contents';
   }
 
   // Rendered text, but redacted text content when any of el's text is sensitive, so
@@ -4970,10 +4993,10 @@
     if (el.id) {
       const root = el.getRootNode?.();
       const lbl = (root?.querySelector ? root : docOf(el)).querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl) return redactedText(lbl).trim().slice(0, 80);
+      if (lbl) return labelText(lbl);
     }
     const parent = el.closest('label');
-    return parent ? redactedText(parent).trim().slice(0, 80) : (el.ariaLabel || unassociatedLabel(el));
+    return parent ? labelText(parent) : (el.ariaLabel || unassociatedLabel(el));
   }
 
   // A field's visible <label> that names no control (no `for`, no field inside), #655: the field's
@@ -5000,8 +5023,10 @@
       const labels = wrapper.querySelectorAll('label');
       if (labels.length === 1 && free(labels[0])) label = labels[0];
     }
-    return label ? redactedText(label).trim().slice(0, 80) : '';
+    return label ? labelText(label) : '';
   }
+
+  const labelText = label => redactedText(label, false, true).replace(/\s+/g, ' ').trim().slice(0, 80);
 
   // ── Multi-field extract ──
   const DEFAULT_FIELDS = ['text', 'href', 'value', 'src', 'alt', 'id', 'name'];
@@ -6058,7 +6083,7 @@
   function controlLabel(control, buttonInput) {
     const attr = name => String(control.getAttribute?.(name) || '').trim();
     const labelledBy = labelledByText(control);
-    const text = redactedText(control).trim();
+    const text = redactedText(control, false, true).replace(/\s+/g, ' ').trim();
     const icon = !text && control.querySelector?.('[aria-label], img[alt], svg title');
     const iconLabel = icon ? String(icon.getAttribute('aria-label') || icon.getAttribute('alt') ||
       icon.textContent || '').trim() : '';
@@ -6069,7 +6094,7 @@
 
   function labelledByText(el) {
     return String(el.getAttribute?.('aria-labelledby') || '').split(/\s+/).filter(Boolean)
-      .map(id => { const label = elementByIdNear(el, id); return label ? redactedText(label) : ''; })
+      .map(id => { const label = elementByIdNear(el, id); return label ? redactedText(label, false, true) : ''; })
       .join(' ').trim();
   }
 
