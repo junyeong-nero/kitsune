@@ -1447,6 +1447,7 @@
     // What tells an unnamed control apart from its unnamed neighbors (#632): a submit control's
     // form action as its path (with its origin when another, like a frame's src; never query or
     // fragment), else its data-testid or data-test, else its icon's <svg><title> or <use href> id.
+    // Also printed for a control whose name has no letter, such as a count (#684).
     function unnamedControlIdentity(el) {
       if (isSensitiveField(el)) return null;
       const action = submitActionPath(el, page?.origin);
@@ -1458,6 +1459,10 @@
         (use?.getAttribute('href') || use?.getAttribute('xlink:href') || '').split('#')[1]);
       return icon ? `icon=${JSON.stringify(icon)}` : null;
     }
+    // A name that says nothing about what its control does (#684), such as a count: it has no
+    // letter, but for a count's K, M, B or k suffix right after a digit ("6", "1,204", "3.4K", "1k",
+    // "+1", "•", "×"). "12m", "5h" or "2d" is a time, not a count.
+    const letterlessName = name => !/\p{L}/u.test(name.replace(/(\d)(?:[KMB]|k)$/, '$1'));
     // The last entry under each parent entry, for a link's previous sibling line.
     const lastChild = new Map();
     function append(entry) {
@@ -1521,7 +1526,8 @@
         ref = full ? elementRefs.get(el) || `s${refGeneration}e${refCounter++}` : null;
         const name = shownPopup ? popupName(el) : nameOf(el, interactive || el === target);
         const states = [];
-        const identity = !name && interactive && !media ? unnamedControlIdentity(el) : null;
+        const identity = interactive && !media && (!name || letterlessName(name))
+          ? unnamedControlIdentity(el) : null;
         if (identity) states.push(identity);
         if (role === 'heading') states.push(`level=${el.getAttribute('aria-level') || el.tagName.slice(1)}`);
         // A date/time/color input reads as a textbox; say which, with its bounds (#614).

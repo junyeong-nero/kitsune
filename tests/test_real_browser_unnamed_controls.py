@@ -5,6 +5,7 @@ fixture is an x-lite-like post whose like, repost and bookmark buttons have no n
 posts to its form's action, one carries a data-testid, one shows a sprite icon.
 #653: a selector that reads those states as attributes names the selector that works.
 #670: when exactly one element is what that selector means, the action acts on it.
+#684: a control named only by a count carries the same state.
 """
 import asyncio
 from http.server import BaseHTTPRequestHandler
@@ -36,6 +37,18 @@ SELECTORS_PAGE = """<!doctype html><meta charset="utf-8"><title>x-lite</title>
 <form action="/follow/u2" method=post><button><svg></svg></button><button><svg></svg></button></form>
 <button data-testid="share-post"><svg></svg></button><button data-testid="share-post"><svg></svg></button>
 <input data-test="search-box">"""
+# #684: the issue's reproduction, a worded name, a count without a test id or form, a count link
+# and a count with only an icon.
+COUNTS_PAGE = """<!doctype html><meta charset="utf-8"><title>x-lite</title>
+<button data-testid="retweet-post-t1"><svg width="8" height="8"></svg><span>6</span></button>
+<form action="/like/t1" method="post"><button data-testid="like-post-t1"><svg width="8" height="8"></svg><span>47</span></button></form>
+<form action="/bookmark/t1" method="post"><button data-testid="bookmark-post-t1"><svg width="8" height="8"></svg></button></form>
+<button data-testid="follow-citydesk">Follow @citydesk</button>
+<button data-testid="follow-ko">팔로우</button>
+<button data-testid="views-post-t1"><svg width="8" height="8"></svg><span>3.4K</span></button>
+<button>1,204</button>
+<a href="/t/1/replies" data-testid="reply-count-t1">14</a>
+<button><svg width="8" height="8"><use href="#icon-share"></use></svg><span>3</span></button>"""
 
 
 class XLiteSite:
@@ -46,7 +59,7 @@ class XLiteSite:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                self.reply(SELECTORS_PAGE if self.path == "/selectors" else PAGE)
+                self.reply({"/selectors": SELECTORS_PAGE, "/counts": COUNTS_PAGE}.get(self.path, PAGE))
 
             def do_POST(self):
                 self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -107,7 +120,8 @@ class RealBrowserUnnamedControlTests(harness.RealBrowserTestCase):
         lines = [line.strip() for line in snapshot.splitlines() if line.strip().startswith("- button")]
         self.assertEqual([re.sub(r"\[ref=\w+\]", "[ref]", line) for line in lines], [
             '- button "" [ref] [testid="bookmark-post-t836"]',
-            '- button "0" [ref]',
+            # #684: a count says nothing about what the button does.
+            '- button "0" [ref] [action="/like/t835"]',
             # The action's path only: its query and fragment can hold tokens.
             '- button "" [ref] [action="/bookmark/t835"]',
             '- button "" [ref] [icon="icon-repost"]',
@@ -120,6 +134,24 @@ class RealBrowserUnnamedControlTests(harness.RealBrowserTestCase):
         ref = re.search(r'button "" \[ref=(\w+)\] \[action="/bookmark/t835"', snapshot).group(1)
         self.assert_ok(self.call("/api/click", {"tabId": tab, "ref": ref}))
         self.assertEqual(self.site.take_posts(1), ["/bookmark/t835"])
+
+    def test_a_control_named_only_by_a_count_carries_its_form_action_testid_or_icon(self):
+        tab = self.open_tab(self.site.origin + "/counts")
+        snapshot = self.call("/api/snapshot", {"tabId": tab, "text": False})["snapshot"]
+        lines = [line.strip() for line in snapshot.splitlines() if line.strip().startswith(("- button", "- link"))]
+        self.assertEqual([re.sub(r" \[ref=\w+\]", "", line) for line in lines], [
+            '- button "6" [testid="retweet-post-t1"]',
+            # The form action comes first, as on an unnamed control.
+            '- button "47" [action="/like/t1"]',
+            '- button "" [action="/bookmark/t1"]',
+            # A worded name, in any script, gains nothing.
+            '- button "Follow @citydesk"',
+            '- button "팔로우"',
+            '- button "3.4K" [testid="views-post-t1"]',
+            '- button "1,204"',
+            '- link "14" [testid="reply-count-t1"]',
+            '- button "3" [icon="icon-share"]',
+        ], snapshot)
 
     def test_a_selector_reading_action_or_testid_as_an_attribute_names_the_working_one(self):
         tab = self.open_tab(self.site.origin + "/selectors")
