@@ -1512,8 +1512,12 @@ async function waitForActionNavigation(tabId, watch, params) {
 async function runCommand(params, options) {
   const settles = (options.deltaSnapshot || options.settleOnly) && params.tabId != null && params.settle !== false;
   if (!settles) return await runCommandSettled(params, options, null);
+  // #681: the page as it looked before the action (null when unknown), asked before the watch
+  // starts so that requests the page sends meanwhile are not counted as the action's.
+  const renderBefore = await pageRenderState(params.tabId);
   const watch = { pending: new Set(), start: Date.now(), loadBefore: tabLoads.get(params.tabId),
-    documentsBefore: tabDocuments.get(params.tabId), requestBefore: mainFrameStatus.get(params.tabId)?.requestId };
+    documentsBefore: tabDocuments.get(params.tabId), requestBefore: mainFrameStatus.get(params.tabId)?.requestId,
+    renderBefore };
   settleRequests.set(params.tabId, watch.pending);
   try {
     return await runCommandSettled(params, options, watch);
@@ -1609,8 +1613,13 @@ async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnap
       await carryPageText(tabId, PAGE_TEXT_ACTIONS.get(params.action), result, actionCaller(params));
     }
   }
-  if (params.action === 'navigate' || (params.action === 'newTab' && params.wait)) {
+  // #683: the Python API's first read after a page looked like it was still rendering checks it again.
+  if (params.action === 'navigate' || (params.action === 'newTab' && params.wait) || params.renderingCheck === true) {
     await addRenderingHint(params.action === 'newTab' ? result?.tabId : params.tabId, result);
+  } else if (watch && !result?.no_visible_change && !result?.navigation_pending && (result?.navigated || watch.renderBefore)) {
+    // #681: an action that left the page loading gets navigate's rendering check. A page the action
+    // loaded is checked as navigate's is; in the same page, only a change from a page known to be rendered.
+    await addRenderingHint(params.tabId, result, result?.navigated ? null : watch.renderBefore);
   }
   if (blankLink && params.tabId != null) await openBlockedLink(params.tabId, blankLink, result, params.ownerId, params);
   // A middle or Ctrl/Cmd click's link opens like a popup-blocked one; a cancelled click is the page's.
@@ -1664,21 +1673,32 @@ async function addActionDialogs(tabId, since, result, during) {
   if (dialogs.some(d => d.auto_dismissed && d.type !== 'alert')) result.dialog_hint = DISMISSED_DIALOG_HINT;
 }
 
-// #631: navigate and a new tab return once the DOM is parsed (#601), so a client-rendered page may
-// still show nothing or a "Loading..." placeholder. The result says so, with the wait to use instead
-// of a fixed sleep. It adds no wait of its own.
-async function addRenderingHint(tabId, result) {
-  if (tabId == null || !result || result.error || result.ok === false) return;
+// The content script's renderState of the tab's page; null for a page it cannot ask.
+async function pageRenderState(tabId) {
   try {
     const url = await tabUrl(tabId);
-    if (typeof url !== 'string' || url.startsWith('about:') || isRestrictedUrl(url)) return;
+    if (typeof url !== 'string' || url.startsWith('about:') || isRestrictedUrl(url)) return null;
     let timer;
     const state = await Promise.race([
       browser.tabs.sendMessage(tabId, { action: 'renderState' }, TOP_FRAME).catch(() => null),
       new Promise(resolve => { timer = setTimeout(() => resolve(null), PAGE_URL_TIMEOUT_MS); }),
     ]);
     clearTimeout(timer);
-    if (!state?.rendering) return;
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+// #631: navigate and a new tab return once the DOM is parsed (#601), so a client-rendered page may
+// still show nothing or a "Loading..." placeholder. The result says so, with the wait to use instead
+// of a fixed sleep. It adds no wait of its own. before: an action's page as it was before the action
+// (#681); a page that already looked like this (no content, a lasting "Loading...") adds nothing.
+async function addRenderingHint(tabId, result, before = null) {
+  if (tabId == null || !result || result.error || result.ok === false) return;
+  try {
+    const state = await pageRenderState(tabId);
+    if (!state?.rendering || before?.rendering) return;
     result.rendering = true;
     if (state.placeholder) result.placeholder = state.placeholder;
     // #667: both forms, since the code-first MCP surface and the Python API have no browser_wait_for tool.

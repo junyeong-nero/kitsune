@@ -1457,7 +1457,9 @@ async def browser_run_python(
     tab_id = playwright_tools._current_tab
     if tab_id is None:
         tab_id = await anyio.to_thread.run_sync(_viewed_tab_id)
-    result = await run_python(code, _client, timeout=timeout, tab_id=tab_id, approve=approve)
+    # #682: the rendering state of direct navigates and new tabs reaches the next script that starts.
+    result = await run_python(code, _client, timeout=timeout, tab_id=tab_id, approve=approve,
+                              rendering_tabs=tools.rendering_tabs)
     return CallToolResult(content=[_compact_json(result)], isError=_failed(result))
 
 

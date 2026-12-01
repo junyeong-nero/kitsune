@@ -648,8 +648,36 @@ async function testFocusChangeKeepsTarget() {
   });
   const result = await h.send({ action: 'click', selector: '#go', includeSnapshot: true });
   assert.equal(result.snapshot, 'tab 1');
-  // The settle wait (#348) asks the target tab too.
-  assert.deepEqual(h.sent.map(msg => [msg.action, msg.tabId]), [['click', 1], ['settleState', 1], ['getSnapshot', 1]]);
+  // The settle wait (#348) and the rendering check before and after the action (#681) ask the target tab too.
+  assert.deepEqual(h.sent.map(msg => [msg.action, msg.tabId]),
+    [['renderState', 1], ['click', 1], ['settleState', 1], ['getSnapshot', 1], ['renderState', 1]]);
+}
+
+// #681: an action whose page shows a loading placeholder, no content or aria-busy once it settled says
+// so as navigate does, unless the page already looked like that before it or the action changed nothing.
+async function testActionRendering() {
+  const loading = { rendering: true, placeholder: 'Loading...' };
+  for (const [before, after, snapshot, expected] of [
+    [{}, loading, { snapshot: '- text "Loading..."', delta: true }, loading],
+    [{}, {}, { snapshot: '- text "12 results"', delta: true }, {}],
+    [loading, loading, { snapshot: '- text "Saved"', delta: true }, {}],
+    // The page was not asked or did not answer before the action: a lasting "Loading..." is not the action's.
+    [null, loading, { snapshot: '- text "Saved"', delta: true }, {}],
+    // A rendered page that the action did not change is not checked after it.
+    [{}, loading, { snapshot: '', delta: true, unchanged: true }, { no_visible_change: true }],
+  ]) {
+    const states = [before, after];
+    const h = background({ 1: page(1, { active: true }) }, (id, msg) => {
+      if (msg.action === 'renderState') return states.shift();
+      if (msg.action === 'settleState') return { watching: false };
+      return msg.action === 'click' ? { ok: true } : snapshot;
+    });
+    const { rendering_hint, ...result } = await h.send({ action: 'click', tabId: 1, selector: '#s', includeSnapshot: true });
+    const fields = Object.fromEntries(['rendering', 'placeholder', 'no_visible_change']
+      .filter(key => key in result).map(key => [key, result[key]]));
+    assert.deepEqual(fields, expected);
+    assert.equal(rendering_hint === undefined, !expected.rendering);
+  }
 }
 
 // A page action reports the dialogs it caused (#555). Its reply lists those its document recorded
@@ -702,6 +730,7 @@ process.on('exit', () => {
   await testErrorPageWaitsForLateStatus();
   await testErrorPageClassification();
   await testFocusChangeKeepsTarget();
+  await testActionRendering();
   await testActionDialogs();
   finished = true;
   console.log('action_errors: all tests passed');
