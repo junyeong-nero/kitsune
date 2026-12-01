@@ -4464,7 +4464,7 @@
     const ariaLabel = normalizeSelectorText(el.getAttribute('aria-label'));
     if (ariaLabel) return [ariaLabel];
     if (!LABELABLE_TAGS.has(el.tagName) || (el.tagName === 'INPUT' && el.type === 'hidden')) return [];
-    return Array.from(el.labels || [], scan.text);
+    return Array.from(el.labels || [], label => normalizeSelectorText(textWithout(label, el, true)));
   }
 
   // XPath sees what redaction hides from the other forms: a sensitive field's value
@@ -4695,8 +4695,13 @@
   function accessibleName(el) {
     if (ALTERNATIVE_NAMED_TAGS.has(el.tagName.toUpperCase())) return alternativeName(el);
     const buttonInput = el.tagName === 'INPUT' && BUTTON_INPUT_TYPES.has(String(el.type).toLowerCase());
-    return controlLabel(el, buttonInput) ||
-      (FILL_TAGS.includes(el.tagName) ? findLabel(el) || el.placeholder || '' : '');
+    // A field is named as snapshots name it, never by its content: a <select>'s options or a
+    // <textarea>'s text are not its name (#678).
+    if (FILL_TAGS.includes(el.tagName) && !buttonInput) {
+      return labelledByText(el) || String(el.getAttribute('aria-label') || '').trim() || findLabel(el) ||
+        el.placeholder || el.title || '';
+    }
+    return controlLabel(el, buttonInput);
   }
 
   function nearestInteractiveAncestor(el) {
@@ -4993,10 +4998,10 @@
     if (el.id) {
       const root = el.getRootNode?.();
       const lbl = (root?.querySelector ? root : docOf(el)).querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl) return labelText(lbl);
+      if (lbl) return labelText(lbl, el);
     }
     const parent = el.closest('label');
-    return parent ? labelText(parent) : (el.ariaLabel || unassociatedLabel(el));
+    return parent ? labelText(parent, el) : (el.ariaLabel || unassociatedLabel(el));
   }
 
   // A field's visible <label> that names no control (no `for`, no field inside), #655: the field's
@@ -5023,10 +5028,30 @@
       const labels = wrapper.querySelectorAll('label');
       if (labels.length === 1 && free(labels[0])) label = labels[0];
     }
-    return label ? labelText(label) : '';
+    return label ? labelText(label, el) : '';
   }
 
-  const labelText = label => redactedText(label, false, true).replace(/\s+/g, ' ').trim().slice(0, 80);
+  // A label's text as control's name: without control's own content, which a label wrapping it
+  // holds (a <select>'s options, a <textarea>'s text), as a browser's accessible name (#678).
+  const labelText = (label, control) =>
+    textWithout(label, control).replace(/\s+/g, ' ').trim().slice(0, 80);
+
+  // redactedText(el, pageTextOnly, true) without omit's subtree.
+  function textWithout(el, omit, pageTextOnly = false) {
+    if (el === omit) return '';
+    if (!el.contains?.(omit)) return redactedText(el, pageTextOnly, true);
+    if (isSensitiveTextField(el) || (pageTextOnly && TEXTLESS_TAGS.has(el.tagName))) return '';
+    const sensitive = holdsSensitiveText(el);
+    let text = '';
+    for (const node of el.childNodes) {
+      if (node.nodeType === 3) text += sensitive ? '' : node.textContent;
+      else if (node.nodeType === 1) {
+        const part = textWithout(node, omit, pageTextOnly);
+        text += separatesText(node) ? ` ${part} ` : part;
+      }
+    }
+    return text;
+  }
 
   // ── Multi-field extract ──
   const DEFAULT_FIELDS = ['text', 'href', 'value', 'src', 'alt', 'id', 'name'];
