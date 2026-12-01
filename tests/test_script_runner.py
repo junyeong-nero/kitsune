@@ -565,6 +565,72 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("first=True acts on the first match.", result["failed_operation"]["hint"])
         self.assertNotIn("first: true", json.dumps(result))
 
+    async def test_failure_hints_name_the_tabs_methods_not_the_direct_tools(self):
+        # #685: wap-069's not_found named browser_snapshot and browser_wait_for, which the code-first
+        # surface does not publish, in failed_operation and in a KitsuneError caught by the script.
+        content = Path(__file__).parent.parent.joinpath("extension/content/content.js").read_text(encoding="utf-8")
+        missing = ("No element matches; take a new browser_snapshot, or browser_wait_for the element if the page "
+                   "is still updating.")
+        self.assertIn(missing, content, "the extension's not_found hint is the text the script host rewrites")
+        not_found = {"error": "Element not found", "code": "not_found", "retryable": True, "hint": missing}
+        scripted = "No element matches; take a new tab.snapshot(), or tab.wait_for(target=...) if the page is still updating."
+        result = await script_runner.run_python("tab.click('#book')", Client({"/api/click": not_found}), tab_id=7)
+        self.assertEqual(result["code"], "script_operation_failed")
+        self.assertEqual(result["failed_operation"]["hint"], scripted)
+        code = ("try:\n    tab.snapshot('#book')\nexcept KitsuneError as error:\n"
+                "    result = [error.code, error.hint, str(error)]")
+        result = await script_runner.run_python(code, Client({"/api/snapshot": not_found}), tab_id=7)
+        self.assertEqual(result["result"][:2], ["not_found", scripted])
+        self.assertNotIn("browser_", result["result"][2])
+        # The bridge's timeouts and the extension's ambiguous_target and navigating hints too.
+        tab_target = ("Use browser_tabs action=list, then action=select with an index from that list; then call "
+                      "browser_snapshot. Do not guess an index from this target. Python browser.tab(id) instead "
+                      "takes an actual ID from browser.tabs().")
+        self.assertIn(tab_target, content.replace("' +\n      '", ""))
+        cases = [("tab.wait_for(text='Booked', timeout=100)", "/api/wait-for-text",
+                  {"ok": False, "error": "Timed out after 100ms", "code": "timeout", "retryable": True,
+                   "hint": "The condition did not hold in time. Take a browser_snapshot to see what the page shows; "
+                           "wait again only for something the page is still loading."},
+                  "The condition did not hold in time. Take a tab.snapshot() to see what the page shows; "
+                  "wait again only for something the page is still loading."),
+                 ("tab.click('#book')", "/api/click",
+                  {"error": "Command timed out after 15s", "code": "timeout", "retryable": False,
+                   "hint": "No reply arrived in time, so the command's effect is unknown; check the page "
+                           "with browser_snapshot before repeating it."},
+                  "No reply arrived in time, so the command's effect is unknown; check the page "
+                  "with tab.snapshot() before repeating it."),
+                 ("tab.click('button')", "/api/click",
+                  {"error": "2 elements match the selector; nothing was dispatched", "code": "ambiguous_target",
+                   "retryable": False, "hint": "Act on one element: pass its ref from state.candidates or a new "
+                                              "browser_snapshot, or a more specific selector. first: true acts on the first match."},
+                  "Act on one element: pass its ref from state.candidates or a new tab.snapshot(), or a more "
+                  "specific selector. first=True acts on the first match."),
+                 ("tab.text()", "/api/page-text",
+                  {"error": "The tab is loading", "code": "navigating", "retryable": True,
+                   "hint": "The tab is loading a new document; wait for it with browser_wait_for, then take a new "
+                           "browser_snapshot."},
+                  "The tab is loading a new document; wait for it with tab.wait_for, then take a new tab.snapshot()."),
+                 # The bridge names the tab the action opened: a script reads it with browser.tab(id).
+                 ("tab.click('#book')", "/api/click",
+                  {"ok": False, "error": "Expected outcome not observed within 30ms", "code": "outcome_not_observed",
+                   "retryable": False, "opened_tabs": [{"tabId": 4, "url": "http://127.0.0.1:8000/ok2"}],
+                   "hint": "The command was dispatched and opened tab 4, where the outcome may have happened; "
+                           "inspect it with browser_snapshot tab_id=4 instead of repeating the action."},
+                  "The command was dispatched and opened tab 4, where the outcome may have happened; "
+                  "inspect it with browser.tab(4).snapshot() instead of repeating the action."),
+                 ("tab.click('tab 3')", "/api/click",
+                  {"error": "Unsupported selector: tab 3", "code": "unsupported_selector", "retryable": False,
+                   "hint": tab_target},
+                  "Use browser.tab(id).snapshot() with an ID from browser.tabs(); do not guess one from this target.")]
+        for call, route, failure, hint in cases:
+            with self.subTest(code=failure["code"], call=call):
+                result = await script_runner.run_python(call, Client({route: failure}), tab_id=7)
+                self.assertEqual(result["failed_operation"]["hint"], hint)
+        # A failure without a hint gets none.
+        result = await script_runner.run_python("tab.click('#book')", Client({"/api/click": {
+            "error": "No element matches: #book"}}), tab_id=7)
+        self.assertEqual(result["failed_operation"], {"error": "No element matches: #book"})
+
     async def test_script_cannot_supply_an_approval_token_through_the_provided_api(self):
         client = Client()
         result = await script_runner.run_python("browser.tab(7).click('#send', confirm='pretend-approval')", client)
