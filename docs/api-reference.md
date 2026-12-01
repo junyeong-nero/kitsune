@@ -458,6 +458,14 @@ is still loading by then returns with `load_pending: true` and a snapshot of the
 A main-frame request that keeps the document (a 204, a download) is not a navigation: the
 action returns its delta, after up to 1 s more.
 
+**An action that leaves the page loading (#681).** After that wait, an action gets the check
+`browser_navigate` gets ([`/api/navigate`](#post-apinavigate)): when the page shows a line that is
+only a loading placeholder, no content, or an `aria-busy` element, the result adds `rendering`,
+`placeholder` and `rendering_hint`. A page that already looked like that before the action (a
+placeholder that never goes away, a page without content) adds nothing, and neither does an action
+with `no_visible_change` or `navigation_pending`; a page the action loaded is checked as navigate's
+is. In a script, the next read of the tab warns as after `tab.navigate`.
+
 **Text of a page a navigation loaded (#401).** The snapshot of a `browser_navigate` result, or of
 a `navigated` one, is readable, with the page's `- text "…"` lines, when the whole page fits
 2,000 characters; a larger page gets the compact snapshot (no text lines, up to 4,000

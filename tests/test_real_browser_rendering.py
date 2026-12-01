@@ -34,6 +34,18 @@ PAGES = {
     # #683: the vault list, rendered 600 ms after its DOM.
     "/vault": """<!doctype html><title>Vault</title><div id="root"><div>Loading...</div></div>
 <script>setTimeout(() => { root.innerHTML = '<h1>Vault</h1><p>Visa Platinum</p>' }, 600)</script>""",
+    # #681: the issue's search, whose results replace "Loading..." 1500 ms (fast: 300 ms) after the click.
+    "/search": """<!doctype html><title>Search</title><button id="s" onclick="run()">Search</button>
+<button id="noop">Filters</button><div id="out"></div>
+<script>function run() { out.textContent = 'Loading...';
+  setTimeout(() => { out.innerHTML = '<p>12 results</p><button>Air Seoul $186</button>' }, 1500) }</script>""",
+    "/search-fast": """<!doctype html><title>Search</title><button id="s" onclick="run()">Search</button><div id="out"></div>
+<script>function run() { out.textContent = 'Loading...';
+  setTimeout(() => { out.innerHTML = '<p>12 results</p>' }, 300) }</script>""",
+    # A widget that shows "Loading..." for good, and a page with no content at all.
+    "/stuck": """<!doctype html><title>Stuck</title><div>Loading...</div>
+<button id="s" onclick="out.textContent = 'Saved'">Save</button><p id="out"></p>""",
+    "/blank": """<!doctype html><title>Blank</title><div id="s" style="width: 80px; height: 80px"></div>""",
     "/busy": """<!doctype html><title>Vault</title><h1>Vault</h1><section aria-busy="true">Items</section>""",
     "/plain": "<!doctype html><title>Plain</title><h1>Plain page</h1>",
 }
@@ -185,6 +197,32 @@ class RealBrowserRenderingTests(harness.RealBrowserTestCase):
         # Every read checks again, a snapshot too.
         snapshot = self.run_script(tab, [f"tab.navigate({url!r})", "text = tab.snapshot(text=True)"])
         self.assertEqual(len(snapshot["warnings"]), 1, snapshot)
+
+    def test_a_click_that_left_the_page_loading_warns_at_the_next_read_unless_a_wait_comes_first(self):
+        # #681: the click returned with "Loading..." in its delta and no signal, so scripts slept after it.
+        url = f"{self.site.origin}/search"
+        tab = self.open_tab(url)
+        clicked = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "#s"}))
+        self.assertEqual((clicked.get("rendering"), clicked.get("placeholder")), (True, "Loading..."), clicked)
+        self.assertIn('tab.wait_for(text_gone="Loading...")', clicked["rendering_hint"])
+
+        read = self.run_script(tab, [f"tab.navigate({url!r})", "r = tab.click('#s')",
+                                     "text = [r.get('rendering'), tab.text()]"])
+        self.assertEqual(read["text"], [True, "Search Filters\nLoading..."])
+        self.assertEqual(len(read["warnings"]), 1, read)
+        self.assertIn("wait with tab.wait_for(text_gone='Loading...')", read["warnings"][0][0])
+        waited = self.run_script(tab, [f"tab.navigate({url!r})", "r = tab.click('#s')",
+                                       "tab.wait_for(text_gone='Loading...')", "text = [r.get('rendering'), tab.text()]"])
+        self.assertEqual(waited, {"text": [True, "Search Filters\n\n12 results\n\nAir Seoul $186"], "warnings": []})
+
+    def test_a_click_that_changes_nothing_or_whose_result_is_on_the_page_does_not_warn(self):
+        # #681: no-op clicks, a result rendered before the click settled, and pages that looked
+        # rendering before the click (a lasting "Loading...", no content) give no rendering signal.
+        for path, target in (("/search", "#noop"), ("/search-fast", "#s"), ("/stuck", "#s"), ("/blank", "#s")):
+            with self.subTest(path=path):
+                tab = self.open_tab(f"{self.site.origin}{path}")
+                read = self.run_script(tab, [f"r = tab.click({target!r})", "text = [r.get('rendering'), tab.text()]"])
+                self.assertEqual((read["text"][0], read["warnings"]), (None, []), read)
 
     def test_a_script_waits_for_content_it_knows_no_text_of(self):
         url = f"{self.site.origin}/flights"

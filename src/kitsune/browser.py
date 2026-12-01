@@ -88,7 +88,7 @@ def _cut(result: dict, what: str, instead: str = "read a part of the page with a
 
 
 def _rendering_warning(result: dict) -> str | None:
-    """The warning for a page that a read found still rendering after a navigate or new tab (#631, #683)."""
+    """The warning for a page that a read found still rendering after a navigate, new tab or action (#631, #683)."""
     if not result.get("rendering"):
         return None
     placeholder = result.get("placeholder")
@@ -148,8 +148,8 @@ class Browser:
         self.pool = Pool(self)
         self.intercept = Intercept(self)
         self.policy = Policy(self)
-        # #651: the tabs whose last navigate or new tab left the page rendering; the tab's next read
-        # checks the page again and warns, unless a wait_for on the tab comes first.
+        # #651: the tabs whose last navigate, new tab or action (#681) left the page rendering; the
+        # tab's next read checks the page again and warns, unless a wait_for on the tab comes first.
         self._rendering: set[int] = set()
 
     def _note_rendering(self, tab_id: int, result: dict) -> None:
@@ -612,8 +612,8 @@ class Tab:
         return self.browser.request(route, {**(body or {}), "tabId": self.id}, timeout=timeout)
 
     def _read(self, route: str, body: dict) -> dict:
-        """A read of the page. The first after a navigate or new tab left the page rendering, with no
-        wait_for since, warns (#651) when the page is still rendering as it is read (#683)."""
+        """A read of the page. The first after a navigate, new tab or action left the page rendering,
+        with no wait_for since, warns (#651) when the page is still rendering as it is read (#683)."""
         if self.id not in self.browser._rendering:
             return self._request(route, body)
         self.browser._rendering.discard(self.id)
@@ -636,8 +636,12 @@ class Tab:
             body = {**body, "first": True}
         if confirm is not None:
             body = {**body, "confirmToken": confirm}
-        return self._request(route, body,
-                             timeout=action_request_seconds(wait, timeout, expect, base_seconds) + pointer_ms / 1000)
+        result = self._request(route, body,
+                               timeout=action_request_seconds(wait, timeout, expect, base_seconds) + pointer_ms / 1000)
+        if result.get("rendering"):
+            # #681: an action that left the page loading warns at the next read, as a navigate does.
+            self.browser._rendering.add(self.id)
+        return result
 
     # -- Reading ---------------------------------------------------
 
@@ -937,7 +941,8 @@ class Tab:
               confirm: str | None = None, hold_ms: int = 0) -> dict:
         """Click an element with synthetic events; tabs the click opens come back in opened_tabs,
         and a menu, listbox or dialog it opens in opened_popup. hold_ms (0-10000) keeps the button
-        pressed that long, for long-press controls."""
+        pressed that long, for long-press controls. A click, like any action, that leaves the page
+        looking like it is still rendering has rendering in its result and warns as navigate does."""
         body = _action_target(target)
         if button is not None:
             body["button"] = button

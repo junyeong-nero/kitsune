@@ -222,6 +222,24 @@ class TabRequestTests(BridgeTestCase):
             self.tab.navigate("https://example.com/")
             self.tab.text()
 
+    def test_an_action_that_left_the_page_loading_warns_at_the_next_read(self):
+        # #681: a click answered with "Loading..." gave no signal, so scripts slept after clicks.
+        self.reply("/api/click", {"ok": True, "rendering": True, "placeholder": "Loading..."})
+        self.reply("/api/page-text", {"text": "Loading...", "rendering": True, "placeholder": "Loading..."})
+        self.tab.click("#s")
+        with self.assertWarnsRegex(UserWarning, r"tab\.wait_for\(text_gone='Loading\.\.\.'\)"):
+            self.tab.text()
+        self.tab.click("#s")
+        self.reply("/api/wait-for-text", {"ok": True})
+        self.tab.wait_for(text_gone="Loading...")
+        self.reply("/api/click", {"ok": True, "snapshot": '- text "12 results"'})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.tab.text()
+            self.tab.click("#s")
+            self.tab.text()
+        self.assertEqual(self.bridge.last.body, {"full": True, "tabId": 7}, "a click that rendered checks nothing")
+
     def test_a_read_after_the_page_rendered_does_not_warn(self):
         # #683: a script that slept until the page rendered was told it still showed "Loading...".
         self.reply("/api/navigate", {"ok": True, "rendering": True, "placeholder": "Loading..."})
