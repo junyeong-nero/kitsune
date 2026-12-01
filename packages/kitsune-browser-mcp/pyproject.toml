@@ -8,7 +8,7 @@ build-backend = "hatchling.build"
 [project]
 name = "kitsune-browser-mcp"
 version = "0.8.3"
-description = "MCP server that lets AI agents use your Firefox, Zen, or LibreWolf browser."
+description = "MCP server that lets AI agents use your Firefox-based browser."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
