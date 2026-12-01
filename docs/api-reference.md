@@ -117,8 +117,8 @@ resolve a target with one shared resolver. It accepts a ref, CSS (including shad
 trees), and this subset of Playwright's selectors; it is not Playwright's engine.
 This is **not** the contract of every read: `tab.query(...)` accepts native CSS in the current
 document only (no refs or extended forms), while `tab.wait_for(target=...)` accepts native CSS
-or a ref, but not extended forms. Invalid CSS there, and a ref passed to `query`, returns
-`unsupported_selector` with a method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
+or a ref, but not extended forms. Invalid CSS there, and a ref passed to `query` (`e12`, or
+`[ref=e12]` matching nothing), returns `unsupported_selector` with a method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
 
 
 | Form | Matches |

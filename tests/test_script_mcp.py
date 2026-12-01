@@ -1,6 +1,9 @@
 """Minimal-surface registration and real MCP protocol calls, with only the bridge transport mocked."""
+import ast
+import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -137,18 +140,65 @@ class ScriptMcpTests(unittest.TestCase):
         for signature in ("browser.tabs() -> list[dict] (id, url, title, owned)", 'browser.tab(t["id"]) -> Tab',
                           "not a list index", "browser.new_tab(url) -> Tab",
                           "tab.snapshot(target=None, max_depth=None, text=False) -> str", "text() -> str",
-                          "forms() -> list[dict]", "info() -> dict", "find(description) -> list[dict]",
-                          "query(css, fields=['text', 'href'], limit=50) -> list[dict]", "fill(target, value) replaces",
+                          "forms() -> list[dict]", "info() -> dict", "find(query: a description) -> list[dict]",
+                          "query(selector: CSS, fields=None, limit=None: 50) -> list[dict]", "fill(target, value) replaces",
                           "type(target, text) appends", "select_option(target, value, by_text=False)",
-                          "press(key, target=None: the focused element)", "scroll('down', 700, target=None)",
+                          "press(key, target=None: the focused element)", "scroll('down', 500, target=None)",
                           "drag(source, destination)", "wait_for(text= | text_gone= | target= | url=, timeout=10000)",
                           "raises TimedOut", "NOT a sandbox", "time/re/json are preloaded", "16 KB",
                           "filter in Python", "coverage", "help(tab.query)", "Max 100 calls", "KitsuneError",
                           # Kept after the local fixtures (#691): without them agents acted on tab after
                           # browser.new_tab, and clicked before handle_dialogs, each costing a call.
-                          "tab never changes, so later scripts use browser.tab(id)",
+                          "tab never changes, so later scripts use browser.tab(tab_id)",
                           "handle_dialogs(accept=True) before a confirm to accept (else dismissed)"):
             self.assertIn(signature, description)
+
+    def test_signature_sheet_names_and_defaults_are_the_real_ones(self):
+        # #691: a sheet name that is not the parameter's (find(description) for query) made a keyword
+        # call a TypeError, and a literal that is not the default (scroll's 700) read as one.
+        from kitsune.server import browser_run_python
+
+        calls = re.findall(r"\b([a-z_]+)\(([^()]*)\)", " ".join(browser_run_python.__doc__.split()))
+        self.assertGreater(len(calls), 20)
+        for name, args in calls:
+            if name != "help":
+                with self.subTest(f"{name}({args})"):
+                    self.assert_sheet_call_is_real(name, args)
+
+    def assert_sheet_call_is_real(self, name, args):
+        """name(args) as the sheet writes it: a parameter name is the method's, a keyword's value and a
+        positional literal for a parameter with a default are that default. A literal for a required
+        parameter (tab.click('e15')) or an expression (t["id"]) is an example."""
+        from kitsune.browser import Browser, Tab
+
+        method = getattr(Tab, name, None) or getattr(Browser, name, None)
+        self.assertIsNotNone(method, f"{name}(...) is no Tab or Browser method")
+        parameters = inspect.signature(method).parameters
+        positional = [p for p in list(parameters.values())[1:] if p.kind is p.POSITIONAL_OR_KEYWORD]
+        # Commas outside {...}; wait_for(text= | url=) lists alternatives.
+        parts = [part.strip() for arg in re.split(r",(?![^{]*})", args) for part in arg.split("|") if part.strip()]
+        index = 0
+        for part in parts:
+            keyword, equals, value = part.partition("=")
+            if equals and keyword.isidentifier():
+                self.assertIn(keyword, parameters)
+                value = value.split(":")[0].strip()  # press(key, target=None: the focused element)
+                if value:
+                    self.assertEqual(ast.literal_eval(value), parameters[keyword].default, part)
+                continue
+            self.assertLess(index, len(positional), f"too many positional arguments: {args}")
+            parameter = positional[index]
+            index += 1
+            named = part.split(":")[0].strip()  # find(query: a description)
+            if named.isidentifier() and named not in ("True", "False", "None"):
+                self.assertEqual(named, parameter.name)
+                continue
+            try:
+                literal = ast.literal_eval(part)
+            except (ValueError, SyntaxError):
+                continue
+            if parameter.default is not parameter.empty:
+                self.assertEqual(literal, parameter.default, f"{part} reads as {parameter.name}'s default")
 
     def test_caveats_left_out_of_the_guide_are_in_help_or_the_error(self):
         # #691: what the description no longer says is where the mistake happens: a method's help

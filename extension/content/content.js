@@ -5078,8 +5078,11 @@
     try { nodes = document.querySelectorAll(selector); } catch (e) {
       return errorResult(e?.name === 'SyntaxError' ? notCss() : e);
     }
-    // A snapshot ref (e12) parses as a type selector no element has (#691): say so, not [].
-    if (!nodes.length && impossibleTypeSelector(selector)) return errorResult(notCss());
+    // A snapshot ref (e12, or [ref=e12] as snapshots print it) is valid CSS no element matches
+    // (#691): say so, not [].
+    if (!nodes.length && (impossibleTypeSelector(selector) || REF_ATTRIBUTE.test(selector))) {
+      return errorResult(notCss());
+    }
     const cap = Math.min(limit || QUERY_LIMIT, QUERY_LIMIT);
     const want = (fields && fields.length) ? fields : DEFAULT_FIELDS;
     const items = [];

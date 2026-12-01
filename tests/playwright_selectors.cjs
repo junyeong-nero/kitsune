@@ -860,6 +860,9 @@ async function testMethodSelectorContractMatrix() {
   assert.equal(asRef.code, 'unsupported_selector', JSON.stringify(asRef));
   assert.equal(asRef.retryable, false);
   assert.match(asRef.hint, /snapshot refs/);
+  const asAttribute = await send({ action: 'query', selector: `[ref=${ref}]` });
+  assert.equal(asAttribute.code, 'unsupported_selector', JSON.stringify(asAttribute));
+  assert.match(asAttribute.hint, /snapshot refs/);
   assert.deepEqual((await send({ action: 'query', selector: `${ref}, #p2`, fields: ['id'] })).items,
     [{ tag: 'button', id: 'p2' }], 'a list that matches is not refused');
   for (const selector of ['#p2', ref]) {
@@ -908,6 +911,8 @@ async function testPlainCssIsUnchanged() {
   assert.equal((await sendOwn({ action: 'click', selector: '[ref=e12]' })).ok, true);
   assert.equal((await sendOwn({ action: 'click', selector: 'button[ref="e12"]' })).ok, true);
   assert.deepEqual(clicks(own.pages), [0, 0, 2]);
+  assert.deepEqual((await sendOwn({ action: 'query', selector: '[ref=e12]', fields: ['id'] })).items,
+    [{ tag: 'button', id: 'p12' }]);
 }
 
 async function testEquivalentMatchesAreOneTarget() {

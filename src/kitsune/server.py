@@ -1431,16 +1431,16 @@ async def browser_run_python(
     are preloaded. Return JSON in result or print it (16 KB in all: filter in Python, state
     coverage). tab is the current tab, else the viewed one (None with several windows).
     browser.tabs() -> list[dict] (id, url, title, owned); browser.tab(t["id"]) -> Tab (not a list
-    index); browser.new_tab(url) -> Tab; tab never changes, so later scripts use browser.tab(id).
+    index); browser.new_tab(url) -> Tab; tab never changes, so later scripts use browser.tab(tab_id).
     Targets: refs (e12) or selectors (CSS, text=, role=).
     Reads: tab.snapshot(target=None, max_depth=None, text=False) -> str; text() -> str;
-    forms() -> list[dict]; info() -> dict; find(description) -> list[dict];
-    query(css, fields=['text', 'href'], limit=50) -> list[dict].
+    forms() -> list[dict]; info() -> dict; find(query: a description) -> list[dict];
+    query(selector: CSS, fields=None, limit=None: 50) -> list[dict].
     Actions -> dict; r['snapshot'] holds what changed, with refs (the new page after navigating):
     click(target); double_click; hover; drag(source, destination); fill(target, value) replaces;
     type(target, text) appends; fill_form({target: value}); check(target, True);
     select_option(target, value, by_text=False); press(key, target=None: the focused element);
-    scroll('down', 700, target=None); navigate(url); back(); handle_dialogs(accept=True) before a
+    scroll('down', 500, target=None); navigate(url); back(); handle_dialogs(accept=True) before a
     confirm to accept (else dismissed).
     wait_for(text= | text_gone= | target= | url=, timeout=10000) -> dict; raises TimedOut.
     Example: tab.fill('e12', 'Ada'); r = tab.click('e15'); result = r['snapshot'].
