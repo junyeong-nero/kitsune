@@ -151,6 +151,7 @@ def main():
     request = json_module.loads(_INPUT.readline())
     client = _Client(request["calls_left"], request["seconds_left"])
     browser = _ScriptBrowser(client)
+    browser._rendering.update(request.get("rendering_tabs") or ())  # #682
     # #574: scripts used time, re and json without importing them, after earlier operations had run.
     namespace = {"__name__": "__main__", "browser": browser, "time": time, "re": re, "json": json_module,
                  "tab": browser.tab(request["tab_id"]) if request.get("tab_id") is not None else None,

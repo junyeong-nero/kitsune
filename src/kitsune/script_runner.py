@@ -230,7 +230,7 @@ def _same_link(body, reply):
     return same
 
 
-async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
+async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=()):
     """Fresh variables and process; preserve the host client and report every API call.
 
     Timeout/cancellation stops future mediated calls, not a bridge command already sent.
@@ -246,7 +246,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
     remapped {from, to, role, name}. The call over OPERATION_LIMIT, or the first after the deadline,
     is not sent: the worker raises ScriptLimit for it (#618), and the next call stops the script.
     The worker is killed STOP_GRACE seconds after the deadline. An uncaught ScriptLimit ends with
-    that limit's code and the script's result variable, when it had one.
+    that limit's code and the script's result variable, when it had one. rendering_tabs are tabs
+    whose page looked like it was still rendering after a direct navigate or new tab (#682): the
+    script's first read of one checks the page and warns, as after its own tab.navigate.
     """
     if not isinstance(code, str) or not code.strip() or len(code.encode("utf-8")) > CODE_LIMIT:
         return {"error": f"code must be non-empty Python, at most {CODE_LIMIT} UTF-8 bytes",
@@ -299,7 +301,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
         async def events():
             nonlocal deadline, delivered, dropped, limited, name_error
             await send({"code": code, "tab_id": tab_id, "calls_left": OPERATION_LIMIT,
-                        "seconds_left": deadline - time.monotonic()})
+                        "seconds_left": deadline - time.monotonic(), "rendering_tabs": list(rendering_tabs)})
             while line := await process.stdout.readline():
                 if len(line) > FRAME_LIMIT:
                     raise _Stop("script_output_limit", "Script message exceeded the output limit")

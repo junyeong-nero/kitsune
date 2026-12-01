@@ -786,6 +786,7 @@ def browser_tabs(action: str, index: float | None = None, url: str | None = None
             body = {"url": url, "wait": True, "timeout": NEW_TAB_TIMEOUT_MS, "pageText": True}
             result = k._post("/api/new-tab", k._request_body(body, confirm_token=confirm_token),
                              timeout=NEW_TAB_TIMEOUT_MS / 1000 + 10)
+            k._noted_rendering(result.get("tabId"), result)
         if not isinstance(result.get("tabId"), int):
             return result
         _current_tab = result["tabId"]

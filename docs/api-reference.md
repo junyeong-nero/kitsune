@@ -3747,6 +3747,9 @@ the core tool accepts `content` but does not publish it, as with `newOnly`. Pyth
   `tab.wait_for` on that tab came in between (#651). That read sends `"renderingCheck": true`,
   which checks the page again and adds `rendering` and `placeholder` to the read's reply in the
   same way, so the warning is raised only when the page is still rendering as it is read (#683).
+  A direct `browser_navigate` or `browser_tabs` `new` whose result has `rendering` does the same
+  for the next `browser_run_python` script: its first read of that tab warns unless a
+  `tab.wait_for` on it, or a direct `browser_wait_for` before the script, comes first (#682).
 - Any other load that does not finish in 15 s returns `{ "ok": false, "timedOut": true, "url": "..." }`.
   When the tab sent a request for it, `waiting_for` says what is still missing, with a `hint`
   (#605): `"response"`, the server has not answered (read again shortly, or repeat the

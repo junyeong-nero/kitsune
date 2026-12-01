@@ -113,6 +113,29 @@ class RealBrowserRenderingTests(harness.RealBrowserTestCase):
                 hint = asyncio.run(asyncio.wait_for(new_tab_hint(scripting), 60))
                 self.assertIn(wait, hint or "")
 
+    def test_a_script_after_browser_tabs_new_is_warned_at_its_first_read_unless_it_waits(self):
+        # #682: the direct call's rendering state reaches the next script, whose own output warns.
+        async def scripts():
+            env = {**self.bridge.env, "KITSUNE_SCRIPTING": "1", "KITSUNE_OWNER_ID": "rendering-682"}
+            params = StdioServerParameters(command=sys.executable, args=["-m", "kitsune.server"], env=env)
+            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                ran = []
+                for code in ("print(tab.text())", "tab.wait_for(text_gone='Loading...')\nprint(tab.text())"):
+                    opened = await session.call_tool("browser_tabs", {"action": "new",
+                                                                     "url": f"{self.site.origin}/loading"})
+                    self.assertIs(json.loads(opened.content[0].text).get("rendering"), True, opened)
+                    script = await session.call_tool("browser_run_python", {"code": code})
+                    await session.call_tool("browser_tabs", {"action": "close"})
+                    ran.append(json.loads(script.content[0].text))
+                return ran
+
+        read, waited = asyncio.run(asyncio.wait_for(scripts(), 90))
+        self.assertIn("UserWarning: The page still shows 'Loading...'", read["output"], read)
+        self.assertIn("tab.wait_for(text_gone='Loading...')", read["output"])
+        self.assertNotIn("UserWarning", waited["output"], waited)
+        self.assertIn("Radiant Solar", waited["output"])
+
     def test_an_aria_busy_section_says_so(self):
         tab = self.open_tab(f"{self.site.origin}/plain")
         result = self.assert_ok(self.call("/api/navigate", {"tabId": tab, "url": f"{self.site.origin}/busy"}))

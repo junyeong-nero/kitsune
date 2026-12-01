@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from kitsune import script_runner, script_worker
+from kitsune import playwright_tools, script_runner, script_worker, tools
 
 
 def _exited(pid):
@@ -222,6 +222,20 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 "    result = error.hint")
         result = await script_runner.run_python(code, Client({"/api/snapshot": other}), tab_id=7)
         self.assertEqual(result["result"], script_runner.OTHER_DOCUMENT_REF_HINT)
+
+    async def test_a_direct_navigate_left_rendering_warns_at_the_scripts_first_read_of_its_tab(self):
+        # #682: the rendering state of a direct browser_tabs new or browser_navigate reaches the script.
+        loading = {"text": "Loading...", "rendering": True, "placeholder": "Loading..."}
+        client = Client({"/api/page-text": loading})
+        result = await script_runner.run_python("tab.text(); tab.text()", client, tab_id=7, rendering_tabs=[7])
+        self.assertEqual(result["output"].count("UserWarning: The page still shows 'Loading...'"), 1, result)
+        self.assertEqual([call[2]["json"].get("renderingCheck") for call in client.calls], [True, None])
+        client = Client({"/api/page-text": loading})
+        result = await script_runner.run_python("tab.wait_for(text_gone='Loading...'); tab.text()", client,
+                                                tab_id=7, rendering_tabs=[7])
+        self.assertEqual(result["output"], "", result)
+        result = await script_runner.run_python("tab.text()", Client({"/api/page-text": loading}), tab_id=7)
+        self.assertEqual(result["output"], "", "no direct call left it rendering")
 
     async def test_direct_tool_keywords_explain_the_python_contract_without_replaying_writes(self):
         cases = [("tab.find(regex='.')", "Tab.find", "description", "query"),
@@ -1136,3 +1150,33 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DirectRenderingTests(unittest.TestCase):
+    """#682: the MCP host notes which tabs a direct navigate or new tab left rendering."""
+
+    def setUp(self):
+        tools.rendering_tabs.clear()
+        self.addCleanup(tools.rendering_tabs.clear)
+
+    def test_navigate_and_new_tab_note_it_and_a_direct_wait_drops_it(self):
+        rendering = {"ok": True, "rendering": True, "placeholder": "Loading..."}
+        with patch.object(tools, "_post", return_value=rendering):
+            tools.browser_navigate("https://a.test/", tab_id=7)
+        self.assertEqual(tools.rendering_tabs, {7})
+        with patch.object(tools, "_post", return_value={"ok": True}):
+            tools.browser_navigate("https://a.test/", tab_id=7)
+        self.assertEqual(tools.rendering_tabs, set(), "a rendered page drops it")
+        with patch.object(tools, "_post", return_value={**rendering, "tabId": 9}), \
+             patch.object(tools, "_get", return_value={"tabs": []}), \
+             patch.object(playwright_tools, "_current_tab", None):
+            playwright_tools.browser_tabs("new", url="https://a.test/")
+            self.assertEqual(tools.rendering_tabs, {9})
+            tools.rendering_tabs.clear()
+            tools.browser_tabs("new", url="https://b.test/", wait=True)
+        self.assertEqual(tools.rendering_tabs, {9})
+        with patch.object(tools, "_post", return_value={"ok": True}):
+            tools.browser_wait_for(time=0, tab_id=9)
+            self.assertEqual(tools.rendering_tabs, {9}, "a sleep is not a wait for the page")
+            tools.browser_wait_for(content=True, tab_id=9)
+        self.assertEqual(tools.rendering_tabs, set())
