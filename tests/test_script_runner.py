@@ -176,6 +176,27 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("UnboundLocalError", result["output"])
         self.assertNotIn("carry over", result["hint"])
 
+    async def test_a_script_error_after_reads_and_navigations_only_says_nothing_was_written(self):
+        # #680: wap-140 waited for text and read the page, then used a name from an earlier script.
+        variables = ("Variables do not carry over between scripts. Get a tab again with browser.tab(id), "
+                     "and define values again.")
+        nothing = "Nothing was written: every operation was a read or a navigation. Fix the script and run it again."
+        client = Client({"/api/page-text": {"text": "3 results"}})
+        code = "tab.wait_for(text='results'); print(len(tab.text())); print(u)"
+        result = await script_runner.run_python(code, client, tab_id=7)
+        self.assertIn("NameError: name 'u' is not defined", result["output"])
+        self.assertEqual([entry["route"] for entry in result["operations"]], ["/api/wait-for-text", "/api/page-text"])
+        self.assertEqual(result["hint"], f"{variables} {nothing}")
+        # Any other script error after reads and a navigation has nothing to inspect either.
+        code = "tab.navigate('https://example.com'); tab.snapshot(); 1 / 0"
+        result = await script_runner.run_python(code, Client({"/api/snapshot": {"snapshot": ""}}), tab_id=7)
+        self.assertIn("ZeroDivisionError", result["output"])
+        self.assertEqual(result["hint"], nothing)
+        # After a write, the page is still to be inspected.
+        result = await script_runner.run_python("tab.click('#save'); 1 / 0", Client(), tab_id=7)
+        self.assertIn("Earlier operations may have taken effect", result["hint"])
+        self.assertNotIn("Nothing was written", result["hint"])
+
     async def test_direct_tool_keywords_explain_the_python_contract_without_replaying_writes(self):
         cases = [("tab.find(regex='.')", "Tab.find", "description", "query"),
                  ("tab.find(text='원')", "Tab.find", "description", "query"),
