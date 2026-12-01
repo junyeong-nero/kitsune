@@ -194,9 +194,14 @@ class RealBrowserRenderingTests(harness.RealBrowserTestCase):
         self.assertEqual(read["text"], "Loading...")
         self.assertEqual(len(read["warnings"]), 1, read)
         self.assertIn("still shows 'Loading...'", read["warnings"][0][0])
-        # Every read checks again, a snapshot too.
+        # Every read checks again, a snapshot, a query and a find too.
         snapshot = self.run_script(tab, [f"tab.navigate({url!r})", "text = tab.snapshot(text=True)"])
         self.assertEqual(len(snapshot["warnings"]), 1, snapshot)
+        queried = self.run_script(tab, [f"tab.navigate({url!r})", "text = [len(tab.query('div')), len(tab.query('div'))]"])
+        self.assertEqual(len(queried["warnings"]), 1, queried)
+        self.assertIn("still shows 'Loading...'", queried["warnings"][0][0])
+        found = self.run_script(tab, [f"tab.navigate({url!r})", "time.sleep(2)", "text = tab.find('Visa Platinum')[:1]"])
+        self.assertEqual(found["warnings"], [], found)
 
     def test_a_click_that_left_the_page_loading_warns_at_the_next_read_unless_a_wait_comes_first(self):
         # #681: the click returned with "Loading..." in its delta and no signal, so scripts slept after it.

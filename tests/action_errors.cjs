@@ -661,7 +661,10 @@ async function testActionRendering() {
     [{}, loading, { snapshot: '- text "Loading..."', delta: true }, loading],
     [{}, {}, { snapshot: '- text "12 results"', delta: true }, {}],
     [loading, loading, { snapshot: '- text "Saved"', delta: true }, {}],
-    [{ rendering: true }, { rendering: true }, { snapshot: '', delta: true, unchanged: true }, { no_visible_change: true }],
+    // The page was not asked or did not answer before the action: a lasting "Loading..." is not the action's.
+    [null, loading, { snapshot: '- text "Saved"', delta: true }, {}],
+    // A rendered page that the action did not change is not checked after it.
+    [{}, loading, { snapshot: '', delta: true, unchanged: true }, { no_visible_change: true }],
   ]) {
     const states = [before, after];
     const h = background({ 1: page(1, { active: true }) }, (id, msg) => {

@@ -462,9 +462,9 @@ action returns its delta, after up to 1 s more.
 `browser_navigate` gets ([`/api/navigate`](#post-apinavigate)): when the page shows a line that is
 only a loading placeholder, no content, or an `aria-busy` element, the result adds `rendering`,
 `placeholder` and `rendering_hint`. A page that already looked like that before the action (a
-placeholder that never goes away, a page without content) adds nothing, and neither does an action
-with `no_visible_change` or `navigation_pending`; a page the action loaded is checked as navigate's
-is. In a script, the next read of the tab warns as after `tab.navigate`.
+placeholder that never goes away, a page without content), or that did not answer before it, adds
+nothing, and neither does an action with `no_visible_change` or `navigation_pending`; a page the
+action loaded is checked as navigate's is. In a script, the next read of the tab warns as after `tab.navigate`.
 
 **Text of a page a navigation loaded (#401).** The snapshot of a `browser_navigate` result, or of
 a `navigated` one, is readable, with the page's `- text "…"` lines, when the whole page fits
@@ -3753,11 +3753,13 @@ the core tool accepts `content` but does not publish it, as with `newOnly`. Pyth
   `browser.new_tab` warn with a `UserWarning` instead, at the tab's first read after them
   (`text`, `snapshot`, `query`, `forms`, `find`, `markdown`, `html`) and only when no
   `tab.wait_for` on that tab came in between (#651). That read sends `"renderingCheck": true`,
-  which checks the page again and adds `rendering` and `placeholder` to the read's reply in the
-  same way, so the warning is raised only when the page is still rendering as it is read (#683).
+  which checks the page again and adds `rendering`, `placeholder` and `rendering_hint` to the
+  read's reply in the same way, so the warning is raised only when the page is still rendering
+  as it is read (#683).
   A direct `browser_navigate` or `browser_tabs` `new` whose result has `rendering` does the same
   for the next `browser_run_python` script: its first read of that tab warns unless a
-  `tab.wait_for` on it, or a direct `browser_wait_for` before the script, comes first (#682).
+  `tab.wait_for` on it comes first (#682). A direct `browser_wait_for` with a condition on the tab
+  before the script clears that state; one that only waits a `time` does not.
 - Any other load that does not finish in 15 s returns `{ "ok": false, "timedOut": true, "url": "..." }`.
   When the tab sent a request for it, `waiting_for` says what is still missing, with a `hint`
   (#605): `"response"`, the server has not answered (read again shortly, or repeat the

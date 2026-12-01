@@ -236,6 +236,12 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["output"], "", result)
         result = await script_runner.run_python("tab.text()", Client({"/api/page-text": loading}), tab_id=7)
         self.assertEqual(result["output"], "", "no direct call left it rendering")
+        # The tabs are handed over when a script starts, not to one refused before it ran.
+        tabs = {7}
+        refused = await script_runner.run_python(" ", Client(), tab_id=7, rendering_tabs=tabs)
+        self.assertEqual((refused["code"], tabs), ("invalid_argument", {7}))
+        await script_runner.run_python("pass", Client(), tab_id=7, rendering_tabs=tabs)
+        self.assertEqual(tabs, set())
 
     async def test_direct_tool_keywords_explain_the_python_contract_without_replaying_writes(self):
         cases = [("tab.find(regex='.')", "Tab.find", "description", "query"),
@@ -1148,10 +1154,6 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         spawn.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DirectRenderingTests(unittest.TestCase):
     """#682: the MCP host notes which tabs a direct navigate or new tab left rendering."""
 
@@ -1180,3 +1182,7 @@ class DirectRenderingTests(unittest.TestCase):
             self.assertEqual(tools.rendering_tabs, {9}, "a sleep is not a wait for the page")
             tools.browser_wait_for(content=True, tab_id=9)
         self.assertEqual(tools.rendering_tabs, set())
+
+
+if __name__ == "__main__":
+    unittest.main()

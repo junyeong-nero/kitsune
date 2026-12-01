@@ -1512,8 +1512,12 @@ async function waitForActionNavigation(tabId, watch, params) {
 async function runCommand(params, options) {
   const settles = (options.deltaSnapshot || options.settleOnly) && params.tabId != null && params.settle !== false;
   if (!settles) return await runCommandSettled(params, options, null);
+  // #681: the page as it looked before the action (null when unknown), asked before the watch
+  // starts so that requests the page sends meanwhile are not counted as the action's.
+  const renderBefore = await pageRenderState(params.tabId);
   const watch = { pending: new Set(), start: Date.now(), loadBefore: tabLoads.get(params.tabId),
-    documentsBefore: tabDocuments.get(params.tabId), requestBefore: mainFrameStatus.get(params.tabId)?.requestId };
+    documentsBefore: tabDocuments.get(params.tabId), requestBefore: mainFrameStatus.get(params.tabId)?.requestId,
+    renderBefore };
   settleRequests.set(params.tabId, watch.pending);
   try {
     return await runCommandSettled(params, options, watch);
@@ -1529,8 +1533,6 @@ async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnap
   const dialogsSince = Date.now();
   // The content script adds the dialogs its document recorded since then to the action's reply (#569).
   if (tracksOpenedTabs) params.dialogsSince = dialogsSince;
-  // #681: an action the page answers with a loading placeholder gets navigate's rendering check.
-  const renderBefore = watch ? await pageRenderState(params.tabId) : null;
   const result = await dispatchCommand(params);
   let navigation = null;
   if (watch && result && !result.error && result.ok !== false) {
@@ -1614,9 +1616,10 @@ async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnap
   // #683: the Python API's first read after a page looked like it was still rendering checks it again.
   if (params.action === 'navigate' || (params.action === 'newTab' && params.wait) || params.renderingCheck === true) {
     await addRenderingHint(params.action === 'newTab' ? result?.tabId : params.tabId, result);
-  } else if (watch && !result?.no_visible_change && !result?.navigation_pending) {
-    // A page the action loaded is checked as navigate's is; in the same page, only a change the action made.
-    await addRenderingHint(params.tabId, result, result?.navigated ? null : renderBefore);
+  } else if (watch && !result?.no_visible_change && !result?.navigation_pending && (result?.navigated || watch.renderBefore)) {
+    // #681: an action that left the page loading gets navigate's rendering check. A page the action
+    // loaded is checked as navigate's is; in the same page, only a change from a page known to be rendered.
+    await addRenderingHint(params.tabId, result, result?.navigated ? null : watch.renderBefore);
   }
   if (blankLink && params.tabId != null) await openBlockedLink(params.tabId, blankLink, result, params.ownerId, params);
   // A middle or Ctrl/Cmd click's link opens like a popup-blocked one; a cancelled click is the page's.
