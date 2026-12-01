@@ -103,6 +103,9 @@ def _limit_error(code):
             else "Python execution reached its deadline")
 
 
+NOTHING_WRITTEN_HINT = "Nothing was written: every operation was a read or a navigation. Fix the script and run it again."
+
+
 def _wrote(operations, *, batches_read=False):
     """Whether an operation other than a read, a GET or a navigation was sent (#618); with
     batches_read, a batch or parallel call counts as a read (#669)."""
@@ -425,11 +428,16 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
             # #668: most often a name an earlier script defined; each script starts with fresh variables.
             result["hint"] = ("Variables do not carry over between scripts. Get a tab again with browser.tab(id), "
                               "and define values again.")
-            if operations:
+            if _wrote(operations):
                 result["hint"] += " Earlier operations may have taken effect. Inspect the page; do not replay the whole script."
+            elif operations:
+                result["hint"] += " " + NOTHING_WRITTEN_HINT
         elif result.get("code") == "script_error" and not operations:
             # #668: no browser call was sent, so nothing on the page is left to inspect.
             result["hint"] = "No browser operation ran. Fix the script and run it again."
+        elif result.get("code") == "script_error" and not _wrote(operations):
+            # #680: reads and navigations only, so nothing on the page is left to inspect either.
+            result["hint"] = NOTHING_WRITTEN_HINT
     if dialogs:
         result["dialogs"] = dialogs[-DIALOGS_LISTED:]
         if any(_dismissed(d) for d in dialogs):
