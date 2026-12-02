@@ -35,10 +35,11 @@ listed but still answer a direct call, and the legacy list keeps them.
 
 `tools/list` leaves `browser_recover` out until a result of the session needs it (#698): a
 `needs_user` stop (of a direct call, or a script's `failed_operation`), a `needs_user` hint of the
-page, or a `resume_token`. Then it lists it and sends `notifications/tools/list_changed` (the
-server advertises `tools.listChanged`), once per session. It answers before it is listed, and
-those results' hints name the call, so a client that does not refresh its list on the
-notification can still make it.
+page, a `resume_token`, or a hint that names `browser_recover` (such as `dialog_open`'s). Then
+it lists it and sends `notifications/tools/list_changed` (the server advertises
+`tools.listChanged`), once per session. It answers before it is listed, and those results' hints
+name the call, so a client that does not refresh its list on the notification can still make it.
+Script failures other than a `needs_user` stop do not name it.
 
 `browser_run_python` runs **trusted local Python, not a sandbox**: scripts have host file and
 network access ([Python scripting](python-api.md#python-scripting-through-mcp)). It supplies

@@ -446,9 +446,12 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                 await process.communicate()
 
     if not result.get("ok"):
+        # Only a needs_user stop is for browser_recover, which the server lists once a result names it (#698).
+        held = (result.get("failed_operation") or {}).get("code") == "needs_user"
         result.update(ok=False, retryable=False,
                       hint="Earlier operations may have taken effect. Inspect the page; do not replay the whole script. "
-                           "Use browser_recover action=tool for direct approval/recovery, then a new script for remaining work.")
+                           + ("Use browser_recover action=tool for direct approval/recovery, then a new script for "
+                              "remaining work." if held else "Run the remaining work in a new script."))
         if result.get("code") in ("script_operation_limit", "script_timeout") and not _wrote(operations):
             # A read-only loop has nothing to inspect for partial writes (#618).
             result["hint"] = ("Nothing was written: every operation was a read or a navigation. Run the rest in "

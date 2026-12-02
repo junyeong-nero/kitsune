@@ -874,18 +874,22 @@ def _json_payload(result, marker='"confirmToken"') -> dict | None:
 
 def _needs_recovery(result) -> bool:
     """Whether a tool result is one browser_recover continues (#698): at any depth, a needs_user stop
-    (a direct call's, or a script's failed_operation), a needs_user hint of the page, or a resume_token."""
+    (a direct call's, or a script's failed_operation), a needs_user hint of the page, a resume_token,
+    or a hint that names browser_recover (_surface_hint), such as dialog_open's."""
     def stopped(value) -> bool:
         if isinstance(value, dict):
             return (value.get("code") == "needs_user" or isinstance(value.get("needs_user"), dict)
-                    or "resume_token" in value or any(stopped(item) for item in value.values()))
+                    or "resume_token" in value
+                    or (isinstance(value.get("hint"), str) and "browser_recover" in value["hint"])
+                    or any(stopped(item) for item in value.values()))
         return isinstance(value, list) and any(stopped(item) for item in value)
 
     content = result.content if isinstance(result, CallToolResult) else result[0] if isinstance(result, tuple) \
         else result
     for item in content if isinstance(content, (list, tuple)) else ():
         text = getattr(item, "text", None)
-        if not isinstance(text, str) or ('"needs_user"' not in text and '"resume_token"' not in text):
+        if not isinstance(text, str) or not any(marker in text for marker in (
+                '"needs_user"', '"resume_token"', "browser_recover")):
             continue  # most results: no need to parse them
         try:
             if stopped(json.loads(text)):
