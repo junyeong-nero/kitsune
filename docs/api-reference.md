@@ -1784,8 +1784,8 @@ tab the user is viewing:
   "state": { "tool": "browser_scroll" } }
 ```
 
-The hint names only tools the MCP server publishes (#448). The core
-tools' schemas, Playwright MCP's, list no `tab_id`, so a core tool's hint does not offer one: it
+The hint names only tools the MCP server publishes (#448). The schemas of the core
+tools that write, Playwright MCP's, list no `tab_id`, so a core tool's hint does not offer one: it
 says to open a tab with `browser_tabs action=new url=<url>` or select one of the agent's own
 tabs. When exactly one tab is active (one browser window), that hint also names it by its
 `browser_tabs` index and URL, since the refs of the write likely came from a snapshot of it: on a

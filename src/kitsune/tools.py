@@ -124,8 +124,8 @@ def _tabless_step_write(step) -> str | None:
 def _no_current_tab_hint(name: str) -> str:
     """How the agent gets a tab for name without a current tab, with the tools it is published with (#448).
 
-    Kitsune's own tools take tab_id. The core tools' schemas, Playwright MCP's, list none: they act on
-    the current tab only.
+    Kitsune's own tools take tab_id. The schemas of the core tools that write, Playwright MCP's, list none:
+    they act on the current tab only.
     """
     if name in playwright_tools.SCHEMAS:
         return (f"Nothing was dispatched. {name} acts on the current tab: open a tab of your own with "
@@ -193,7 +193,7 @@ def _offering_own_tabs(refusal: dict) -> dict:
     failed lookup leaves the refusal as it was. It asks only a bridge that already runs: one it
     would start knows no tab's owner yet.
 
-    A core tool takes no tab_id, so its hint names tabs by their browser_tabs index, and also the
+    A core tool that writes publishes no tab_id, so its hint names tabs by their browser_tabs index, and also the
     tab the user is viewing when exactly one tab is active (#448): its refs came from a snapshot of
     that tab, which is read-only unless this client may write it.
     """

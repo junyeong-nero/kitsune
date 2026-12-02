@@ -116,9 +116,11 @@ _SCRIPTING_DESCRIPTIONS: dict[str, dict[str, str | None]] = {
                      "slowly": "Type one character at a time, for key handlers"},
     "browser_press_key": {"key": "Key name or character, e.g. ArrowLeft or a"},
     "browser_navigate": {"url": None},
-    # #691: its schema was longer than its description; enums and names say the rest.
+    # #691: its schema was longer than its description; enums and names say the rest. #700: tab_id
+    # says its default here, as Kitsune's own tools do (tools.TabId); the legacy budget has no room for it.
     "browser_take_screenshot": {"type": None, "filename": "Workspace-relative file",
-                                "fullPage": "Not with target", "scale": None},
+                                "fullPage": "Not with target", "scale": None,
+                                "tab_id": "Default: current tab."},
     "browser_snapshot": {"depth": "Max tree depth",
                          "boxes": "Add [box=x,y,width,height], viewport CSS pixels"},
     "browser_click": {"doubleClick": None, "button": None, "modifiers": None},
