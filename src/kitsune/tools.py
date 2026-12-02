@@ -193,7 +193,7 @@ def _offering_own_tabs(refusal: dict) -> dict:
     failed lookup leaves the refusal as it was. It asks only a bridge that already runs: one it
     would start knows no tab's owner yet.
 
-    A core tool takes no tab_id, so its hint names tabs by their browser_tabs index, and also the
+    A core tool that writes publishes no tab_id, so its hint names tabs by their browser_tabs index, and also the
     tab the user is viewing when exactly one tab is active (#448): its refs came from a snapshot of
     that tab, which is read-only unless this client may write it.
     """

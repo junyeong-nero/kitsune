@@ -12,6 +12,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from mcp.server.fastmcp.exceptions import ToolError
+
 from kitsune import playwright_tools, server, tools
 import real_browser_harness as harness
 
@@ -313,6 +315,13 @@ class RealBrowserPlaywrightToolTests(harness.RealBrowserTestCase):
                 saved = self.tool("browser_take_screenshot", {
                     "tab_id": other, "filename": str(Path(directory, name)), **arguments})
                 self.assertTrue(Path(saved["saved_to"]).read_bytes().startswith(b"\x89PNG"), saved)
+        # A tab_id that names no tab is an error that names it, never another tab's image.
+        is_error, content = self.call_tool("browser_take_screenshot", {"tab_id": 987654, "fullPage": True})
+        refused = json.loads(content[0].text)
+        self.assertTrue(is_error, refused)
+        self.assertEqual((refused["code"], refused["state"]["tabId"]), ("tab_closed", 987654), refused)
+        with self.assertRaisesRegex(ToolError, "Invalid tab ID: 987654"):  # this harness raises the bridge's HTTP 500
+            self.call_tool("browser_take_screenshot", {"scale": "css", "tab_id": 987654})
         self.assertEqual(playwright_tools._current_tab, current)
         self.assertEqual(viewed(), before)
 

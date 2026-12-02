@@ -640,6 +640,12 @@ class AdapterTests(unittest.TestCase):
         # Without tab_id, the current tab, as before.
         asyncio.run(server.mcp.call_tool("browser_take_screenshot", {"scale": "css"}))
         self.assertEqual(self.posted()[-1], ("/api/screenshot", {"imagePreview": True, "tabId": 4}))
+        # A tab_id that names no tab is the extension's error, not the current tab's image.
+        self.post.return_value = {"error": "Tab 9 no longer exists", "code": "tab_closed", "retryable": True}
+        result = asyncio.run(server.mcp.call_tool("browser_take_screenshot", {"scale": "css", "tab_id": 9}))
+        self.assertTrue(result.isError)
+        self.assertEqual(json.loads(result.content[0].text)["code"], "tab_closed")
+        self.assertEqual(self.posted()[-1], ("/api/screenshot", {"imagePreview": True, "tabId": 9}))
 
     def test_resize_targets_the_current_tab_window(self):
         playwright_tools._current_tab = 4

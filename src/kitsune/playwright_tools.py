@@ -76,9 +76,9 @@ _MODIFIERS = {"Alt": "alt", "Control": "ctrl", "Meta": "meta", "Shift": "shift",
               "ControlOrMeta": "meta" if sys.platform == "darwin" else "ctrl"}
 
 
-# The extension's other_document hints offer tab_id, which Kitsune's own tools take and the core tools
-# do not (#474): core results name browser_tabs only. The first is background.js shortRefError's,
-# the second content.js STALE_REF_HINTS'.
+# The extension's other_document hints offer tab_id, which Kitsune's own tools take and, of the core tools
+# that take a target, only browser_take_screenshot (#700): core results name browser_tabs only (#474), which
+# works for all of them. The first is background.js shortRefError's, the second content.js STALE_REF_HINTS'.
 _OTHER_DOCUMENT_HINTS = (
     ("(select it with browser_tabs, or pass tab_id)", "(select it with browser_tabs)"),
     ("Pass tab_id and take a new browser_snapshot.",
@@ -781,8 +781,9 @@ def browser_tabs(action: str, index: float | None = None, url: str | None = None
     if action == "list":
         return _tab_list(permission_hint=True)
     if action == "new":
-        # The new tab's index replaces the bridge's tabId, which no core tool takes. With a url, it waits
-        # for the load, and pageText makes the result carry a small page's text as browser_navigate's (#448).
+        # The new tab's index replaces the bridge's tabId, which no core tool needs for the current tab. With a
+        # url, it waits for the load, and pageText makes the result carry a small page's text as
+        # browser_navigate's (#448).
         if url is None:
             result = k.browser_tabs("new", confirm_token=confirm_token)
         else:
