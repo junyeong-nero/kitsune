@@ -69,10 +69,10 @@ class ToolSchemaSizeTests(unittest.TestCase):
                   f"{run_script()}\nIf the change is intended, run `uv run python scripts/tool_schema_size.py "
                   "--update` and commit tests/tool_schema_sizes_code_first.json.")
 
-    def test_code_first_lists_three_tools_and_browser_recover_on_demand_within_budget(self):
+    def test_code_first_lists_two_tools_and_browser_recover_on_demand_within_budget(self):
         sizes = tool_schema_size.measure_code_first()
-        self.assertEqual(set(sizes), {"browser_tabs", "browser_take_screenshot", "browser_run_python",
-                                      "browser_recover"})
+        # #698: scripts take screenshots and manage tabs; browser_tabs lists only the handoff request.
+        self.assertEqual(set(sizes), {"browser_tabs", "browser_run_python", "browser_recover"})
         # #698: browser_recover is listed once a session needs it.
         self.assertEqual({name for name, tool in sizes.items() if tool.get("onDemand")}, {"browser_recover"})
         self.assertEqual(tool_schema_size.code_first_over_budget(sizes), [],
@@ -94,10 +94,11 @@ class ToolSchemaSizeTests(unittest.TestCase):
         later = {**sizes, "extra": {**sizes["browser_tabs"], "total": after_stop, "onDemand": True}}
         self.assertEqual([problem.split(":")[0] for problem in tool_schema_size.code_first_over_budget(later)],
                          ["code-first after a stop", "code-first extra"])
-        # 8,655 characters of definitions before #691, 6,019 before #698 merged the recovery tools, and
-        # 5,433 before #698 listed browser_recover on demand.
-        self.assertLess(total, 5_433)
-        self.assertLessEqual(after_stop, 5_510)
+        # 8,655 characters of definitions before #691, 6,019 before #698 merged the recovery tools,
+        # 5,433 before #698 listed browser_recover on demand, and 3,918 at session start (5,433 after a
+        # stop) before #698 moved screenshots and tab management into scripts.
+        self.assertLess(total, 3_918)
+        self.assertLess(after_stop, 5_433)
 
     def test_instructions_within_budget(self):
         sizes = tool_schema_size.measure_instructions()

@@ -30,7 +30,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.lowlevel import NotificationOptions
 from mcp.shared.exceptions import McpError
 from mcp.types import (CallToolResult, CancelledNotification, CancelledNotificationParams, ClientCapabilities,
-                       RootsCapability, ServerNotification, TextContent, ToolAnnotations)
+                       ImageContent, RootsCapability, ServerNotification, TextContent, ToolAnnotations)
 from pydantic import Field, ValidationError
 
 from . import playwright_tools, tools
@@ -212,7 +212,8 @@ class KitsuneMCP(FastMCP):
 
     async def list_tools(self):
         shown = PUBLISHED_TOOLS | session_tools(self.session())
-        return [tool for name, tool in (await self.all_tools()).items() if name in shown]
+        return [_handoff_listing(tool) if SCRIPTING and name == "browser_tabs" else tool
+                for name, tool in (await self.all_tools()).items() if name in shown]
 
     async def call_tool(self, name, arguments):
         nested = _mcp_call_active.get()
@@ -652,8 +653,26 @@ def _scripting(value: str | None) -> bool:
 
 
 SCRIPTING = _scripting(os.environ.get("KITSUNE_SCRIPTING"))
-# Code-first surface: composition plus user control, images and direct recovery. See docs/tools.md.
-MINIMAL_TOOLS = frozenset({"browser_tabs", "browser_take_screenshot", "browser_run_python", "browser_recover"})
+# Code-first surface: composition, which returns images too, plus the handoff request and direct recovery.
+# See docs/tools.md.
+MINIMAL_TOOLS = frozenset({"browser_tabs", "browser_run_python", "browser_recover"})
+# browser_tabs' parameters as the code-first tools/list shows them (#698): a script lists, opens, reads and
+# closes tabs (browser.tabs(), browser.new_tab(url), browser.tab(id), tab.close()), and returns a
+# screenshot, so the listing has only the handoff request, which a script cannot make. Every action still
+# answers a call, and browser_recover's tool action describes all of them.
+HANDOFF_PARAMETERS = {"action": {"type": "string", "enum": ["request"]},
+                      "tab_id": {"type": "integer", "description": "From browser.tabs()"},
+                      "reason": {"type": "string", "description": "Shown to the user"},
+                      "confirm_token": {"type": "string", "description": "Approval token"}}
+
+
+def _handoff_listing(tool):
+    """browser_tabs as the code-first tools/list publishes it: the handoff request only."""
+    properties = {name: dict(parameter) for name, parameter in HANDOFF_PARAMETERS.items()}
+    schema = {**tool.inputSchema, "properties": properties, "required": ["action", "tab_id"]}
+    return tool.model_copy(update={"description": "Request a handoff of a tab.", "inputSchema": schema})
+
+
 # Of those, the ones tools/list leaves out until a result of the session needs them (#698):
 # browser_recover is for after a stop, and its definition is resent with every model request.
 ON_DEMAND_TOOLS = frozenset({"browser_recover"})
@@ -663,17 +682,22 @@ RECOVER_ACTIONS = {"resume": ("browser_resume", ("call", "resume_token", "observ
                    "tool": ("browser_tools_call", ("name", "arguments"))}
 _RECOVER_CALL = re.compile(rf"\b({'|'.join(tool for tool, _ in RECOVER_ACTIONS.values())})\b(\()?")
 _RECOVER_ACTION = {tool: action for action, (tool, _) in RECOVER_ACTIONS.items()}
+# The code-first listing of browser_tabs has only its request action (#698): a tab of the agent's own is
+# opened in a script.
+NEW_TAB_CALL, SCRIPT_NEW_TAB = "browser_tabs action=new", "browser.new_tab(url) in a script"
 
 
 def _surface_hint(text: str) -> str:
     """text with each call of browser_resume, browser_ask_user or browser_tools_call as this surface
     publishes it (#698): the hints are worded for the legacy tools, and the code-first surface has
     them as actions of browser_recover. browser_resume(call, resume_token) becomes
-    browser_recover(action="resume", call, resume_token); a bare name, browser_recover action=resume."""
+    browser_recover(action="resume", call, resume_token); a bare name, browser_recover action=resume.
+    browser_tabs action=new, which the code-first list does not show, becomes SCRIPT_NEW_TAB."""
     if not SCRIPTING:
         return text
     return _RECOVER_CALL.sub(lambda match: (f'browser_recover(action="{_RECOVER_ACTION[match[1]]}", ' if match[2]
-                                            else f"browser_recover action={_RECOVER_ACTION[match[1]]}"), text)
+                                            else f"browser_recover action={_RECOVER_ACTION[match[1]]}"),
+                             text.replace(NEW_TAB_CALL, SCRIPT_NEW_TAB))
 
 
 def _surface_hints(value):
@@ -692,8 +716,9 @@ def _surface_hints(value):
 
 
 class _SurfaceClient(BridgeClient):
-    """BridgeClient whose replies name the recovery calls of this server's surface (#698): the bridge
-    and the extension word their hints for the legacy tools, for a direct call and a script alike."""
+    """BridgeClient whose replies name the recovery calls and the new-tab call of this server's surface
+    (#698): the bridge and the extension word their hints for the legacy tools, for a direct call and a
+    script alike."""
 
     def request(self, method: str, endpoint: str, start_bridge: bool = True, **kwargs) -> dict:
         return _surface_hints(super().request(method, endpoint, start_bridge, **kwargs))
@@ -721,14 +746,15 @@ mcp._mcp_server.instructions = (
       "Prefer page controls, else browser_ask_user, to hand a step to the user.")
 if SCRIPTING:
     # Each rule is stated once on the code-first surface (#691, #698). browser_run_python's description
-    # has a script's default tab (the current one, which an MCP restart clears, else the viewed one),
-    # browser.tab(id) and reading, acting and waiting in one call, which stands for "group known
-    # actions" with the last sentence here; browser_recover's has what its actions are for; what a
-    # direct write does without a current tab is in no_current_tab's hint.
+    # has a script's default tab (the current one, else the viewed one), browser.tab(id) and reading,
+    # acting and waiting in one call, which stands for "group known actions" with the last sentence here;
+    # browser_recover's has what its actions are for; what a direct write does without a current tab is in
+    # no_current_tab's hint. Scripts manage tabs (#698), so the view sentence (#449: agents worked around
+    # tabs to spare the user's view) is about them, not browser_tabs new and select.
     mcp._mcp_server.instructions = (
         "Shared browser. " + _READABLE_RULE
-        + "browser_tabs request asks the user to hand over a tab (DOM writes, no native input); new opens "
-          "a background current tab and select makes any tab current, without switching the user's view. "
+        + "browser_tabs request asks the user to hand over a tab (DOM writes, no native input). Scripts "
+          "open and read tabs without switching the user's view. "
           "Prefer page controls, else browser_recover action=ask, to hand a step to the user. "
           "In scripts, return only what the next step needs; inspect before choosing unknown targets.")
 
@@ -1563,13 +1589,12 @@ async def browser_run_python(
                                min_length=1, max_length=64000)],
     timeout: Annotated[float, Field(description="Execution deadline in seconds, including browser calls.", gt=0, le=120)] = 30,
 ) -> CallToolResult:
-    """Browse with Python: read, act and wait in one call. Trusted local Python with
-    host file/network access, NOT a sandbox. Variables reset each call; tabs persist; time/re/json
-    are preloaded. Return JSON in result or print it (16 KB in all: filter in Python, state
-    coverage). tab is the current tab (an MCP restart clears it), else the viewed one (None with
-    several windows).
-    browser.tabs() -> list[dict] (id, url, title, owned); browser.tab(t["id"]) -> Tab (not a list
-    index); browser.new_tab(url) -> Tab; tab never changes, so later scripts use browser.tab(tab_id).
+    """Browse with Python: read, act and wait in one call. Trusted local Python with host file/network
+    access, NOT a sandbox. Variables reset each call; tabs persist; time/re/json are preloaded. Return
+    JSON in result or print it (16 KB in all: filter in Python, state coverage), or an image:
+    result = tab.screenshot(preview=True). tab is the current, else the viewed tab (None if several windows).
+    browser.tabs() -> list[dict] (id, url, title, owned); browser.tab(t["id"]) -> Tab;
+    browser.new_tab(url) -> Tab; tab never changes, so later scripts use browser.tab(tab_id).
     Targets: refs (e12) or selectors (CSS, text=, role=).
     Reads: tab.snapshot(target=None, max_depth=None, text=False) -> str; text() -> str;
     forms() -> list[dict]; info() -> dict; find(query: a description) -> list[dict];
@@ -1578,12 +1603,12 @@ async def browser_run_python(
     click(target); double_click; hover; drag(source, destination); fill(target, value) replaces;
     type(target, text) appends; fill_form({target: value}); check(target, True);
     select_option(target, value, by_text=False); press(key, target=None: the focused element);
-    scroll('down', 500, target=None); navigate(url); back(); handle_dialogs(accept=True) before a
-    confirm to accept (else dismissed).
+    scroll('down', 500, target=None); navigate(url); back(); close(); handle_dialogs(accept=True)
+    before a confirm to accept (else dismissed).
     wait_for(text= | text_gone= | target= | url=, timeout=10000) -> dict; raises TimedOut.
     Example: tab.fill('e12', 'Ada'); r = tab.click('e15'); result = r['snapshot'].
     A script that prints nothing and sets no result returns its last action's snapshot.
-    help(tab.query) prints a method's details. Max 100 calls. A failed read or wait raises
+    help(tab.query) prints its details. Max 100 calls. A failed read or wait raises
     KitsuneError (catchable); other failures stop the script: follow the hint, do not replay.
     """
     from .script_runner import run_python
@@ -1598,7 +1623,10 @@ async def browser_run_python(
     # #682: the rendering state of direct navigates and new tabs reaches the next script that starts.
     result = await run_python(code, _client, timeout=timeout, tab_id=tab_id, approve=approve,
                               rendering_tabs=tools.rendering_tabs)
-    return CallToolResult(content=[_compact_json(result)], isError=_failed(result))
+    image = result.pop("image", None)
+    # #698: an image result is image content, as browser_take_screenshot returns one, before the JSON.
+    shown = [ImageContent(type="image", data=image["data"], mimeType=f"image/{image['format']}")] if image else []
+    return CallToolResult(content=[*shown, _compact_json(result)], isError=_failed(result))
 
 
 # The minimal surface with local Python is the default; KITSUNE_SCRIPTING=0 keeps the legacy list (#525).

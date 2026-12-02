@@ -751,16 +751,19 @@ class Tab:
         return self._request("/api/links", {"internalOnly": internal_only})["links"]
 
     def screenshot(self, path: str | Path | None = None, *, target: str | None = None, full_page: bool = False,
-                   format: str = "png") -> bytes:
+                   format: str = "png", preview: bool = False) -> bytes:
         """The viewport, one element (target) or the full page as PNG or JPEG bytes, also written to path.
 
+        preview=True returns the image as the browser_take_screenshot MCP tool shows it to a model: one
+        over about 950,000 base64 characters comes back as a smaller, downscaled JPEG. In browser_run_python,
+        result = tab.screenshot(preview=True) returns it to the model as an image (#698).
         No capture shows the tab or focuses a window.
         """
         if target is not None and full_page:
             raise ValueError("target and full_page cannot be combined")
         if format not in ("png", "jpeg"):
             raise ValueError("format must be png or jpeg")
-        body = {"imagePreview": False, **({"format": format} if format != "png" else {})}
+        body = {"imagePreview": preview, **({"format": format} if format != "png" else {})}
         if target is not None:
             route, seconds = "/api/element-screenshot", 45
             body.update(_action_target(target))

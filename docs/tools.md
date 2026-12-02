@@ -6,7 +6,7 @@ need your approval is set in the extension's options ([Your tabs and approvals](
 
 | Setting | `tools/list` |
 | --- | --- |
-| Default (unset or `1`) | 3 [code-first tools](#default-tools), and `browser_recover` once a session needs it |
+| Default (unset or `1`) | 2 [code-first tools](#default-tools), and `browser_recover` once a session needs it |
 | `KITSUNE_SCRIPTING=0` | 27 [`core` tools](#core-tools) + 3 [gateway tools](#finding-tools-without-a-restart) |
 
 Any other value fails at startup, as do the removed `KITSUNE_CAPS`, `KITSUNE_PUBLISH` and
@@ -15,9 +15,9 @@ authorization boundary. `browser_status` reports the active `surface` (`minimal`
 
 ## Default tools
 
-- `browser_run_python`: reads, inputs, waits, conditions and filtering
-- `browser_tabs`: selection, handoff and tab lifecycle
-- `browser_take_screenshot`: return images to the model
+- `browser_run_python`: reads, inputs, waits, conditions and filtering, tabs, and images for the
+  model
+- `browser_tabs`: the handoff request (`action: "request"`)
 - `browser_recover`: what a script cannot do alone, by `action`:
     - `resume` (`call`, `resume_token`, optional `observed`, `wait`): continue a stopped call
       ([`browser_resume`](api-reference.md#browser_resumecall-resume_token-observednone-wait120))
@@ -40,6 +40,20 @@ it lists it and sends `notifications/tools/list_changed` (the server advertises
 `tools.listChanged`), once per session. It answers before it is listed, and those results' hints
 name the call, so a client that does not refresh its list on the notification can still make it.
 Script failures other than a `needs_user` stop do not name it.
+
+Scripts manage tabs and return screenshots (#698), so `browser_take_screenshot` is not listed and
+`browser_tabs` is listed with its `request` action only (`tab_id`, `reason`, `confirm_token`): a
+handoff is the one tab operation a script cannot make. `browser.tabs()` lists tabs,
+`browser.new_tab(url)` opens one in the background, `browser.tab(id)` works in any tab without
+switching your view (instead of `select`), and `tab.close()` closes one. A script whose `result`
+is PNG or JPEG bytes returns them as an image:
+
+```python
+result = browser.tab(tab_id).screenshot(preview=True)   # any tab, one the script opened included
+```
+
+`preview=True` downscales a large capture as `browser_take_screenshot` does. Both tools still
+answer a direct call with every action and argument, and the legacy list keeps them as they were.
 
 `browser_run_python` runs **trusted local Python, not a sandbox**: scripts have host file and
 network access ([Python scripting](python-api.md#python-scripting-through-mcp)). It supplies
@@ -66,6 +80,8 @@ cannot submit `confirm_token`s and are never checkpointed.
 
 | Direct tool | Python |
 | --- | --- |
+| `browser_tabs` `list`, `new`, `select`, `close` | `browser.tabs()`, `browser.new_tab(url)`, `browser.tab(id)`, `tab.close()` |
+| `browser_take_screenshot` | `result = tab.screenshot(preview=True)` |
 | `browser_close` | `tab.close()` |
 | `browser_hover` | `tab.hover(target)` |
 | `browser_drag` | `tab.drag(source, destination)` |

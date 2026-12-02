@@ -55,10 +55,11 @@ TOOL_BUDGET = 3_000  # any single core tool, full view
 # which makes them longest. About 5% headroom (#405), well within v0.7.1's 747 characters. Do not
 # drop permission/recovery rules to fit: a rule may leave the instructions only when the result
 # that needs it says it in its hint.
-# The code-first instructions were 627 characters after #691 and are 452 after #698, which left a
-# script's default tab and reading, acting and waiting in one call to browser_run_python's
-# description: about 5% headroom again.
-INSTRUCTIONS_BUDGETS = {"legacy": 590, "code-first": 475}
+# The code-first instructions were 627 characters after #691 and 452 after #698 left a script's
+# default tab and reading, acting and waiting in one call to browser_run_python's description. They
+# are 410 since #698 moved tab management into scripts, which took browser_tabs new and select out of
+# them: about 5% headroom again.
+INSTRUCTIONS_BUDGETS = {"legacy": 590, "code-first": 430}
 # The code-first surface (#691): 8,655 characters of definitions before #691, 5,914 after it,
 # when browser_run_python's description became a signature sheet and its caveats moved to
 # docstrings and to the errors raised when the mistake happens. Two lines stayed after the local
@@ -68,9 +69,13 @@ INSTRUCTIONS_BUDGETS = {"legacy": 590, "code-first": 475}
 # one tool, browser_recover (1,515), and moved "an MCP restart clears the current tab" from the
 # instructions to browser_run_python's description (28): 5,433, with about 1.4% headroom.
 # #698 then left browser_recover out of tools/list until a session needs it: 3,918 at session start,
-# with the same 77 characters of headroom. The list after a stop keeps the budget the four had.
-CODE_FIRST_TOTAL_BUDGET = 3_995
-CODE_FIRST_AFTER_STOP_BUDGET = 5_510
+# with the same 77 characters of headroom. The list after a stop kept the budget the four had.
+# #698 then moved screenshots and tab management into scripts: browser_take_screenshot (860) left
+# tools/list, browser_tabs lists only the handoff request (731 -> 513), and browser_run_python says how
+# a script returns an image (+1 net): 2,841 at session start and 4,356 after a stop, each with the same
+# 77 characters of headroom.
+CODE_FIRST_TOTAL_BUDGET = 2_918
+CODE_FIRST_AFTER_STOP_BUDGET = 4_433
 CODE_FIRST_TOOL_BUDGET = 2_330  # any single code-first tool; browser_run_python is the largest
 
 
