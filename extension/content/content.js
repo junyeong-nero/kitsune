@@ -1100,6 +1100,9 @@
     'I', 'KBD', 'LABEL', 'MARK', 'Q', 'S', 'SAMP', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP',
     'TIME', 'U', 'VAR']);
   const FIELD_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION']);
+  // Roles whose text is the page's state (#699); an <output> is a status. A snapshot without
+  // text lines lists such an element with its text, cut like an editor's value.
+  const STATE_ROLES = new Set(['status', 'alert', 'log']);
   // Elements whose text a name separates from its neighbors' with a space when their style is
   // unknown (#679); otherwise separatesText decides by computed display.
   const BLOCK_TEXT_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'CAPTION', 'DD',
@@ -1394,9 +1397,12 @@
       data.namedTarget = targetRoles.has(el.getAttribute('role')) && !!nameOf(el, false);
       // Rendered frames are listed even when their content is unavailable (cross-origin).
       data.pathOnly = pathOnly;
+      // With text lines, a state node's text is one of them. A hidden container on the way to a
+      // popup has other hidden content.
+      data.state = !withText && !pathOnly && STATE_ROLES.has(role) ? normalize(renderedText(el)) : '';
       data.useful = (maxDepth == null || domDepth <= maxDepth) &&
         (children.some(child => child.useful) || (interactive && !data.wrapper) || media || data.image ||
-          data.canvas || data.namedTarget ||
+          data.canvas || data.namedTarget || !!data.state ||
           semanticRoles.has(role) || el === target || (withText && hasOwnText(el)) ||
           (FRAME_TAGS.has(el.tagName) && hasArea(el)) || shownPopups.has(el));
       data.control = interactive ? el : onlyControl;
@@ -1514,8 +1520,10 @@
         (canvas ? 'canvas' : '') || (shownPopup ? popupRole(el) : '');
       const media = MEDIA_TAGS.has(el.tagName);
       const interactive = (isSnapshotControl(el) && !metadata.get(el).wrapper) || media;
+      // A state node's text (#699), unless an ancestor's line already shows it.
+      const state = named ? '' : metadata.get(el).state;
       const include = interactive || semanticRoles.has(role) || el === target || frame || image ||
-        canvas || namedTarget || shownPopup;
+        canvas || namedTarget || shownPopup || !!state;
       let ref = null;
       if (include) {
         if (!role) {
@@ -1524,7 +1532,8 @@
           else role = 'button';
         }
         ref = full ? elementRefs.get(el) || `s${refGeneration}e${refCounter++}` : null;
-        const name = shownPopup ? popupName(el) : nameOf(el, interactive || el === target);
+        const name = shownPopup ? popupName(el) : state ? (state.length > 160 ? clean(state) + '…' : state)
+          : nameOf(el, interactive || el === target);
         const states = [];
         const identity = interactive && !media && (!name || letterlessName(name))
           ? unnamedControlIdentity(el) : null;
@@ -1548,7 +1557,8 @@
             !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')) {
           states.push(`placeholder=${JSON.stringify(placeholder)}`);
         }
-        if (['string', 'number'].includes(typeof el.value) && !isSensitiveField(el)) {
+        // An <output>'s value is the text its state line is named by.
+        if (!state && ['string', 'number'].includes(typeof el.value) && !isSensitiveField(el)) {
           const value = clean(el.value);
           if (!buttonLike || (value && value !== name)) states.push(`value=${JSON.stringify(value)}`);
         }
@@ -1613,7 +1623,7 @@
         }
       }
       const childDepth = depth + (include ? 1 : 0);
-      named ||= interactive || role === 'heading' || image ||
+      named ||= interactive || role === 'heading' || image || !!state ||
         (namedTarget && nameOf(el, false) === normalize(redactedText(el, false, true)));
       // A hidden container on the way to a popup has other hidden content.
       if (withText && !named && !metadata.get(el).pathOnly && (el === root || !INLINE_TAGS.has(el.tagName)) &&
@@ -4755,7 +4765,7 @@
     image: 'button', checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton',
     search: 'searchbox' };
   const TAG_ROLES = { A: 'link', BUTTON: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', SUMMARY: 'button',
-    DETAILS: 'group', VIDEO: 'video', AUDIO: 'audio' };
+    DETAILS: 'group', VIDEO: 'video', AUDIO: 'audio', OUTPUT: 'status' };
 
   function isControl(el) {
     if (CONTROL_TAGS.has(el.tagName)) return true;

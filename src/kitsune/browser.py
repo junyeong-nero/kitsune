@@ -666,9 +666,11 @@ class Tab:
         """The accessibility-style tree of the page, or of target's subtree, with refs for actions.
 
         max_depth limits it below the root; text=True adds visible text lines (capped at
-        12,000 characters). Refs survive later snapshots until the node is replaced or the tab
-        navigates. Unlike the direct MCP snapshot tool, Python uses max_depth, not depth,
-        and has no boxes/filename arguments. Use tab.bounds(target) for one element's box.
+        12,000 characters). Without it, only state is listed with its text: an <output>
+        (status "...") and role=status/alert/log elements. Refs survive later snapshots until
+        the node is replaced or the tab navigates. Unlike the direct MCP snapshot tool, Python
+        uses max_depth, not depth, and has no boxes/filename arguments. Use tab.bounds(target)
+        for one element's box.
         """
         if max_depth is not None and (type(max_depth) is not int or max_depth < 0):
             raise ValueError("max_depth must be a non-negative integer")
