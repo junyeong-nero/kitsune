@@ -18,9 +18,10 @@ local program with the bridge token reaches the bridge directly. See [Security](
 
 The agent can read every tab, but writes, scrolling, hovering, focusing, navigation, reload and
 close on your tabs (and other clients') fail at once with `user_tab_read_only`. The agent should
-open its own tab (`browser_tabs action=new`) instead, or ask for yours:
+open its own tab (`browser.new_tab(url)` in a script on the default tool list, `browser_tabs
+action=new` on the legacy one) instead, or ask for yours:
 
-- `browser_tabs action=request` with an `index` or `tab_id` and a `reason` asks for a
+- `browser_tabs action=request` with a `tab_id` (or, on the legacy list, an `index`) and a `reason` asks for a
   [handoff](api-reference.md#requesting-and-returning-a-tab). You answer in the toolbar popup
   or, with elicitation, the client's prompt (up to 30 s); the first answer counts.
 - An approved tab is the agent's until you press **Take back** or its session ends. It allows

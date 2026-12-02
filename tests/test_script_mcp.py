@@ -36,7 +36,10 @@ async def main():
                       "definition_chars": sum(len(json.dumps(tool.model_dump(mode="json", exclude_none=True),
                                                              ensure_ascii=False, separators=(",", ":"))) for tool in listed.tools),
                       "instructions_chars": len(server.mcp._mcp_server.instructions),
-                      "schemas": {tool.name: tool.inputSchema for tool in listed.tools}}
+                      "schemas": {tool.name: tool.inputSchema for tool in listed.tools},
+                      # As browser_recover's tool action describes them.
+                      "described_schemas": {name: tool.inputSchema for name, tool in (await server.mcp.all_tools()).items()
+                                            if name in ("browser_tabs", "browser_take_screenshot")}}
             if "browser_run_python" in names:
                 tool = next(tool for tool in listed.tools if tool.name == "browser_run_python")
                 result.update(schema=tool.inputSchema, description=tool.description)
@@ -89,10 +92,11 @@ class ScriptMcpTests(unittest.TestCase):
                 self.assertNotEqual(reply.returncode, 0)
                 self.assertIn("KITSUNE_SCRIPTING must be 0 or 1", reply.stderr)
 
-    def test_code_first_list_has_three_tools_with_direct_recovery_but_no_publication(self):
+    def test_code_first_list_has_two_tools_with_direct_recovery_but_no_publication(self):
         # #698: browser_resume, browser_ask_user and browser_tools_call are browser_recover's actions, and
-        # browser_recover is listed once the script's needs_user stop needs it; it answered before.
-        expected = {"browser_tabs", "browser_take_screenshot", "browser_run_python"}
+        # browser_recover is listed once the script's needs_user stop needs it; it answered before. Scripts
+        # take screenshots, so browser_take_screenshot is not listed.
+        expected = {"browser_tabs", "browser_run_python"}
         result = self.probe(True)
         self.assertEqual(set(result["tools"]), expected)
         self.assertEqual(set(result["listed_after"]), expected | {"browser_recover"})
@@ -115,7 +119,9 @@ class ScriptMcpTests(unittest.TestCase):
                         if keyword not in ("description", "$schema")}
             return schema
 
-        legacy, minimal = self.probe(False)["schemas"], self.probe(True)["schemas"]
+        # #698: neither core tool is listed as it is on the legacy surface any more; browser_recover's
+        # tool action describes both with the shorter descriptions.
+        legacy, minimal = self.probe(False)["schemas"], self.probe(True)["described_schemas"]
         shared = set(minimal) & set(playwright_tools.SCHEMAS)
         self.assertEqual(len(shared), 2)
         for name in shared:
@@ -126,13 +132,27 @@ class ScriptMcpTests(unittest.TestCase):
 
     def test_tabs_new_says_it_returns_the_snapshot(self):
         # #701: 3 of 7 attempts took the same snapshot again in their first script.
-        self.assertEqual(self.probe(True)["schemas"]["browser_tabs"]["properties"]["url"]["description"],
+        self.assertEqual(self.probe(True)["described_schemas"]["browser_tabs"]["properties"]["url"]["description"],
                          "new: URL; returns its snapshot.")
 
     def test_screenshot_takes_a_tab_id_and_says_its_default(self):
         # #700: a screenshot after browser.new_tab() in a script showed the viewed tab.
-        self.assertEqual(self.probe(True)["schemas"]["browser_take_screenshot"]["properties"]["tab_id"],
+        self.assertEqual(self.probe(True)["described_schemas"]["browser_take_screenshot"]["properties"]["tab_id"],
                          {"type": "integer", "description": "Default: current tab."})
+
+    def test_code_first_lists_browser_tabs_with_the_handoff_request_only(self):
+        # #698: a script lists, opens, reads and closes tabs; only the handoff request needs browser_tabs.
+        result = self.probe(True)
+        listed = result["schemas"]["browser_tabs"]
+        self.assertEqual(listed["properties"]["action"]["enum"], ["request"])
+        self.assertEqual(set(listed["properties"]), {"action", "tab_id", "reason", "confirm_token"})
+        self.assertEqual(listed["required"], ["action", "tab_id"])
+        # Every action still answers, and browser_recover's tool action describes them all.
+        self.assertEqual(result["described_schemas"]["browser_tabs"]["properties"]["action"]["enum"],
+                         ["list", "new", "close", "select", "request"])
+        # The legacy surface lists it verbatim.
+        legacy = self.probe(False)["schemas"]["browser_tabs"]
+        self.assertEqual(legacy["properties"]["action"]["enum"], ["list", "new", "close", "select", "request"])
 
     def test_removed_settings_are_refused_at_startup(self):
         # #525: a configuration that still sets one expects a limit the server no longer applies.
@@ -151,7 +171,9 @@ class ScriptMcpTests(unittest.TestCase):
         self.assertNotIn("\n\n", raw)
         description = " ".join(raw.split())
         for signature in ("browser.tabs() -> list[dict] (id, url, title, owned)", 'browser.tab(t["id"]) -> Tab',
-                          "not a list index", "browser.new_tab(url) -> Tab",
+                          "browser.new_tab(url) -> Tab", "back(); close();",
+                          # #698: scripts return the screenshot browser_take_screenshot returned.
+                          "or an image: result = tab.screenshot(preview=True)",
                           "tab.snapshot(target=None, max_depth=None, text=False) -> str", "text() -> str",
                           "forms() -> list[dict]", "info() -> dict", "find(query: a description) -> list[dict]",
                           "query(selector: CSS, fields=None, limit=None: 50) -> list[dict]", "fill(target, value) replaces",
@@ -165,7 +187,7 @@ class ScriptMcpTests(unittest.TestCase):
                           "tab never changes, so later scripts use browser.tab(tab_id)",
                           # #698: the instructions no longer say it, and without a current tab a
                           # script's tab is the one the user views.
-                          "tab is the current tab (an MCP restart clears it), else the viewed one",
+                          "tab is the current, else the viewed tab",
                           "handle_dialogs(accept=True) before a confirm to accept (else dismissed)"):
             self.assertIn(signature, description)
 
@@ -177,7 +199,8 @@ class ScriptMcpTests(unittest.TestCase):
         calls = re.findall(r"\b([a-z_]+)\(([^()]*)\)", " ".join(browser_run_python.__doc__.split()))
         self.assertGreater(len(calls), 20)
         for name, args in calls:
-            if name != "help":
+            # result = tab.screenshot(preview=True) is an example call, not the default (#698).
+            if name != "help" and (name, args) != ("screenshot", "preview=True"):
                 with self.subTest(f"{name}({args})"):
                     self.assert_sheet_call_is_real(name, args)
 

@@ -70,9 +70,9 @@ hint with `reason: "sign_in"`. Two ways through:
 
 1. **Ask the user to click (recommended).** The agent calls `browser_ask_user` (`browser_recover`
    with `action: "ask"` on the default tool list), then finds the
-   new popup with `browser_tabs`.
+   new popup with `browser.tabs()` in a script (`browser_tabs` on the legacy list).
 2. **`browser_trusted_click`.** A real OS click opens the popup, but moves your pointer and may
-   take focus. Find the popup with `browser_tabs` afterwards.
+   take focus. Find the popup with `browser.tabs()` (or `browser_tabs`) afterwards.
 
 ## Trusted clicks
 

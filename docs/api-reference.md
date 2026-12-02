@@ -5,7 +5,7 @@ Base URL: `http://127.0.0.1:47651`
 ## MCP tool surface
 
 Every client can call every tool; the groups only sort them. `tools/list` shows the
-[4 default tools](tools.md#default-tools), or with `KITSUNE_SCRIPTING=0` the
+[3 default tools](tools.md#default-tools), or with `KITSUNE_SCRIPTING=0` the
 [`core` group](tools.md#core-tools) and the [tool gateway](#tool-gateway). See
 [Tools](tools.md#tool-list) for every tool by group.
 
@@ -32,6 +32,11 @@ name the action where this reference names the tool, for example
 `browser_recover` once a result of the session has a `needs_user` stop or hint, a
 `resume_token` or a hint that names it, and the server then sends
 `notifications/tools/list_changed` ([Default tools](tools.md#default-tools)).
+
+Scripts manage tabs and return screenshots on the default surface (#698):
+`browser_take_screenshot` is not listed, and `browser_tabs` is listed with the `request` action
+and its `tab_id`, `reason` and `confirm_token` only. Its other actions and arguments still
+answer, and `browser_recover(action="tool", name="browser_tabs")` describes all of them.
 
 `browser_status` adds `mcp_tools` to the bridge status: this MCP server's `surface`
 (`minimal` or `legacy`), its audit `client` id and its tab `owner` id

@@ -1,5 +1,6 @@
 """Python scripting over an actual stdio MCP client and the isolated Zen/Firefox fixture."""
 import asyncio
+import base64
 from http.server import BaseHTTPRequestHandler
 import json
 import re
@@ -116,6 +117,33 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
                 "code": f'result = browser.tab({tab_id}).query("h1", fields=["text"])'})
             # #525: no capability group limits the supplied browser API.
             self.assertFalse(query.isError, query)
+        self.run_scenario(run)
+
+    def test_a_script_opens_a_tab_returns_its_screenshot_as_an_image_and_closes_it(self):
+        # #698: browser_take_screenshot is not listed and browser_tabs lists the handoff request only.
+        async def run(session, tab_id):
+            listed = {tool.name: tool for tool in (await session.list_tools()).tools}
+            self.assertEqual(set(listed), {"browser_run_python", "browser_tabs"})
+            self.assertEqual(listed["browser_tabs"].inputSchema["properties"]["action"]["enum"], ["request"])
+            shot = await session.call_tool("browser_run_python", {"code": (
+                f'opened = browser.new_tab("{self.nav.origin}/a")\n'
+                "print(opened.id)\n"
+                "result = opened.screenshot(preview=True)")})
+            self.assertFalse(shot.isError, shot)
+            image, text = shot.content
+            opened = int(json.loads(text.text)["output"])
+            self.addCleanup(self.call, "/api/close-tab", {"tabId": opened})
+            self.assertNotEqual(opened, tab_id)
+            self.assertEqual(image.type, "image")
+            data = base64.b64decode(image.data)
+            self.assertEqual(image.mimeType, "image/png" if data.startswith(b"\x89PNG") else "image/jpeg")
+            self.assertTrue(data.startswith((b"\x89PNG", b"\xff\xd8\xff")))
+            self.assertLessEqual(len(image.data), 950000, "the preview browser_take_screenshot returns")
+            closed = await session.call_tool("browser_run_python", {"code": (
+                f"browser.tab({opened}).close()\n"
+                'result = [t["id"] for t in browser.tabs()]')})
+            self.assertFalse(closed.isError, closed)
+            self.assertNotIn(opened, json.loads(closed.content[0].text)["result"])
         self.run_scenario(run)
 
     def test_actions_return_what_changed_and_a_script_of_only_actions_returns_it(self):

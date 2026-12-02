@@ -4,6 +4,7 @@ Only the supplied browser object's operations use the host's BridgeClient. Arbit
 same-user Python can bypass it; enabling this tool grants local code execution.
 """
 import asyncio
+import base64
 import json
 import math
 import os
@@ -16,6 +17,7 @@ import time
 import anyio
 
 from .errors import failed
+from .script_worker import image_format
 from .tool_approvals import ROUTE_TOOLS
 
 CODE_LIMIT = 64000
@@ -230,6 +232,17 @@ def _same_link(body, reply):
     return same
 
 
+def _image(image):
+    """The worker's image result, {format, data: base64}, once its data is the PNG or JPEG it says."""
+    try:
+        valid = image_format(base64.b64decode(image["data"], validate=True)) == image["format"]
+    except (ValueError, TypeError, KeyError):  # binascii.Error is a ValueError
+        valid = False
+    if not valid:
+        raise _Stop("script_protocol_error", "Invalid image result")
+    return {"format": image["format"], "data": image["data"]}
+
+
 async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=None):
     """Fresh variables and process; preserve the host client and report every API call.
 
@@ -249,7 +262,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     that limit's code and the script's result variable, when it had one. rendering_tabs are tabs
     whose page looked like it was still rendering after a direct navigate or new tab (#682): the
     script's first read of one checks the page and warns, as after its own tab.navigate. The
-    worker takes them when the script starts, and the collection is emptied then.
+    worker takes them when the script starts, and the collection is emptied then. A script whose
+    result is PNG or JPEG bytes (tab.screenshot(preview=True), #698) returns them under image, as
+    {format, data: base64}, for the MCP server to send as image content; other bytes fail as before.
     """
     if not isinstance(code, str) or not code.strip() or len(code.encode("utf-8")) > CODE_LIMIT:
         return {"error": f"code must be non-empty Python, at most {CODE_LIMIT} UTF-8 bytes",
@@ -328,6 +343,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         # An exception the full output has no room for is said here, not lost (#570).
                         raise _Stop("script_error", "Python execution failed; see output" if dropped == before
                                     else "Python execution failed: " + message["error"][:1000])
+                    if "image" in message:
+                        return {"ok": True, "image": _image(message["image"])}
                     result, cut = _fit(message.get("result"), OUTPUT_LIMIT - len(output))
                     dropped += cut
                     return {"ok": True, **({"result": result} if result is not None else {})}

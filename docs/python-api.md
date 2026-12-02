@@ -58,13 +58,20 @@ result = tab.snapshot()
 - `tab` is the MCP-selected tab at start, else the tab you are viewing. Scripts don't change the
   MCP selection. `browser.tabs()` returns dicts with real tab ids (not MCP list indexes); wrap one
   with `browser.tab(t["id"])`.
+- Scripts manage tabs on the default surface, where `browser_tabs` lists only the handoff request
+  (#698): `browser.tabs()` lists them, `browser.new_tab(url)` opens one in the background,
+  `browser.tab(id)` works in any tab without switching your view, and `tab.close()` closes one.
 - Each run has fresh variables and a temporary working directory; tabs persist. No top-level
   `await`. A `NameError` gets a hint to get the tab again with `browser.tab(id)` and define
   values again. A `script_error` before any API call says no browser operation ran; one after
   reads and navigations only says nothing was written, so the fixed script can run again (#680).
 - Return data with `print(...)` or a JSON-compatible `result`. Intermediate reads are not sent to
-  the model. Use `browser_take_screenshot` for images; a tab the script opened is not current, so
-  pass its `tab_id`.
+  the model. To show the model an image, set `result` to PNG or JPEG bytes, such as
+  `result = browser.tab(tab_id).screenshot(preview=True)` for any tab, one the script opened
+  included (#698): the reply has that image and the usual JSON (`ok`, `output`, `operations`,
+  no `result`). `preview=True` downscales a capture over about 950,000 base64 characters to a
+  JPEG, as `browser_take_screenshot` does; a full-resolution capture can be too large for the
+  client. Other bytes are not JSON and fail as before.
 - A script that prints nothing and assigns no `result` (`result = None` is an assignment) returns
   what its last operation changed, when that was a successful `click`, `type`, `fill`,
   `select_option`, `check`, `press`, `hover`, `navigate` or a `submit_form` that loaded another
@@ -175,7 +182,7 @@ Over 10 operations the list is summarized:
 | `forms()` | Form fields with labels and values; warns when a value was cut |
 | `links(internal_only=False)` | Links |
 | `info()` | URL, title, `readyState`, sizes, scroll, recent dialogs |
-| `screenshot(path=None, target=None, full_page=False, format="png")` | Image bytes, optionally written to `path` |
+| `screenshot(path=None, target=None, full_page=False, format="png", preview=False)` | Image bytes, optionally written to `path`; `preview=True` returns the downscaled image `browser_take_screenshot` shows a model |
 | `evaluate(function, target=None)` | A JS function's JSON result (developer build). Page globals via `window.wrappedJSObject` |
 | `dom(target=None, max_depth=None)` | Interactive elements as nested dicts |
 | `images()`, `iframes()`, `meta()`, `structured_data()`, `readability()` | Images, frames, meta tags, JSON-LD/Open Graph, main article |

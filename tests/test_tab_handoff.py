@@ -359,6 +359,8 @@ time.sleep(60)
                             listed = await mcp_client.list_tools()
                             schema = next(t.inputSchema for t in listed.tools if t.name == "browser_tabs")
                             self.assertIn("confirm_token", schema["properties"])
+                            # #698: scripts manage tabs; the listing has the handoff request only.
+                            self.assertEqual(schema["properties"]["action"]["enum"], ["request"])
                             token = value["state"]["confirmToken"]
                             response = await mcp_client.call_tool("browser_tabs", {**args, "confirm_token": token})
                             self.assertTrue(json.loads(response.content[0].text)["owned"])

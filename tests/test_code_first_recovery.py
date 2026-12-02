@@ -94,7 +94,7 @@ class CodeFirstRecoveryTests(ElicitationTestCase):
         async def start():
             async with create_connected_server_and_client_session(server.mcp) as session:
                 return await listed(session)
-        self.assertEqual(anyio.run(start), {"browser_tabs", "browser_take_screenshot", "browser_run_python"})
+        self.assertEqual(anyio.run(start), {"browser_tabs", "browser_run_python"})
         self.assertEqual(server.MINIMAL_TOOLS - server.ON_DEMAND_TOOLS, anyio.run(start))
         # As tools/list publishes it once a session needs it.
         tool = anyio.run(server.mcp.all_tools)["browser_recover"]
@@ -453,7 +453,7 @@ class SurfaceHintTests(unittest.TestCase):
 
     def test_the_readme_and_the_landing_page_count_the_tools_the_surface_lists(self):
         root = Path(server.__file__).resolve().parents[2]
-        count = {4: "Four"}[len(server.MINIMAL_TOOLS)]
+        count = {3: "Three"}[len(server.MINIMAL_TOOLS)]
         self.assertIn(f"**A small tool surface.** {count} tools:", (root / "README.md").read_text(encoding="utf-8"))
         self.assertIn(f"<dt>Tools</dt><dd>{count}: ",
                       (root / "landing" / "index.html").read_text(encoding="utf-8"))

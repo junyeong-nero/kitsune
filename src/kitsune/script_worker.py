@@ -2,6 +2,7 @@
 
 This is not a sandbox. Code has ordinary local Python host access.
 """
+import base64
 import contextlib
 import json as json_module
 import re
@@ -27,6 +28,17 @@ SNAPSHOT_ACTION_ROUTES = frozenset({
 # The snapshot and the fields that say what it is: a delta or a full page, cut or whole.
 _SNAPSHOT_FIELDS = ("snapshot", "snapshot_delta", "no_visible_change", "snapshot_truncated", "snapshot_hint",
                     "navigated")
+
+
+# How a PNG and a JPEG start: a result of such bytes is returned to the model as an image (#698).
+IMAGE_SIGNATURES = {"png": b"\x89PNG\r\n\x1a\n", "jpeg": b"\xff\xd8\xff"}
+
+
+def image_format(data) -> str | None:
+    """"png" or "jpeg" for bytes that start like one, else None."""
+    if not isinstance(data, (bytes, bytearray)):
+        return None
+    return next((name for name, signature in IMAGE_SIGNATURES.items() if data.startswith(signature)), None)
 
 
 # Threads of one script share the frame stream to the host (#634): a frame is written whole, and a
@@ -161,8 +173,14 @@ def main():
         try:
             exec(compile(request["code"], "<kitsune-script>", "exec"), namespace)
             chosen = "result" in namespace or _Output.written  # result = None is an assignment too
-            _send({"event": "done", "result": namespace.get("result") if chosen
-                   else _last_action_snapshot(client.last)})
+            image = image_format(namespace.get("result"))
+            if image:
+                # #698: result = tab.screenshot(preview=True). Other bytes fail as not JSON, as before.
+                _send({"event": "done", "image": {"format": image, "data": base64.b64encode(
+                    namespace["result"]).decode("ascii")}})
+            else:
+                _send({"event": "done", "result": namespace.get("result") if chosen
+                       else _last_action_snapshot(client.last)})
         except ScriptLimit as error:
             # #618: what the script had in result, so a stopped loop does not lose it.
             kept = {}
