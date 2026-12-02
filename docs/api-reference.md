@@ -2779,6 +2779,28 @@ result adds `form_action: true`, `data_testid: true` or `data_test: true`. With 
 it stays `not_found`, with a hint naming the selector to use (#653); `browser_query` reads the
 selector as written and only adds the hint.
 
+A snapshot without text lines (`text: false`, this tool's and `tab.snapshot()`'s default) still
+lists the elements that carry state, with their text (#699): an `<output>` (a `status`) and
+elements with `role="status"`, `role="alert"` or `role="log"`. For
+`<p>Selected: <output>none</output></p>` it has `- status "none" [ref=e6]`, and after a click that
+changes the output the next one has `- status "Team, annual ($120/yr)" [ref=e6]`, so a value a
+page shows only as text is not missing from it. The line is named by the element's rendered text,
+without sensitive text, cut to 160 characters and marked with `…` where it is cut: at its end,
+or for a `log` at its start, since a log's newest entries are its last
+(`- log "…09:28 synced 09:29 synced"`). It has a ref like any role line, and an `<output>` has no
+`[value=…]` repeating its text. The text is the name also when the element has an `aria-label`,
+an `aria-labelledby` or a `<label>`; a `role=` selector's `[name=…]` reads an ARIA label first:
+`<div role="status" aria-label="Cart">3 items</div>` is `- status "3 items"`, found by
+`role=status[name="Cart"]` and not by `[name="3 items"]`, so target a state line by its ref.
+A state element without text has no line, and neither has a hidden or `aria-hidden` one, or one
+whose text is already in the name of a line it is under (a control, a heading or another state
+element): `<button>Inbox <span role="status">2 unread</span></button>` is only
+`- button "Inbox 2 unread"`, while an alert in a `- dialog "Payment"` has its own line under it.
+`role=status` matches an `<output>`. A snapshot with text lines has no state lines: the text is
+already one of its `- text "…"` lines. An `<output>` it lists for another reason (the element an
+action acted on, or a clickable one) reads `status "…"` there too, where it read `output "…"` or
+`button "…"`.
+
 Consecutive composite siblings (children containing elements, or list items) with
 identical tag/role/input-type structure show the first five items, followed by
 `- … N more similar items; snapshot e14 to list all`. A marker always hides at least three

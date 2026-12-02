@@ -42,11 +42,32 @@ LISTING = ("<!doctype html><title>Listing</title><main>"
            "<article><h2>Reviews</h2><p>Great stay</p></article></main>"
            "<footer>Footer note</footer>"
            '<p class="bio">' + "long " * 100 + "</p>")
+# #699: the benchmark's `shadow` task. The chosen plan is shown only in an <output>; the plans are
+# buttons in a shadow root. After the form: state by role, in block children, empty and hidden,
+# under a dialog and a button whose names do not hold its text, and with a label of its own.
+ANNUAL = "Team, annual ($120/yr)"
+SHADOW = """<!doctype html><meta charset=utf-8><title>shadow</title><h1>Shadow</h1>
+<form method="post"><plan-picker></plan-picker><input type="hidden" name="plan">
+<p>Selected: <output id="chosen">none</output></p><button>Subscribe</button>
+<script>customElements.define('plan-picker',class extends HTMLElement{connectedCallback(){
+const r=this.attachShadow({mode:'open'});
+r.innerHTML='<style>button{display:block;margin:.4em 0;font:inherit}</style><p>Choose a plan</p>'+
+[['team-monthly','Team, monthly ($12/mo)'],['team-annual','Team, annual ($120/yr)'],
+['business-annual','Business, annual ($300/yr)']]
+.map(([v,t])=>`<button type="button" data-v="${v}">${t}</button>`).join('');
+for(const b of r.querySelectorAll('button'))b.onclick=()=>{
+document.querySelector('[name=plan]').value=b.dataset.v;chosen.textContent=b.textContent}}});</script></form>
+<div role="alert"><p>Card declined.</p><p>Try another card.</p></div>
+<div role="status"></div><div role="alert" hidden>Hidden alert</div>
+<div role="log" style="display:none">Hidden log</div>
+<div role="dialog" tabindex="-1" aria-label="Payment"><div role="alert">Card expired.</div><button>Pay</button></div>
+<button aria-label="Notifications"><span role="status">3 new</span></button>
+<div role="status" aria-label="Cart">3 items</div>"""
 
 
 class _Site(BaseHTTPRequestHandler):
     def do_GET(self):
-        pages = {"/deals": DEALS, "/deals/48": DEAL, "/listing": LISTING}
+        pages = {"/deals": DEALS, "/deals/48": DEAL, "/listing": LISTING, "/shadow": SHADOW}
         data = (DONE if self.path.startswith("/done") else pages.get(self.path, PAGE)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -101,6 +122,45 @@ class RealBrowserPythonApiTests(harness.RealBrowserTestCase):
         self.assertTrue(self.tab.screenshot().startswith(b"\x89PNG"))
         batch = self.browser.batch([{"action": "pageText"}], tab=self.tab)
         self.assertIn("Saved Ada", batch["results"][0]["text"])
+
+    def test_a_default_snapshot_shows_the_state_an_action_changed(self):
+        # #699: without text lines, a snapshot still lists an <output> and role=status/alert/log
+        # with their text, so the text an action's result showed is in the next tab.snapshot().
+        self.tab.navigate("/shadow")
+        before = self.tab.snapshot()
+        self.assertEqual([re.sub(r" \[ref=e\d+\]", "", line) for line in before.splitlines()], [
+            '- heading "Shadow" [level=1]',
+            '- form ""',
+            '  - button "Team, monthly ($12/mo)"',
+            f'  - button "{ANNUAL}"',
+            '  - button "Business, annual ($300/yr)"',
+            '  - status "none"',
+            '  - button "Subscribe"',
+            '- alert "Card declined. Try another card."',
+            '- dialog "Payment"',
+            '  - alert "Card expired."',
+            '  - button "Pay"',
+            '- button "Notifications"',
+            '  - status "3 new"',
+            '- status "3 items"',
+        ])
+
+        clicked = self.tab.click(re.search(rf'button "{re.escape(ANNUAL)}" \[ref=(e\d+)\]', before).group(1))
+        self.assertIn(f'- text "{ANNUAL}"', clicked["snapshot"])
+        after = self.tab.snapshot()
+        self.assertEqual(after, before.replace('status "none"', f'status "{ANNUAL}"'), "same lines and refs")
+
+        # With text lines the state is its text line, once; a role= selector names the <output>.
+        readable = self.tab.snapshot(text=True)
+        self.assertEqual(readable.count(f'- text "{ANNUAL}"'), 1, readable)
+        self.assertNotRegex(readable, r"- (status|alert|log) ")
+        self.assertRegex(self.tab.snapshot(f'role=status[name="{ANNUAL}"]'),
+                         rf'^- status "{re.escape(ANNUAL)}" \[ref=e\d+\]$')
+        # A labelled state line is named by its text, but a role= selector's name is the label.
+        self.assertRegex(self.tab.snapshot('role=status[name="Cart"]'), r'^- status "3 items" \[ref=e\d+\]$')
+        with self.assertRaises(kitsune.KitsuneError) as raised:
+            self.tab.snapshot('role=status[name="3 items"]')
+        self.assertEqual(raised.exception.code, "not_found")
 
     def test_query_returns_the_rows_an_explicit_limit_asked_for(self):
         # #633: without a truncation warning; the default limit's is in test_real_browser_query_warnings.
