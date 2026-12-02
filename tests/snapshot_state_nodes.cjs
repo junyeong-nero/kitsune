@@ -199,6 +199,9 @@ const count = (snapshot, text) => snapshot.split(text).length - 1;
     assert.equal(count(readable, 'Card declined.'), 1, readable);
     assert.equal(count(readable, 'draft-7'), 1, readable);
   }
+  // An <output> such a snapshot lists as the element an action acted on reads status, with its value.
+  const acted = await command({ action: 'click', selector: refOf(after, `status "${ANNUAL}"`) });
+  assert.equal(acted.snapshot, `- form "" [ref=e3]\n  - status "${ANNUAL}" [ref=e4] [value="${ANNUAL}"]`);
 
   // 4. A delta without text lines, against a default snapshot, lists the state that changed, by
   // the ref it has.
