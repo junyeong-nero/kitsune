@@ -169,9 +169,13 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertIn('heading "Orders"', opened["snapshot"])
             self.assertNotIn("snapshot_delta", opened)
 
-            # submit_form's snapshot is taken before its navigation: it is not returned as what changed.
+            # submit_form waits for the page its submit loads (#586): that page is what changed.
             submitted = await python("tab.fill('#name', 'Bo'); tab.submit_form('#order')")
-            self.assertNotIn("result", submitted)
+            self.assertEqual(submitted["result"]["last_action"], "/api/submit-form")
+            self.assertEqual(submitted["result"]["navigated"]["title"], "Done")
+            self.assertIn("name=Bo", submitted["result"]["navigated"]["url"])
+            self.assertIn("Thanks", submitted["result"]["snapshot"])
+            self.assertNotIn("snapshot_delta", submitted["result"])
             self.assertEqual([entry["route"] for entry in submitted["operations"]], ["/api/fill", "/api/submit-form"])
             done = await python("tab.wait_for(title='Done'); result = tab.info()['url']")
             self.assertIn("name=Bo", done["result"])
