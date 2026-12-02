@@ -205,6 +205,27 @@ class RemoteDebugger:
         self.sock.close()
 
 
+# The browser starts without a URL: Zen 1.25b opens a URL from the command line in a second window,
+# apart from the window new tabs go to (#705). Its first window then holds only Zen's empty tab,
+# which the tabs API does not list, so the user's starting tab is opened here; a browser that starts
+# with a tab of its own keeps it. Zen removes its window's first tab while its workspaces start, so
+# that is awaited first. Answers how many browser windows there are.
+STARTING_TAB = """(async () => {
+  let win;
+  for (let waited = 0; ; waited += 100) {
+    win = Services.wm.getMostRecentWindow("navigator:browser");
+    if (win?.gBrowserInit?.delayedStartupFinished) break;
+    if (waited > 30000) throw new Error("no browser window finished starting");
+    await new Promise(resolve => win ? win.setTimeout(resolve, 100) : Services.tm.dispatchToMainThread(resolve));
+  }
+  await win.gZenWorkspaces?.promiseInitialized;
+  if (win.gBrowser.tabs.every(tab => tab.hasAttribute("zen-empty-tab"))) {
+    win.gBrowser.selectedTab = win.gBrowser.addTrustedTab("about:blank");
+  }
+  return [...Services.wm.getEnumerator("navigator:browser")].length;
+})()"""
+
+
 def check_extension_copy(extension, ws_port):
     """Refuse a copy that could reach the default bridge; raises AssertionError."""
     if str(ws_port) == DEFAULT_WS_PORT:
@@ -261,12 +282,16 @@ class RealBrowser:
             self.process = subprocess.Popen(
                 [self.binary, *([] if self.headed else ["--headless"]), "-no-remote", "-new-instance",
                  "-profile", str(self.profile),
-                 "-start-debugger-server", str(self.rdp_port), "about:blank"],
+                 "-start-debugger-server", str(self.rdp_port)],
                 env=env, cwd=self.root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
         debugger = RemoteDebugger(self.rdp_port)
         try:
+            windows = debugger.evaluate_in_parent(STARTING_TAB)
+            if windows != 1:
+                raise AssertionError(f"the browser started with {windows} windows; the suites need the user's "
+                                     "starting tab and the tabs they open in one window (#705)")
             debugger.install_temporary_addon(self.extension)
         finally:
             debugger.close()
