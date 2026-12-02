@@ -82,7 +82,7 @@ const plans = h('DIV', {}, button('Team, monthly ($12/mo)'), button(ANNUAL, () =
 const form = h('FORM', {}, h('P', {}, 'Selected: ', chosen), button('Subscribe'));
 // State by role, with its text in block children.
 const alert = h('DIV', { role: 'alert' }, h('P', {}, 'Card declined.'), h('P', {}, 'Try another card.'));
-// A log longer than a name: cut like an editor's value, and marked.
+// A log longer than a name keeps its end, where its newest entries are, and is marked as cut.
 const entries = Array.from({ length: 30 }, (_, i) => `09:${String(i).padStart(2, '0')} synced`).join(' ');
 const log = h('DIV', { role: 'log' }, entries);
 // A labelled state node still shows its text.
@@ -90,11 +90,19 @@ const cart = h('DIV', { role: 'status', 'aria-label': 'Cart' }, '3 items');
 // No text, no line; neither for hidden or aria-hidden ones.
 const quiet = [h('DIV', { role: 'status' }), h('OUTPUT', {}, '  '), h('DIV', { role: 'alert', hidden: '' }, 'Hidden alert'),
   h('DIV', { role: 'alert', 'aria-hidden': 'true' }, 'Unannounced alert')];
-// Listed once: a state node inside another, or inside the control or heading named by it.
+// Listed once: a state node whose text is in the name of a line it is under (another state node,
+// a control or a heading).
 const nested = h('DIV', { role: 'alert' }, 'Saved as ', h('OUTPUT', {}, 'draft-7'));
 const badge = h('BUTTON', { type: 'button' }, 'Inbox ', h('SPAN', { role: 'status' }, '2 unread'));
 const heading = h('H2', {}, 'Build ', h('OUTPUT', {}, 'passing'));
-const document = { body: h('BODY', {}, h('H1', {}, 'Shadow'), plans, form, alert, log, cart, ...quiet, nested, badge, heading),
+// Listed under a line whose name does not hold its text: a focusable dialog or a button named by
+// its aria-label, and a state node whose name is cut before it.
+const dialog = h('DIV', { role: 'dialog', tabindex: '-1', 'aria-label': 'Payment' },
+  h('DIV', { role: 'alert' }, 'Card expired.'), button('Pay'));
+const bell = h('BUTTON', { type: 'button', 'aria-label': 'Notifications' }, h('SPAN', { role: 'status' }, '3 new'));
+const report = 'Import finished with warnings. '.repeat(6);
+const summary = h('DIV', { role: 'status' }, report, h('SPAN', { role: 'alert' }, '2 rows skipped'));
+const document = { body: h('BODY', {}, h('H1', {}, 'Shadow'), plans, form, alert, log, cart, ...quiet, nested, badge, heading, dialog, bell, summary),
   title: 'shadow', getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
 
 let listener;
@@ -155,19 +163,29 @@ const count = (snapshot, text) => snapshot.split(text).length - 1;
     '  - button "Subscribe" [ref=e5]',
     // Block children's text is joined with a space, as in a name (#679).
     '- alert "Card declined. Try another card." [ref=e6]',
-    `- log "${entries.slice(0, 160)}…" [ref=e7]`,
+    `- log "…${entries.slice(-160)}" [ref=e7]`,
     '- status "3 items" [ref=e8]',
     '- alert "Saved as draft-7" [ref=e9]',
     '- button "Inbox 2 unread" [ref=e10]',
     '- heading "Build passing" [ref=e11] [level=2]',
+    '- dialog "Payment" [ref=e12]',
+    '  - alert "Card expired." [ref=e13]',
+    '  - button "Pay" [ref=e14]',
+    '- button "Notifications" [ref=e15]',
+    '  - status "3 new" [ref=e16]',
+    // The first 160 characters, marked as cut.
+    `- status "${report.slice(0, 160)}…" [ref=e17]`,
+    '  - alert "2 rows skipped" [ref=e18]',
   ].join('\n'));
-  assert.ok(entries.length > 160);
+  assert.ok(entries.length > 160 && !/^\s/.test(entries.slice(-160)) && report.length > 160);
 
   // 2. The issue: the click's result shows the chosen plan as text, and the default snapshot
   // after it shows the same text on the same line and ref as before.
   const clicked = await command({ action: 'click', selector: refOf(page, `button "${ANNUAL}"`) });
   assert.equal(clicked.snapshot_delta, true);
   assert.match(clicked.snapshot, new RegExp(`- text "${ANNUAL.replace(/[$()]/g, '\\$&')}"`), clicked.snapshot);
+  // The state line of the snapshot before is not reported as removed.
+  assert.doesNotMatch(clicked.snapshot, /removed/, clicked.snapshot);
   const after = await snapshot();
   assert.equal(after, page.replace('status "none"', `status "${ANNUAL}"`));
   assert.equal(refOf(after, `status "${ANNUAL}"`), refOf(page, 'status "none"'));

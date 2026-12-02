@@ -43,7 +43,8 @@ LISTING = ("<!doctype html><title>Listing</title><main>"
            "<footer>Footer note</footer>"
            '<p class="bio">' + "long " * 100 + "</p>")
 # #699: the benchmark's `shadow` task. The chosen plan is shown only in an <output>; the plans are
-# buttons in a shadow root. After the form: state by role, in block children, empty and hidden.
+# buttons in a shadow root. After the form: state by role, in block children, empty and hidden,
+# under a dialog and a button whose names do not hold its text, and with a label of its own.
 ANNUAL = "Team, annual ($120/yr)"
 SHADOW = """<!doctype html><meta charset=utf-8><title>shadow</title><h1>Shadow</h1>
 <form method="post"><plan-picker></plan-picker><input type="hidden" name="plan">
@@ -58,7 +59,10 @@ for(const b of r.querySelectorAll('button'))b.onclick=()=>{
 document.querySelector('[name=plan]').value=b.dataset.v;chosen.textContent=b.textContent}}});</script></form>
 <div role="alert"><p>Card declined.</p><p>Try another card.</p></div>
 <div role="status"></div><div role="alert" hidden>Hidden alert</div>
-<div role="log" style="display:none">Hidden log</div>"""
+<div role="log" style="display:none">Hidden log</div>
+<div role="dialog" tabindex="-1" aria-label="Payment"><div role="alert">Card expired.</div><button>Pay</button></div>
+<button aria-label="Notifications"><span role="status">3 new</span></button>
+<div role="status" aria-label="Cart">3 items</div>"""
 
 
 class _Site(BaseHTTPRequestHandler):
@@ -133,6 +137,12 @@ class RealBrowserPythonApiTests(harness.RealBrowserTestCase):
             '  - status "none"',
             '  - button "Subscribe"',
             '- alert "Card declined. Try another card."',
+            '- dialog "Payment"',
+            '  - alert "Card expired."',
+            '  - button "Pay"',
+            '- button "Notifications"',
+            '  - status "3 new"',
+            '- status "3 items"',
         ])
 
         clicked = self.tab.click(re.search(rf'button "{re.escape(ANNUAL)}" \[ref=(e\d+)\]', before).group(1))
@@ -146,6 +156,11 @@ class RealBrowserPythonApiTests(harness.RealBrowserTestCase):
         self.assertNotRegex(readable, r"- (status|alert|log) ")
         self.assertRegex(self.tab.snapshot(f'role=status[name="{ANNUAL}"]'),
                          rf'^- status "{re.escape(ANNUAL)}" \[ref=e\d+\]$')
+        # A labelled state line is named by its text, but a role= selector's name is the label.
+        self.assertRegex(self.tab.snapshot('role=status[name="Cart"]'), r'^- status "3 items" \[ref=e\d+\]$')
+        with self.assertRaises(kitsune.KitsuneError) as raised:
+            self.tab.snapshot('role=status[name="3 items"]')
+        self.assertEqual(raised.exception.code, "not_found")
 
     def test_query_returns_the_rows_an_explicit_limit_asked_for(self):
         # #633: without a truncation warning; the default limit's is in test_real_browser_query_warnings.
