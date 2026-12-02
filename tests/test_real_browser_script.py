@@ -421,15 +421,15 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertEqual(next(field["value"] for field in fields if field.get("name") == "name"), "Keep this draft")
             self.assertEqual(self.call("/api/page-info", {"tabId": tab_id})["title"], "Python API")
             self.assertEqual(result["failed_operation"]["recovery_tool"], "browser_submit_form")
-            described = await session.call_tool("browser_tools_call", {"name": "browser_submit_form"})
+            described = await session.call_tool("browser_recover", {"action": "tool", "name": "browser_submit_form"})
             self.assertIn("inputSchema", json.loads(described.content[0].text))
             arguments = {"selector": "#order", "tab_id": tab_id}
-            held = await session.call_tool("browser_tools_call", {
+            held = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_submit_form", "arguments": arguments})
             self.assertTrue(held.isError, held)
             token = json.loads(held.content[0].text)["state"]["confirmToken"]
             # Disposable fixture: exercise the non-eliciting client's explicit approval step.
-            submitted = await session.call_tool("browser_tools_call", {
+            submitted = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_submit_form", "arguments": {**arguments, "confirm_token": token}})
             self.assertFalse(submitted.isError, submitted)
             done = await session.call_tool("browser_run_python", {
@@ -565,7 +565,7 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             code, hint = json.loads(caught.content[0].text)["result"]
             self.assertEqual(code, "not_found")
             self.assertIn(scripted, hint)
-            clicked = await session.call_tool("browser_tools_call", {
+            clicked = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_click", "arguments": {"target": "#missing"}})
             self.assertTrue(clicked.isError, clicked)
             failed = json.loads(clicked.content[0].text)
@@ -579,7 +579,7 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
                 "code": f"tab.navigate({self.nav.origin + '/search'!r}); result = tab.snapshot()"})
             old = re.search(r'textbox "Search" \[ref=(e\d+)\]', json.loads(read.content[0].text)["result"]).group(1)
             await session.call_tool("browser_run_python", {"code": f"tab.navigate({self.nav.origin + '/search'!r})"})
-            typed = await session.call_tool("browser_tools_call", {
+            typed = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_type", "arguments": {"target": old, "text": "transit"}})
             self.assertTrue(typed.isError, typed)
             failed = json.loads(typed.content[0].text)
@@ -616,10 +616,10 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
         async def run(session, tab_id):
             refs = await self.page_a_refs(session, tab_id)
             old = refs['link "Bookmarks"']
-            clicked = await session.call_tool("browser_tools_call", {
+            clicked = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_click", "arguments": {"target": refs['link "Next"'], "element": "Next"}})
             self.assertFalse(clicked.isError, clicked)
-            stale = await session.call_tool("browser_tools_call", {
+            stale = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_click", "arguments": {"target": old, "element": "Bookmarks"}})
             self.assertTrue(stale.isError, stale)
             failed = json.loads(stale.content[0].text)

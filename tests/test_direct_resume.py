@@ -1,7 +1,8 @@
 """#376: a direct call stopped on needs_user keeps a checkpoint in the MCP server, and browser_resume
 continues it: from the held request, through the current policy, asking again only with elicitation.
 
-Uses the in-process MCP sessions and bridge of test_elicitation_approval.
+Uses the in-process MCP sessions and bridge of test_elicitation_approval, on the default code-first
+surface: a resume is browser_recover's resume action (#698).
 """
 import hashlib
 import json
@@ -26,8 +27,8 @@ class ResumeTestCase(ElicitationTestCase):
         self.addCleanup(patcher.stop)
 
     def resume(self, payload, answer=None, **arguments):
-        return self.call("browser_resume", {"call": payload["call"], "resume_token": payload["resume_token"],
-                                            **arguments}, answer)
+        return self.call("browser_recover", {"action": "resume", "call": payload["call"],
+                                             "resume_token": payload["resume_token"], **arguments}, answer)
 
     def paths(self, path):
         return [request for request in self.requests if request["path"] == path]
@@ -148,7 +149,8 @@ class DirectResumeTests(ResumeTestCase):
         self.assertEqual(self.resume(payload)[1]["code"], "needs_user")
 
     def test_another_call_goes_to_the_bridge(self):
-        result, payload = self.call("browser_resume", {"call": 987654, "resume_token": "x" * 32})
+        result, payload = self.call("browser_recover", {"action": "resume", "call": 987654,
+                                                        "resume_token": "x" * 32})
         self.assertEqual(payload["code"], "checkpoint_not_found")
         self.assertEqual(len(self.paths("/api/resume")), 1)
 

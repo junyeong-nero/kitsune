@@ -6,7 +6,7 @@ need your approval is set in the extension's options ([Your tabs and approvals](
 
 | Setting | `tools/list` |
 | --- | --- |
-| Default (unset or `1`) | 6 [code-first tools](#default-tools) |
+| Default (unset or `1`) | 4 [code-first tools](#default-tools) |
 | `KITSUNE_SCRIPTING=0` | 27 [`core` tools](#core-tools) + 3 [gateway tools](#finding-tools-without-a-restart) |
 
 Any other value fails at startup, as do the removed `KITSUNE_CAPS`, `KITSUNE_PUBLISH` and
@@ -18,8 +18,20 @@ authorization boundary. `browser_status` reports the active `surface` (`minimal`
 - `browser_run_python`: reads, inputs, waits, conditions and filtering
 - `browser_tabs`: selection, handoff and tab lifecycle
 - `browser_take_screenshot`: return images to the model
-- `browser_ask_user`, `browser_resume`: ask the user for help; continue a stopped call
-- `browser_tools_call`: inspect or run one direct tool, for approval or recovery
+- `browser_recover`: what a script cannot do alone, by `action`:
+    - `resume` (`call`, `resume_token`, optional `observed`, `wait`): continue a stopped call
+      ([`browser_resume`](api-reference.md#browser_resumecall-resume_token-observednone-wait120))
+    - `ask` (`reason`, `message`, optional `tab_id`): ask the user for help
+      ([`browser_ask_user`](api-reference.md#browser_ask_userreason-message-tab_idnone))
+    - `tool` (`name`, optional `arguments`): inspect or run one direct tool, for approval or
+      recovery (`browser_tools_call`)
+
+`browser_recover` replaced `browser_resume`, `browser_ask_user` and `browser_tools_call` on this
+list (#698), so their definitions are sent to the model once instead of three times. Each action
+runs that tool, with its validation, approvals and results; an argument of another action is an
+`invalid_argument` and nothing is sent. Hints on this surface name the action
+(`browser_recover(action="resume", call, resume_token)`). The three old names are no longer
+listed but still answer a direct call, and the legacy list keeps them.
 
 `browser_run_python` runs **trusted local Python, not a sandbox**: scripts have host file and
 network access ([Python scripting](python-api.md#python-scripting-through-mcp)). It supplies
@@ -38,7 +50,8 @@ signature. `browser.tabs()` returns dicts; wrap one with `browser.tab(t["id"])`.
 Approvals and user-tab protection apply to script requests as to direct calls. A tool that
 needs approval is asked about mid-script. Other approval stops end the script without
 replaying completed work: the result's `failed_operation.recovery_tool` names a tool to call
-through `browser_tools_call` (omit `arguments` to see its schema; pass them to run it). Scripts
+through `browser_recover` with `action: "tool"` (omit `arguments` to see its schema; pass them
+to run it). Scripts
 cannot submit `confirm_token`s and are never checkpointed.
 
 ### Python equivalents

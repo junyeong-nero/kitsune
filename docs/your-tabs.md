@@ -41,7 +41,8 @@ For a sign-in, CAPTCHA or a button that ignores synthetic clicks, results carry 
 hint (`sign_in`, `human_check`, `trusted_input`). When the agent cannot go on it calls
 `browser_ask_user`: answer Accept when done or Decline in the client's prompt, or in chat on
 clients without elicitation. For a sign-in or CAPTCHA, `browser_resume` waits until it is gone
-([details](api-reference.md#browser_ask_userreason-message-tab_idnone)).
+([details](api-reference.md#browser_ask_userreason-message-tab_idnone)). On the default tool list
+both are actions of `browser_recover` (`ask`, `resume`).
 
 ## Tools that need your approval
 

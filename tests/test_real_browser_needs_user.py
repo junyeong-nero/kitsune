@@ -53,18 +53,24 @@ def _payload(result):
     return json.loads(result.content[0].text)
 
 
-async def _ask_then_resume(env, url, user_acts):
+async def _ask_then_resume(env, url, user_acts, code_first=False):
     """Over stdio, without elicitation: open url in a tab of the agent's, ask the user to sign in there,
-    then resume while user_acts() runs on its own thread."""
+    then resume while user_acts() runs on its own thread. code_first: on the default surface, where both
+    are actions of browser_recover (#698); else with the legacy surface's browser_ask_user and browser_resume."""
+    env = {**env, "KITSUNE_SCRIPTING": "1" if code_first else "0"}
+    ask, resume = ((("browser_recover", {"action": action}) for action in ("ask", "resume")) if code_first
+                   else (("browser_ask_user", {}), ("browser_resume", {})))
     server = StdioServerParameters(command=sys.executable, args=["-m", "kitsune.server"], env=env)
     async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
+        listed = {tool.name for tool in (await session.list_tools()).tools}
+        assert {ask[0], resume[0]} <= listed, listed
         await session.call_tool("browser_tabs", {"action": "new", "url": url})
-        asked = _payload(await session.call_tool("browser_ask_user", {"reason": "sign_in",
-                                                                      "message": "Sign in to the shop, please."}))
+        asked = _payload(await session.call_tool(ask[0], {**ask[1], "reason": "sign_in",
+                                                          "message": "Sign in to the shop, please."}))
         user = asyncio.create_task(asyncio.to_thread(user_acts))
-        resumed = await session.call_tool("browser_resume", {"call": asked["call"],
-                                                             "resume_token": asked["resume_token"], "wait": 30})
+        resumed = await session.call_tool(resume[0], {**resume[1], "call": asked["call"],
+                                                      "resume_token": asked["resume_token"], "wait": 30})
         await user
     return asked, resumed
 
@@ -106,7 +112,16 @@ class RealBrowserNeedsUserTests(harness.RealBrowserTestCase):
             self.assertNotIn("needs_user", self.call("/api/snapshot", {"tabId": tab}), path)
 
     def test_browser_resume_waits_for_the_user_to_sign_in(self):
-        url = self.site.origin + "/login?resume"  # its own URL, so the user's click finds this tab
+        self.ask_then_resume(code_first=False)
+
+    def test_browser_recover_asks_then_waits_for_the_user_to_sign_in(self):
+        # #698: the same stop, asked and resumed with the one recovery tool the default surface lists.
+        asked = self.ask_then_resume(code_first=True)
+        self.assertIn('call browser_recover(action="resume", call, resume_token)', asked["hint"])
+        self.assertNotRegex(asked["hint"], "browser_(resume|ask_user|tools_call)")
+
+    def ask_then_resume(self, code_first):
+        url = self.site.origin + f"/login?resume={code_first}"  # its own URL, so the user's click finds this tab
 
         def user_signs_in():
             time.sleep(1.5)
@@ -118,7 +133,7 @@ class RealBrowserNeedsUserTests(harness.RealBrowserTestCase):
 
         started = time.monotonic()
         asked, resumed = asyncio.run(asyncio.wait_for(
-            _ask_then_resume(dict(self.bridge.env), url, user_signs_in), MCP_SESSION_TIMEOUT))
+            _ask_then_resume(dict(self.bridge.env), url, user_signs_in, code_first), MCP_SESSION_TIMEOUT))
         self.assertEqual((asked["code"], asked["state"]["reason"], asked["state"]["detail"]),
                          ("needs_user", "agent_request", "sign_in"), asked)
         self.assertEqual(asked["state"]["evidence"], {"field": "username"})
@@ -129,3 +144,4 @@ class RealBrowserNeedsUserTests(harness.RealBrowserTestCase):
         self.assertLess(time.monotonic() - started, 30, "the resume ended once the sign-in was gone")
         entries = self.call("/api/audit", {"limit": 50})["entries"]
         self.assertEqual([e["action"] for e in entries if e.get("call") == asked["call"]], ["askUser"])
+        return asked

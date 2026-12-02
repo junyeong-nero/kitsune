@@ -343,6 +343,9 @@ time.sleep(60)
                         patch.object(tools, "client", client):
                     async with create_connected_server_and_client_session(server.mcp,
                             elicitation_callback=answer if elicits else None) as mcp_client:
+                        # #698: the handoff is requested on the default code-first surface, which lists it.
+                        self.assertEqual({tool.name for tool in (await mcp_client.list_tools()).tools},
+                                         server.MINIMAL_TOOLS)
                         args = {"action": "request", "tab_id": 1, "reason": "work"}
                         response = await mcp_client.call_tool("browser_tabs", args)
                         value = json.loads(response.content[0].text)

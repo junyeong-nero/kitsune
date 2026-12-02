@@ -94,7 +94,7 @@ result = tab.snapshot()
   you or that policy refuses (`needs_user`, tab ownership, read-only mode), reads included. Printed
   output up to the stop is returned, `result` is not. Earlier writes stay applied: observe the
   page and run only the remaining work, never replay the script. An approval stop names a
-  `recovery_tool` for `browser_tools_call`. A tool [you require approval for](your-tabs.md#tools-that-need-your-approval)
+  `recovery_tool` for `browser_recover` (`action: "tool"`). A tool [you require approval for](your-tabs.md#tools-that-need-your-approval)
   pauses the script instead, without counting against the deadline.
 - A failure's `hint`, in `failed_operation` or a caught `KitsuneError`, names `tab.snapshot()`
   and `tab.wait_for(target=...)` where a direct tool's names `browser_snapshot` and

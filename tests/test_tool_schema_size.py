@@ -69,15 +69,15 @@ class ToolSchemaSizeTests(unittest.TestCase):
                   f"{run_script()}\nIf the change is intended, run `uv run python scripts/tool_schema_size.py "
                   "--update` and commit tests/tool_schema_sizes_code_first.json.")
 
-    def test_code_first_lists_six_tools_within_budget(self):
+    def test_code_first_lists_four_tools_within_budget(self):
         sizes = tool_schema_size.measure_code_first()
-        self.assertEqual(set(sizes), {"browser_tabs", "browser_take_screenshot", "browser_ask_user",
-                                      "browser_resume", "browser_run_python", "browser_tools_call"})
+        self.assertEqual(set(sizes), {"browser_tabs", "browser_take_screenshot", "browser_run_python",
+                                      "browser_recover"})
         self.assertEqual(tool_schema_size.code_first_over_budget(sizes), [],
                          "The code-first tool definitions grew past their budget (#691). Trim them, or raise "
                          "CODE_FIRST_TOTAL_BUDGET/CODE_FIRST_TOOL_BUDGET in scripts/tool_schema_size.py deliberately.")
 
-    def test_code_first_budget_catches_growth_and_stays_below_its_size_before_691(self):
+    def test_code_first_budget_catches_growth_and_stays_below_its_size_before_698(self):
         sizes = json.loads(CODE_FIRST_SNAPSHOT.read_text())
         total, tool = tool_schema_size.CODE_FIRST_TOTAL_BUDGET, tool_schema_size.CODE_FIRST_TOOL_BUDGET
         grown = {**sizes, "browser_run_python": {**sizes["browser_run_python"], "total": tool + 1}}
@@ -86,8 +86,8 @@ class ToolSchemaSizeTests(unittest.TestCase):
         padded = {**sizes, "extra": {**sizes["browser_tabs"], "total": total}}
         self.assertTrue(any(problem.startswith("code-first: ")
                             for problem in tool_schema_size.code_first_over_budget(padded)))
-        # 8,655 characters of definitions before #691.
-        self.assertLess(total, 8_655)
+        # 8,655 characters of definitions before #691, 6,019 before #698 merged the recovery tools.
+        self.assertLess(total, 6_019)
 
     def test_instructions_within_budget(self):
         sizes = tool_schema_size.measure_instructions()
@@ -106,8 +106,8 @@ class ToolSchemaSizeTests(unittest.TestCase):
         for mode in ("legacy", "code-first"):
             self.assertEqual(tool_schema_size.instructions_over_budget({**budgets, mode: budgets[mode] + 1}),
                              [f"instructions ({mode}): {budgets[mode] + 1} > budget {budgets[mode]}"])
-        # 843 characters of code-first instructions before #691.
-        self.assertLess(budgets["code-first"], 843)
+        # 843 characters of code-first instructions before #691, 627 before #698.
+        self.assertLess(budgets["code-first"], 627)
 
 
 if __name__ == "__main__":

@@ -1,17 +1,10 @@
 {
-  "browser_ask_user": {
-    "description": 154,
-    "firstParagraph": 154,
-    "inputSchema": 302,
-    "total": 641,
-    "firstParagraphTotal": 641
-  },
-  "browser_resume": {
-    "description": 142,
-    "firstParagraph": 142,
-    "inputSchema": 411,
-    "total": 736,
-    "firstParagraphTotal": 736
+  "browser_recover": {
+    "description": 449,
+    "firstParagraph": 449,
+    "inputSchema": 854,
+    "total": 1515,
+    "firstParagraphTotal": 1515
   },
   "browser_run_python": {
     "description": 1756,
@@ -33,12 +26,5 @@
     "inputSchema": 562,
     "total": 860,
     "firstParagraphTotal": 860
-  },
-  "browser_tools_call": {
-    "description": 282,
-    "firstParagraph": 282,
-    "inputSchema": 269,
-    "total": 752,
-    "firstParagraphTotal": 752
   }
 }

@@ -20,7 +20,7 @@ import weakref
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
@@ -38,7 +38,7 @@ from .bridge_client import BridgeClient
 from .errors import failed as _failed  # whether a tool's own result reports failure
 from .task_modes import APPROVAL_HEADER, CALL_HEADER, GATEWAY_TOOL_HEADER, TOOL_HEADER, user_tabs
 from .tools import DESTRUCTIVE, _on_current_tab
-from .waits import RESUME_WAIT_SECONDS, resume_wait_seconds
+from .waits import RESUME_MAX_WAIT_SECONDS, RESUME_WAIT_SECONDS, resume_wait_seconds
 
 
 # JSON Schema keywords whose values hold subschemas; everything else is a keyword value.
@@ -169,9 +169,6 @@ def _listed(tool):
     else:
         description = inspect.cleandoc(tool.description) if tool.description else tool.description
         schema = _published_schema(tool.inputSchema)
-        if SCRIPTING and tool.name == "browser_tools_call":
-            schema["properties"]["name"]["description"] = "Existing direct tool name, e.g. browser_click"
-            schema["properties"]["arguments"]["description"] = "Omit to inspect its schema; supply an object to execute"
     return tool.model_copy(update={"description": description, "inputSchema": schema})
 
 
@@ -244,12 +241,13 @@ class KitsuneMCP(FastMCP):
 
     async def _call_tool(self, name, arguments):
         # Keep old direct calls compatible; listing is discovery, not authorization. Clients that
-        # require listed tools can use the recovery dispatcher, with the identical approval path.
+        # require listed tools can use browser_recover's tool action, with the identical approval path.
         if SCRIPTING and name in GATEWAY_TOOLS and name != "browser_tools_call":
             return _error_result(
                 f"{name} is not in the code-first tool-set", "tool_moved_to_python", retryable=False,
-                hint="Use browser_run_python for browser operations. browser_tools_call(name) describes a "
-                     "direct recovery tool. KITSUNE_SCRIPTING=0 restores legacy discovery/publication.",
+                hint=_surface_hint("Use browser_run_python for browser operations. browser_tools_call(name) "
+                                   "describes a direct recovery tool. KITSUNE_SCRIPTING=0 restores legacy "
+                                   "discovery/publication."),
                 state={"tool": name})
         if name == "browser_resume":
             resumed = await self._resume_direct(arguments or {})
@@ -302,8 +300,9 @@ class KitsuneMCP(FastMCP):
                 playwright_tools.client_root.reset(root)
         return await super().call_tool(name, arguments)
 
-    def _invalid_arguments(self, name, arguments, error) -> CallToolResult:
-        """A coded invalid_argument for arguments that fail the tool's schema (#619), not pydantic's text."""
+    def _invalid_arguments(self, name, arguments, error, called=None) -> CallToolResult:
+        """A coded invalid_argument for arguments that fail the tool's schema (#619), not pydantic's text.
+        called is how the caller spelled the call when name is the tool behind a browser_recover action."""
         tool = self._tool_manager.get_tool(name)
         accepted = list(tool.parameters.get("properties", {})) if tool is not None else []
         missing = [str(e["loc"][0]) for e in error.errors() if e["type"] == "missing" and e["loc"]]
@@ -315,9 +314,9 @@ class KitsuneMCP(FastMCP):
         hint = "Pass the arguments in state.arguments."
         if "ref" in unknown and "target" in missing:
             hint = 'Pass the ref as target, for example {"target": "e12"}. ' + hint
-        if SCRIPTING:
-            hint += f' browser_tools_call(name="{name}") without arguments returns its input schema.'
-        return _error_result(f"{name}: {'; '.join(problems)}", "invalid_argument", retryable=False, hint=hint,
+        if SCRIPTING and called is None and name in TOOL_GROUPS:
+            hint += _surface_hint(f' browser_tools_call(name="{name}") without arguments returns its input schema.')
+        return _error_result(f"{called or name}: {'; '.join(problems)}", "invalid_argument", retryable=False, hint=hint,
                              state={**({"missing": missing} if missing else {}),
                                     **({"invalid": invalid} if invalid else {}),
                                     **({"unknown": unknown} if unknown else {}), "arguments": accepted})
@@ -639,10 +638,47 @@ def _scripting(value: str | None) -> bool:
 
 SCRIPTING = _scripting(os.environ.get("KITSUNE_SCRIPTING"))
 # Code-first surface: composition plus user control, images and direct recovery. See docs/tools.md.
-MINIMAL_TOOLS = frozenset({
-    "browser_tabs", "browser_take_screenshot", "browser_ask_user", "browser_resume",
-    "browser_run_python", "browser_tools_call",
-})
+MINIMAL_TOOLS = frozenset({"browser_tabs", "browser_take_screenshot", "browser_run_python", "browser_recover"})
+# The legacy tool behind each browser_recover action, and the parameters that action takes (#698).
+RECOVER_ACTIONS = {"resume": ("browser_resume", ("call", "resume_token", "observed", "wait")),
+                   "ask": ("browser_ask_user", ("reason", "message", "tab_id")),
+                   "tool": ("browser_tools_call", ("name", "arguments"))}
+_RECOVER_CALL = re.compile(rf"\b({'|'.join(tool for tool, _ in RECOVER_ACTIONS.values())})\b(\()?")
+_RECOVER_ACTION = {tool: action for action, (tool, _) in RECOVER_ACTIONS.items()}
+
+
+def _surface_hint(text: str) -> str:
+    """text with each call of browser_resume, browser_ask_user or browser_tools_call as this surface
+    publishes it (#698): the hints are worded for the legacy tools, and the code-first surface has
+    them as actions of browser_recover. browser_resume(call, resume_token) becomes
+    browser_recover(action="resume", call, resume_token); a bare name, browser_recover action=resume."""
+    if not SCRIPTING:
+        return text
+    return _RECOVER_CALL.sub(lambda match: (f'browser_recover(action="{_RECOVER_ACTION[match[1]]}", ' if match[2]
+                                            else f"browser_recover action={_RECOVER_ACTION[match[1]]}"), text)
+
+
+def _surface_hints(value):
+    """value, a bridge reply, with _surface_hint applied to every "hint" in it, at any depth, in place."""
+    if not SCRIPTING:
+        return value
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, item in items:
+        if key == "hint" and isinstance(item, str):
+            value[key] = _surface_hint(item)
+        else:
+            _surface_hints(item)
+    return value
+
+
+class _SurfaceClient(BridgeClient):
+    """BridgeClient whose replies name the recovery calls of this server's surface (#698): the bridge
+    and the extension word their hints for the legacy tools, for a direct call and a script alike."""
+
+    def request(self, method: str, endpoint: str, start_bridge: bool = True, **kwargs) -> dict:
+        return _surface_hints(super().request(method, endpoint, start_bridge, **kwargs))
+
+
 # Sent at initialize, and resent by clients with every model request. The core tools keep
 # Playwright MCP's descriptions, which cannot say that the browser is shared with its user; without
 # this, agents avoid `select` to spare the user's view and work around background tabs instead of
@@ -653,10 +689,10 @@ MINIMAL_TOOLS = frozenset({
 # (nothing ran; state.message), retrying user_active, recovering from user_tab_read_only and
 # no_current_tab (which lists the tabs this client opened before a restart, state.ownTabs), and the
 # native-input refusal of a handed-off tab.
+_READABLE_RULE = ("Every tab is readable; writes, scroll, hover and focus need your own tab. "
+                  if USER_TABS == "read-only" else "")
 mcp._mcp_server.instructions = (
-    "Shared browser. "
-    + ("Every tab is readable; writes, scroll, hover and focus need your own tab. "
-       if USER_TABS == "read-only" else "")
+    "Shared browser. " + _READABLE_RULE
     + "browser_tabs request asks the user to hand over a tab (DOM writes, no native input). "
       "browser_tabs new opens a background current tab; select makes any tab current without switching "
       "the user's view. "
@@ -664,14 +700,16 @@ mcp._mcp_server.instructions = (
       "need tab_id. Batch/workflow newTab and tabs opened from current become current. "
       "Prefer page controls, else browser_ask_user, to hand a step to the user.")
 if SCRIPTING:
-    mcp._mcp_server.instructions = mcp._mcp_server.instructions.replace(
-        "Batch/workflow newTab and tabs opened from current become current. ", "")
-    # Each rule is stated once on the code-first surface (#691): a script's default tab and
-    # browser.tab(id) are in browser_run_python's description, and what browser_tools_call is for in
-    # its own.
-    mcp._mcp_server.instructions += (
-        " Use browser_run_python for reads, input and waits. Group known actions and return only the next "
-        "needed observation; inspect before choosing unknown targets.")
+    # Each rule is stated once on the code-first surface (#691, #698). browser_run_python's description
+    # has a script's default tab (the current one, else the viewed one), browser.tab(id) and reading,
+    # acting and waiting in one call; browser_recover's has what its actions are for; what to do
+    # without a current tab is in no_current_tab's hint. What is left is said nowhere else.
+    mcp._mcp_server.instructions = (
+        "Shared browser. " + _READABLE_RULE
+        + "browser_tabs request asks the user to hand over a tab (DOM writes, no native input); new opens "
+          "a background current tab and select makes any tab current, without switching the user's view. "
+          "Prefer page controls, else browser_recover action=ask, to hand a step to the user. "
+          "In scripts, return only what the next step needs; inspect before choosing unknown targets.")
 
 # The tool browser_tools_call is running; its bridge requests name it for the audit log.
 _gateway_call: ContextVar[str | None] = ContextVar("kitsune_gateway_call", default=None)
@@ -1017,8 +1055,8 @@ REQUEST_HINTS = {
                 "you could not finish, or ask what to do instead.",
     "cancelled": "The prompt was dismissed or timed out without an answer. Ask the user in your reply.",
 }
-UNASKED_REQUEST_HINT = ("browser_resume asked nothing with wait=0. Resume with a wait to ask the user in the "
-                        "client's prompt.")
+UNASKED_REQUEST_HINT = _surface_hint("browser_resume asked nothing with wait=0. Resume with a wait to ask the "
+                                     "user in the client's prompt.")
 
 
 def _request_message(state: dict, one_step: bool = False) -> str:
@@ -1062,7 +1100,7 @@ def _hint_gone(reason: str):
 # again (browser_ask_user's returns done). A stop without a check (_page_reason) gets no checkpoint.
 PAGE_STATE_CHECKS: dict = {reason: _hint_gone(reason) for reason in ("sign_in", "human_check")}
 PAGE_STATE_POLL_SECONDS = 1
-RESUME_HINTS = {
+RESUME_HINTS = {reason: _surface_hint(hint) for reason, hint in {
     "elicitation": "If the user wants it done later, browser_resume(call, resume_token) asks them again in the "
                    "approval prompt and continues the call once they approve.",
     "token": "browser_resume(call, resume_token) checks the hold again and returns at once: it continues the "
@@ -1070,9 +1108,9 @@ RESUME_HINTS = {
     "page": "Tell the user what to do (state.message), then call browser_resume(call, resume_token): it waits "
             "up to wait seconds for the page to show the user is done, then continues the call.",
     "ask": "browser_resume(call, resume_token) asks the user again in the client's prompt.",
-}
-UNASKED_APPROVAL_HINT = ("The held action did not run: browser_resume asked nothing with wait=0. Resume with a "
-                         "wait to ask the user in the approval prompt.")
+}.items()}
+UNASKED_APPROVAL_HINT = _surface_hint("The held action did not run: browser_resume asked nothing with wait=0. "
+                                      "Resume with a wait to ask the user in the approval prompt.")
 _direct_checkpoints: dict[int, dict] = {}  # call id -> checkpoint, oldest first
 _checkpoint_clock = time.monotonic
 
@@ -1203,7 +1241,7 @@ def _gateway_headers() -> dict:
 
 # Every tool's bridge request carries this server's client and owner ids, user-tab protection
 # and approver secret.
-_client = tools.client = BridgeClient(user_tabs=USER_TABS, extra_headers=_gateway_headers, approver=True)
+_client = tools.client = _SurfaceClient(user_tabs=USER_TABS, extra_headers=_gateway_headers, approver=True)
 
 
 @functools.wraps(tools.browser_status)
@@ -1329,8 +1367,9 @@ async def browser_tools_call(
     they do to a direct call; the audit log records that the call came through here.
     """
     if name in GATEWAY_TOOLS:
-        return _gateway_error(f"{name} cannot run through browser_tools_call", "invalid_argument",
-                              f"Call {name} directly.")
+        return _gateway_error(f"{name} cannot run through " + _surface_hint("browser_tools_call"), "invalid_argument",
+                              "Pass a direct tool's name, e.g. browser_click." if SCRIPTING
+                              else f"Call {name} directly.")
     if name not in TOOL_GROUPS:
         return _gateway_error(f"Unknown tool: {name}", "unknown_tool",
                               "Use an existing direct tool name; help on the Python method describes its operation."
@@ -1405,12 +1444,58 @@ if GATEWAY:
                                          idempotentHint=True, openWorldHint=False))(browser_tools_publish)
     PUBLISHED_TOOLS |= GATEWAY_TOOLS
 elif SCRIPTING:
-    mcp.tool(description=(
-        "Only to recover one operation after a Python script stops for user approval/help, not for "
-        "ordinary browsing. A direct tool name alone returns its schema; with arguments ({} for none) it "
-        "runs with normal validation, approvals and error handling. Never replay completed script work."),
-        annotations=ToolAnnotations(title="Recover a browser operation", **DESTRUCTIVE))(browser_tools_call)
-    PUBLISHED_TOOLS.add("browser_tools_call")
+    # Unlisted (#698): browser_recover's tool action runs it, and a direct call by name still answers.
+    mcp.tool(annotations=ToolAnnotations(title="Call a tool", **DESTRUCTIVE))(browser_tools_call)
+
+
+# ── browser_recover (#698) ──
+# The code-first surface's one recovery tool: browser_resume, browser_ask_user and browser_tools_call
+# as its actions, so the per-tool overhead of a definition is paid once. An action runs the tool
+# behind it (RECOVER_ACTIONS) through call_tool, as a direct call of that tool: checkpoints,
+# elicitation, per-tool approvals and the audit log see that tool. Its annotations are those of the
+# most the tool action can run.
+
+async def browser_recover(
+    action: Literal["resume", "ask", "tool"],
+    call: int | None = None,
+    resume_token: str | None = None,
+    observed: Annotated[dict[str, str] | None, Field(
+        description='resume: container step path ("0.1") -> "applied" or "not_applied"')] = None,
+    wait: Annotated[float | None, Field(
+        description=f"resume: seconds to wait for the user, 0-{RESUME_MAX_WAIT_SECONDS}")] = None,
+    reason: Literal["sign_in", "human_check", "trusted_input", "other"] | None = None,
+    message: Annotated[str | None, Field(description="ask: what the user should do, addressed to them")] = None,
+    tab_id: Annotated[int | None, Field(description="ask: default current tab")] = None,
+    name: Annotated[str | None, Field(description="tool: direct tool, e.g. browser_click")] = None,
+    arguments: Annotated[dict | None, Field(description="tool: omit to get its schema; {} for none")] = None,
+) -> CallToolResult:
+    """When a script cannot go on; not for ordinary browsing.
+    resume(call, resume_token): continue the stopped result that has them; nothing that ran ok is sent again.
+    ask(reason, message): have the user sign in, pass a CAPTCHA (human_check), click what ignores your
+    clicks (trusted_input) or choose (other).
+    tool(name, arguments): run only the operation a script stopped on, with normal validation and
+    approvals; never replay completed script work."""
+    tool, accepted = RECOVER_ACTIONS[action]
+    given = {parameter: value for parameter, value in (
+        ("call", call), ("resume_token", resume_token), ("observed", observed), ("wait", wait), ("reason", reason),
+        ("message", message), ("tab_id", tab_id), ("name", name), ("arguments", arguments)) if value is not None}
+    called = f"browser_recover action={action}"
+    foreign = [parameter for parameter in given if parameter not in accepted]
+    if foreign:
+        return _error_result(
+            f"{called} does not take {', '.join(foreign)}", "invalid_argument", retryable=False,
+            hint=f"Nothing was sent. Pass only the arguments of action {action}, in state.arguments.",
+            state={"action": action, "unknown": foreign, "arguments": list(accepted)})
+    try:
+        mcp._tool_manager.get_tool(tool).fn_metadata.arg_model.model_validate(given)
+    except ValidationError as error:
+        return mcp._invalid_arguments(tool, given, error, called)
+    if action == "tool":
+        return await browser_tools_call(**given)
+    result = await mcp.call_tool(tool, given)
+    if isinstance(result, CallToolResult):
+        return result
+    return CallToolResult(content=list(result[0] if isinstance(result, tuple) else result))
 
 
 def _viewed_tab_id() -> int | None:
@@ -1469,7 +1554,9 @@ async def browser_run_python(
 if SCRIPTING:
     description = inspect.cleandoc(browser_run_python.__doc__)
     mcp.tool(description=description, annotations=ToolAnnotations(title="Run Python", **DESTRUCTIVE))(browser_run_python)
-    PUBLISHED_TOOLS.add("browser_run_python")
+    mcp.tool(annotations=ToolAnnotations(title="Resume, ask the user or run a direct tool", **DESTRUCTIVE))(
+        browser_recover)
+    PUBLISHED_TOOLS |= {"browser_run_python", "browser_recover"}
 
 
 # FastMCP logs at INFO through Rich, so every tool call printed a line from the MCP server and
