@@ -306,6 +306,10 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
         async def send(message):
             frame = json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n"
             if len(frame) > FRAME_LIMIT:
+                if isinstance(message.get("reply"), dict) and "dataUrl" in message["reply"]:
+                    # #698: browser_take_screenshot is not listed; its preview is a keyword away.
+                    raise _Stop("script_response_limit", "Screenshot too large for a script; use "
+                                "tab.screenshot(preview=True), which downscales it")
                 raise _Stop("script_response_limit", "Browser response too large; read a smaller subset or use a direct tool")
             process.stdin.write(frame)
             await process.stdin.drain()
@@ -330,6 +334,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                 elif event == "done":
                     if "error" in message and limited and message.get("limit") == limited:
                         kept = {}
+                        if "image" in message:  # #698: an image result, as a script that ended returns it
+                            kept["image"] = _image(message["image"])
                         if "result" in message:
                             kept["result"], cut = _fit(message["result"], OUTPUT_LIMIT - len(output))
                             dropped += cut

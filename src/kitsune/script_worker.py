@@ -41,6 +41,17 @@ def image_format(data) -> str | None:
     return next((name for name, signature in IMAGE_SIGNATURES.items() if data.startswith(signature)), None)
 
 
+# #698: a result that holds image bytes next to other values, which is not JSON.
+BYTES_RESULT_HINT = ("To return an image, set result to the PNG or JPEG bytes alone: "
+                     "result = tab.screenshot(preview=True).")
+
+
+def _image_result(namespace) -> dict | None:
+    """The script's result as {format, data: base64} when it is PNG or JPEG bytes, else None."""
+    image = image_format(namespace.get("result"))
+    return {"format": image, "data": base64.b64encode(namespace["result"]).decode("ascii")} if image else None
+
+
 # Threads of one script share the frame stream to the host (#634): a frame is written whole, and a
 # call holds the stream until its reply arrives, so each thread reads its own reply. The host runs
 # one call at a time; browser.parallel runs tabs concurrently.
@@ -173,18 +184,19 @@ def main():
         try:
             exec(compile(request["code"], "<kitsune-script>", "exec"), namespace)
             chosen = "result" in namespace or _Output.written  # result = None is an assignment too
-            image = image_format(namespace.get("result"))
+            image = _image_result(namespace)
             if image:
                 # #698: result = tab.screenshot(preview=True). Other bytes fail as not JSON, as before.
-                _send({"event": "done", "image": {"format": image, "data": base64.b64encode(
-                    namespace["result"]).decode("ascii")}})
+                _send({"event": "done", "image": image})
             else:
                 _send({"event": "done", "result": namespace.get("result") if chosen
                        else _last_action_snapshot(client.last)})
         except ScriptLimit as error:
             # #618: what the script had in result, so a stopped loop does not lose it.
             kept = {}
-            if "result" in namespace:
+            if image := _image_result(namespace):  # #698: not lost to the limit
+                kept = {"image": image}
+            elif "result" in namespace:
                 try:
                     kept = {"result": json_module.loads(json_module.dumps(namespace["result"], ensure_ascii=False))}
                 except (TypeError, ValueError):
@@ -193,6 +205,8 @@ def main():
         except BaseException as error:
             message = "".join(traceback.format_exception_only(type(error), error)).strip()
             method = _unbound_call(error) if isinstance(error, TypeError) else None
+            if isinstance(error, TypeError) and str(error) == "Object of type bytes is not JSON serializable":
+                message += f"\n{BYTES_RESULT_HINT}"
             if method is not None:
                 # #524, #574: same-named direct tools and Playwright use different arguments and
                 # semantics. Add local help, not aliases, browser calls or retries; keep the

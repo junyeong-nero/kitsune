@@ -682,17 +682,22 @@ RECOVER_ACTIONS = {"resume": ("browser_resume", ("call", "resume_token", "observ
                    "tool": ("browser_tools_call", ("name", "arguments"))}
 _RECOVER_CALL = re.compile(rf"\b({'|'.join(tool for tool, _ in RECOVER_ACTIONS.values())})\b(\()?")
 _RECOVER_ACTION = {tool: action for action, (tool, _) in RECOVER_ACTIONS.items()}
+# The code-first listing of browser_tabs has only its request action (#698): a tab of the agent's own is
+# opened in a script.
+NEW_TAB_CALL, SCRIPT_NEW_TAB = "browser_tabs action=new", "browser.new_tab(url) in a script"
 
 
 def _surface_hint(text: str) -> str:
     """text with each call of browser_resume, browser_ask_user or browser_tools_call as this surface
     publishes it (#698): the hints are worded for the legacy tools, and the code-first surface has
     them as actions of browser_recover. browser_resume(call, resume_token) becomes
-    browser_recover(action="resume", call, resume_token); a bare name, browser_recover action=resume."""
+    browser_recover(action="resume", call, resume_token); a bare name, browser_recover action=resume.
+    browser_tabs action=new, which the code-first list does not show, becomes SCRIPT_NEW_TAB."""
     if not SCRIPTING:
         return text
     return _RECOVER_CALL.sub(lambda match: (f'browser_recover(action="{_RECOVER_ACTION[match[1]]}", ' if match[2]
-                                            else f"browser_recover action={_RECOVER_ACTION[match[1]]}"), text)
+                                            else f"browser_recover action={_RECOVER_ACTION[match[1]]}"),
+                             text.replace(NEW_TAB_CALL, SCRIPT_NEW_TAB))
 
 
 def _surface_hints(value):
@@ -711,8 +716,9 @@ def _surface_hints(value):
 
 
 class _SurfaceClient(BridgeClient):
-    """BridgeClient whose replies name the recovery calls of this server's surface (#698): the bridge
-    and the extension word their hints for the legacy tools, for a direct call and a script alike."""
+    """BridgeClient whose replies name the recovery calls and the new-tab call of this server's surface
+    (#698): the bridge and the extension word their hints for the legacy tools, for a direct call and a
+    script alike."""
 
     def request(self, method: str, endpoint: str, start_bridge: bool = True, **kwargs) -> dict:
         return _surface_hints(super().request(method, endpoint, start_bridge, **kwargs))

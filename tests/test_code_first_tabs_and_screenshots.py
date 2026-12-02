@@ -2,6 +2,8 @@
 not listed and browser_tabs lists only the handoff request. The bridge is mocked; the script worker is real."""
 import base64
 import json
+from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +14,11 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from kitsune import playwright_tools, script_runner, server
 
 CURRENT_TAB, OPENED_TAB = 7, 42
+BACKGROUND = (Path(server.__file__).resolve().parents[2] / "extension" / "background" / "background.js").read_text(
+    encoding="utf-8")
+# background.js ERROR_HINTS' user_tab_read_only, as the extension sends it.
+READ_ONLY_HINT = ("Open a tab of your own with browser_tabs action=new and this URL, or request this tab with "
+                  "browser_tabs action=request.")
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 16
 
@@ -38,6 +45,11 @@ class FakeBridge:
         if route == "/api/close-tab":
             self.open.remove(body["tabId"])
             return {"ok": True, "tabId": body["tabId"]}
+        if route == "/api/fill":  # the extension's refusal of a write to a user's tab
+            return {"error": "This tab is read-only for this client", "code": "user_tab_read_only",
+                    "hint": READ_ONLY_HINT, "state": {"tabId": body["tabId"]}}
+        if route == "/api/screenshot" and body.get("full"):  # a frame over script_runner.FRAME_LIMIT
+            return {"ok": True, "dataUrl": "data:image/png;base64," + "A" * script_runner.FRAME_LIMIT}
         if route == "/api/screenshot":
             image, mime = (JPEG, "jpeg") if body.get("imagePreview") else (PNG, "png")
             return {"ok": True, "dataUrl": f"data:image/{mime};base64," + base64.b64encode(image).decode()}
@@ -51,7 +63,8 @@ class CodeFirstTabsAndScreenshotsTests(unittest.TestCase):
     def setUp(self):
         self.assertTrue(server.SCRIPTING, "the default surface is code-first")
         self.bridge = FakeBridge()
-        for patcher in (patch.object(server._client, "request", side_effect=self.bridge),
+        # Under the server's _SurfaceClient, which rewords the replies' hints for this surface.
+        for patcher in (patch.object(server.BridgeClient, "request", side_effect=self.bridge),
                         patch.object(playwright_tools, "_current_tab", CURRENT_TAB)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -94,6 +107,46 @@ class CodeFirstTabsAndScreenshotsTests(unittest.TestCase):
                 reply = json.loads(result.content[0].text)
                 self.assertEqual(reply["code"], "script_error")
                 self.assertIn("is not JSON serializable", reply["output"])
+
+    def test_a_result_with_bytes_next_to_other_values_says_how_to_return_an_image(self):
+        result = self.run_script("result = {'shot': tab.screenshot(preview=True), 'title': 'x'}")
+        reply = json.loads(result.content[0].text)
+        self.assertEqual(reply["code"], "script_error")
+        self.assertIn("set result to the PNG or JPEG bytes alone: result = tab.screenshot(preview=True)",
+                      reply["output"])
+
+    def test_an_image_result_is_kept_when_the_script_reaches_its_call_limit(self):
+        # #618 keeps a stopped script's result; an image is not JSON, so it is kept as image content.
+        result = self.run_script("result = tab.screenshot(preview=True)\n"
+                                 "while True:\n    browser.tabs()")
+        self.assertTrue(result.isError)
+        image, text = result.content
+        self.assertEqual((image.mimeType, base64.b64decode(image.data)), ("image/jpeg", JPEG))
+        self.assertEqual(json.loads(text.text)["code"], "script_operation_limit")
+
+    def test_a_screenshot_too_large_for_a_script_names_the_preview(self):
+        # browser_take_screenshot, which a direct-tool hint would name, is not listed (#698).
+        reply = json.loads(self.run_script("tab._request('/api/screenshot', {'full': True})").content[0].text)
+        self.assertEqual(reply["code"], "script_response_limit")
+        self.assertIn("tab.screenshot(preview=True)", reply["error"])
+
+    def test_hints_name_browser_new_tab_where_they_named_browser_tabs_new(self):
+        # The extension words them for browser_tabs action=new, which the code-first list does not show: the
+        # declined or cancelled handoff request, user_tab_read_only, no_tab_opened and the native-input refusal.
+        hints = re.findall(r"'[^'\n]*browser_tabs action=new[^'\n]*'", BACKGROUND)
+        self.assertEqual(len(hints), 5)
+        for hint in hints:
+            self.assertNotIn("browser_tabs action=new", server._surface_hint(hint))
+            self.assertIn("browser.new_tab(url) in a script", server._surface_hint(hint))
+        handoff = server._surface_hints({"error": "declined", "code": "needs_user", "hint": re.search(
+            r"const handoffHint = '([^']+)'", BACKGROUND)[1]})
+        self.assertEqual(handoff["hint"], "Work in a tab of your own (browser.new_tab(url) in a script), "
+                                          "or ask again with browser_tabs action=request.")
+        # A script's refused write, through the server's bridge client.
+        reply = json.loads(self.run_script("tab.fill('#name', 'Ada')").content[0].text)
+        self.assertEqual(reply["failed_operation"]["hint"],
+                         "Open a tab of your own with browser.new_tab(url) in a script and this URL, or request this "
+                         "tab with browser_tabs action=request.")
 
     def test_the_host_refuses_an_image_whose_data_is_not_the_format_it_names(self):
         for image in ({"format": "png", "data": base64.b64encode(JPEG).decode()},
