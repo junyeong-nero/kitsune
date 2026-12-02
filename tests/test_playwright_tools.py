@@ -36,6 +36,8 @@ class PublishedSurfaceTests(unittest.TestCase):
 
     def test_kitsune_additions_to_the_vendored_definitions(self):
         tools = {tool["name"]: tool for tool in VENDORED["tools"]}
+        # #700: a tab a script opened is not current, so the screenshot names it.
+        self.assertEqual(tools["browser_take_screenshot"]["inputSchema"]["properties"]["tab_id"], {"type": "integer"})
         # #701: agents took the same snapshot again in their first script.
         self.assertIn("returns its snapshot", tools["browser_tabs"]["inputSchema"]["properties"]["url"]["description"])
 
@@ -620,6 +622,24 @@ class AdapterTests(unittest.TestCase):
                                         ({"type": "png", "filename": "shot.jpg"}, "png")):
                 playwright_tools.browser_take_screenshot(**options)
                 self.assertEqual(screenshot.call_args.kwargs["format"], image_type)
+
+    def test_screenshot_tab_id_captures_that_tab_and_leaves_the_current_tab(self):
+        # #700: browser.new_tab() in a script does not make its tab current.
+        playwright_tools._current_tab = 4
+        for options, endpoint, body in (
+                ({}, "/api/screenshot", {"imagePreview": True}),
+                ({"fullPage": True}, "/api/full-page-screenshot", {"imagePreview": True}),
+                ({"target": "e1"}, "/api/element-screenshot", {"selector": "", "ref": "e1", "imagePreview": True})):
+            with self.subTest(options=options):
+                playwright_tools.browser_take_screenshot(tab_id=9, **options)
+                self.assertEqual(self.posted()[-1], (endpoint, {**body, "tabId": 9}))
+        result = asyncio.run(server.mcp.call_tool("browser_take_screenshot", {"scale": "css", "tab_id": 9}))
+        self.assertFalse(result.isError)
+        self.assertEqual(self.posted()[-1], ("/api/screenshot", {"imagePreview": True, "tabId": 9}))
+        self.assertEqual(playwright_tools._current_tab, 4)
+        # Without tab_id, the current tab, as before.
+        asyncio.run(server.mcp.call_tool("browser_take_screenshot", {"scale": "css"}))
+        self.assertEqual(self.posted()[-1], ("/api/screenshot", {"imagePreview": True, "tabId": 4}))
 
     def test_resize_targets_the_current_tab_window(self):
         playwright_tools._current_tab = 4

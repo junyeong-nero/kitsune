@@ -30,9 +30,9 @@
   "browser_take_screenshot": {
     "description": 125,
     "firstParagraph": 125,
-    "inputSchema": 496,
-    "total": 794,
-    "firstParagraphTotal": 794
+    "inputSchema": 562,
+    "total": 860,
+    "firstParagraphTotal": 860
   },
   "browser_tools_call": {
     "description": 282,

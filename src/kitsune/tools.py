@@ -124,8 +124,8 @@ def _tabless_step_write(step) -> str | None:
 def _no_current_tab_hint(name: str) -> str:
     """How the agent gets a tab for name without a current tab, with the tools it is published with (#448).
 
-    Kitsune's own tools take tab_id. The core tools' schemas, Playwright MCP's, list none: they act on
-    the current tab only.
+    Kitsune's own tools take tab_id. The schemas of the core tools that write, Playwright MCP's, list none:
+    they act on the current tab only.
     """
     if name in playwright_tools.SCHEMAS:
         return (f"Nothing was dispatched. {name} acts on the current tab: open a tab of your own with "

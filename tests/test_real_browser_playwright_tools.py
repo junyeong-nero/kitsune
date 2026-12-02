@@ -282,6 +282,40 @@ class RealBrowserPlaywrightToolTests(harness.RealBrowserTestCase):
             self.tool("browser_file_upload", {"paths": [str(path)]})
         self.text("file note.txt")
 
+    def test_screenshot_tab_id_captures_a_background_tab_without_selecting_or_showing_it(self):
+        # #700: a tab opened as a script's browser.new_tab() does is not current, so a screenshot without
+        # tab_id showed the tab the user views.
+        def viewed():
+            return [tab["id"] for tab in self.call("/api/tabs")["tabs"] if tab.get("active")]
+
+        def shot(arguments):
+            is_error, content = self.call_tool("browser_take_screenshot", {"scale": "css", **arguments})
+            self.assertFalse(is_error, content)
+            self.assertEqual(content[0].type, "image")
+            return content[0].data, json.loads(content[1].text)
+
+        other = self.open_tab(self.site.origin + "/")
+        before = viewed()
+        self.assertNotIn(other, before)
+        self.assertNotEqual(shot({})[1]["title"], "pw tools")  # no current tab: the viewed one
+        self.assertEqual(shot({"tab_id": other})[1]["title"], "pw tools")
+        self.assertIsNone(playwright_tools._current_tab)
+
+        current = self.open_current("/second")
+        image, meta = shot({"tab_id": other})
+        self.assertEqual((meta["title"], meta["url"]), ("pw tools", self.site.origin + "/"))
+        current_image, meta = shot({})
+        self.assertEqual(meta["title"], "second")
+        self.assertNotEqual(image, current_image)
+        # The captures that scroll the page name the tab too.
+        with tempfile.TemporaryDirectory() as directory:
+            for name, arguments in (("page.png", {"fullPage": True}), ("go.png", {"target": "#go"})):
+                saved = self.tool("browser_take_screenshot", {
+                    "tab_id": other, "filename": str(Path(directory, name)), **arguments})
+                self.assertTrue(Path(saved["saved_to"]).read_bytes().startswith(b"\x89PNG"), saved)
+        self.assertEqual(playwright_tools._current_tab, current)
+        self.assertEqual(viewed(), before)
+
     def test_network_console_screenshot_resize_and_close(self):
         self.open_current()
         requests = self.tool("browser_network_requests", {"static": False, "filter": "/api/data"})

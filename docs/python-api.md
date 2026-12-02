@@ -63,7 +63,8 @@ result = tab.snapshot()
   values again. A `script_error` before any API call says no browser operation ran; one after
   reads and navigations only says nothing was written, so the fixed script can run again (#680).
 - Return data with `print(...)` or a JSON-compatible `result`. Intermediate reads are not sent to
-  the model. Use `browser_take_screenshot` for images.
+  the model. Use `browser_take_screenshot` for images; a tab the script opened is not current, so
+  pass its `tab_id`.
 - A script that prints nothing and assigns no `result` (`result = None` is an assignment) returns
   what its last operation changed, when that was a successful `click`, `type`, `fill`,
   `select_option`, `check`, `press`, `hover`, `navigate` or a `submit_form` that loaded another

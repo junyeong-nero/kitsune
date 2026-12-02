@@ -88,7 +88,8 @@ works unchanged, but results are Kitsune's compact JSON. Differences:
 - **JavaScript.** `browser_evaluate` needs the developer build.
 - **Console and network.** Console capture starts on first use. Network requests come from
   resource timing; no headers or bodies.
-- **Screenshots.** PNG or JPEG; `scale` is ignored.
+- **Screenshots.** PNG or JPEG; `scale` is ignored. An extra `tab_id` captures that tab instead
+  of the current one, without making it current or showing it.
 - **Not supported.** `browser_emulate_media` and `browser_run_code_unsafe` return
   `not_supported`.
 - **File names.** A relative `filename` resolves against `KITSUNE_OUTPUT_DIR`, else the client's

@@ -126,6 +126,11 @@ class ScriptMcpTests(unittest.TestCase):
         self.assertEqual(self.probe(True)["schemas"]["browser_tabs"]["properties"]["url"]["description"],
                          "new: URL; returns its snapshot.")
 
+    def test_screenshot_takes_a_tab_id_and_says_its_default(self):
+        # #700: a screenshot after browser.new_tab() in a script showed the viewed tab.
+        self.assertEqual(self.probe(True)["schemas"]["browser_take_screenshot"]["properties"]["tab_id"],
+                         {"type": "integer", "description": "Default: current tab."})
+
     def test_removed_settings_are_refused_at_startup(self):
         # #525: a configuration that still sets one expects a limit the server no longer applies.
         for name, value in (("KITSUNE_CAPS", "core"), ("KITSUNE_PUBLISH", "core"), ("KITSUNE_MODE", "read")):

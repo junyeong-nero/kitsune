@@ -645,7 +645,8 @@
        "css",
        "device"
       ]
-     }
+     },
+     "tab_id": {"type": "integer"}
     },
     "required": [
      "scale"

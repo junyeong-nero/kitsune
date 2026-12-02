@@ -45,6 +45,7 @@ CODE_FIRST_SNAPSHOT = SNAPSHOT.with_name("tool_schema_sizes_code_first.json")
 # browser_resume and browser_ask_user (#376). The core budgets sit just above their size (about 60
 # characters, about 4% of Kitsune's two tools, after #405 trimmed those to 1,377 characters), so a
 # refresh of that file that grows it needs a deliberate raise that shows what Playwright's growth costs.
+# browser_take_screenshot's tab_id (#700) and what browser_tabs new returns (#701) took 50 of them: 3 are left.
 TOTAL_BUDGETS = {"core": 21_800}
 FIRST_PARAGRAPH_BUDGETS = {"core": 21_800}
 TOOL_BUDGET = 3_000  # any single core tool, full view
@@ -57,7 +58,8 @@ INSTRUCTIONS_BUDGETS = {"legacy": 590, "code-first": 660}
 # when browser_run_python's description became a signature sheet and its caveats moved to
 # docstrings and to the errors raised when the mistake happens. Two lines stayed after the local
 # fixtures cost calls without them: a tab a script opens is reached with browser.tab(id), and
-# handle_dialogs goes before a confirm to accept. About 2% headroom.
+# handle_dialogs goes before a confirm to accept. About 2% headroom, of which #700 and #701 took 88
+# characters: 11 are left.
 CODE_FIRST_TOTAL_BUDGET = 6_030
 CODE_FIRST_TOOL_BUDGET = 2_330  # any single code-first tool; browser_run_python is the largest
 
