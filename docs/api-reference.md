@@ -686,6 +686,8 @@ show the user; `hint` tells the agent to ask the user
                   "hint": "Kitsune noticed this; nothing was held for it. If you cannot go on without the user, ask them: browser_ask_user(reason, message)." } }
 ```
 
+On the default tool list the hint ends `browser_recover(action="ask", reason, message)`.
+
 | `reason` | When | `evidence` |
 |---|---|---|
 | `human_check` | A shown frame of a known CAPTCHA or verification widget, by origin and path: reCAPTCHA (`www.google.com` or `www.recaptcha.net`, `/recaptcha/api2/` or `/recaptcha/enterprise/` `anchor` or `bframe`), hCaptcha (`*.hcaptcha.com/captcha/…`) or Cloudflare Turnstile (`challenges.cloudflare.com/cdn-cgi/challenge-platform/…`), also in a shadow root. Not an invisible widget (`size=invisible`), a challenge frame still hidden, or `http`. Gone once every response field of these widgets on the page (`g-recaptcha-response`, `h-captcha-response`, `cf-turnstile-response`) holds a token, the widget solved | `widget` (`recaptcha`, `hcaptcha`, `turnstile`), `frame` (its origin and path) |

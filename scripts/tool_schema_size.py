@@ -53,8 +53,9 @@ TOOL_BUDGET = 3_000  # any single core tool, full view
 # which makes them longest. About 5% headroom (#405), well within v0.7.1's 747 characters. Do not
 # drop permission/recovery rules to fit: a rule may leave the instructions only when the result
 # that needs it says it in its hint.
-# The code-first instructions were 627 characters after #691 and are 452 after #698, which left what
-# browser_run_python's description already says to that description: about 5% headroom again.
+# The code-first instructions were 627 characters after #691 and are 452 after #698, which left a
+# script's default tab and reading, acting and waiting in one call to browser_run_python's
+# description: about 5% headroom again.
 INSTRUCTIONS_BUDGETS = {"legacy": 590, "code-first": 475}
 # The code-first surface (#691): 8,655 characters of definitions before #691, 5,914 after it,
 # when browser_run_python's description became a signature sheet and its caveats moved to
@@ -62,7 +63,8 @@ INSTRUCTIONS_BUDGETS = {"legacy": 590, "code-first": 475}
 # fixtures cost calls without them: a tab a script opens is reached with browser.tab(id), and
 # handle_dialogs goes before a confirm to accept. #700 and #701 added 88 characters: 6,019.
 # #698 made browser_resume, browser_ask_user and browser_tools_call (2,129 characters) the actions of
-# one tool, browser_recover (1,515): 5,405, with about 2% headroom.
+# one tool, browser_recover (1,515), and moved "an MCP restart clears the current tab" from the
+# instructions to browser_run_python's description (28): 5,433, with about 1.4% headroom.
 CODE_FIRST_TOTAL_BUDGET = 5_510
 CODE_FIRST_TOOL_BUDGET = 2_330  # any single code-first tool; browser_run_python is the largest
 

@@ -659,7 +659,9 @@ def _surface_hint(text: str) -> str:
 
 
 def _surface_hints(value):
-    """value, a bridge reply, with _surface_hint applied to every "hint" in it, at any depth, in place."""
+    """value, a bridge reply, with _surface_hint applied to every "hint" in it, at any depth, in place.
+    A page's own JSON in a reply (an evaluate result, a storage value) is not told apart: a "hint" key
+    of it that names one of the three tools is reworded too."""
     if not SCRIPTING:
         return value
     items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
@@ -701,9 +703,10 @@ mcp._mcp_server.instructions = (
       "Prefer page controls, else browser_ask_user, to hand a step to the user.")
 if SCRIPTING:
     # Each rule is stated once on the code-first surface (#691, #698). browser_run_python's description
-    # has a script's default tab (the current one, else the viewed one), browser.tab(id) and reading,
-    # acting and waiting in one call; browser_recover's has what its actions are for; what to do
-    # without a current tab is in no_current_tab's hint. What is left is said nowhere else.
+    # has a script's default tab (the current one, which an MCP restart clears, else the viewed one),
+    # browser.tab(id) and reading, acting and waiting in one call, which stands for "group known
+    # actions" with the last sentence here; browser_recover's has what its actions are for; what a
+    # direct write does without a current tab is in no_current_tab's hint.
     mcp._mcp_server.instructions = (
         "Shared browser. " + _READABLE_RULE
         + "browser_tabs request asks the user to hand over a tab (DOM writes, no native input); new opens "
@@ -1516,7 +1519,8 @@ async def browser_run_python(
     """Browse with Python: read, act and wait in one call. Trusted local Python with
     host file/network access, NOT a sandbox. Variables reset each call; tabs persist; time/re/json
     are preloaded. Return JSON in result or print it (16 KB in all: filter in Python, state
-    coverage). tab is the current tab, else the viewed one (None with several windows).
+    coverage). tab is the current tab (an MCP restart clears it), else the viewed one (None with
+    several windows).
     browser.tabs() -> list[dict] (id, url, title, owned); browser.tab(t["id"]) -> Tab (not a list
     index); browser.new_tab(url) -> Tab; tab never changes, so later scripts use browser.tab(tab_id).
     Targets: refs (e12) or selectors (CSS, text=, role=).

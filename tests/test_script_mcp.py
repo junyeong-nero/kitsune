@@ -160,6 +160,9 @@ class ScriptMcpTests(unittest.TestCase):
                           # Kept after the local fixtures (#691): without them agents acted on tab after
                           # browser.new_tab, and clicked before handle_dialogs, each costing a call.
                           "tab never changes, so later scripts use browser.tab(tab_id)",
+                          # #698: the instructions no longer say it, and without a current tab a
+                          # script's tab is the one the user views.
+                          "tab is the current tab (an MCP restart clears it), else the viewed one",
                           "handle_dialogs(accept=True) before a confirm to accept (else dismissed)"):
             self.assertIn(signature, description)
 

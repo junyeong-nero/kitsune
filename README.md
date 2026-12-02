@@ -32,7 +32,7 @@ I wanted browser automation that worked alongside me, not in my way.
 - **Keep working while the agent works.** Agent-created tabs open in the background. Selecting a tab for the agent doesn't switch the tab you see.
 - **Your tabs stay yours.** By default, the agent can read your tabs but cannot type, navigate, scroll or close them. It must request a handoff before changing one; you approve and can take it back.
 - **Stay in Firefox, Zen or LibreWolf.** Reuse your existing sessions without opening a separate Chrome browser or installing WebDriver.
-- **A small tool surface.** Six tools: Python for browser actions, plus direct controls for user help and recovery.
+- **A small tool surface.** Four tools: Python for browser actions, plus direct controls for user help and recovery.
 
 Kitsune is designed to reduce interruptions, not eliminate them: site-opened popups and
 OS-level trusted input can still move focus. See the

@@ -281,6 +281,13 @@ class SurfaceHintTests(unittest.TestCase):
                  if OLD_CALLS.search(line) and not line.lstrip().startswith("//")]
         self.assertEqual(len(lines), 1, "dialogOpenError's hint")
 
+    def test_the_readme_and_the_landing_page_count_the_tools_the_surface_lists(self):
+        root = Path(server.__file__).resolve().parents[2]
+        count = {4: "Four"}[len(server.MINIMAL_TOOLS)]
+        self.assertIn(f"**A small tool surface.** {count} tools:", (root / "README.md").read_text(encoding="utf-8"))
+        self.assertIn(f"<dt>Tools</dt><dd>{count}: ",
+                      (root / "landing" / "index.html").read_text(encoding="utf-8"))
+
     def test_the_legacy_surface_keeps_its_tools_and_its_wording(self):
         probe = ("import asyncio, json; from kitsune import server; print(json.dumps({"
                  "'tools': [t.name for t in asyncio.run(server.mcp.list_tools())], "

@@ -87,7 +87,8 @@ A held call returns `needs_user` with `state.reason: "approval"` and does not ru
 
 - **Clients with elicitation** (Claude Code, Codex) ask you in their prompt with the action,
   target and tab. Approve runs that one call; the agent never sees a token. Declined or dismissed
-  calls return `state.decision` `declined` or `cancelled`; `browser_resume` asks again. Batch and
+  calls return `state.decision` `declined` or `cancelled`; `browser_resume` (`browser_recover`'s
+  `resume` action on the default tool list) asks again. Batch and
   workflow steps are not asked about: the agent repeats the step as a direct call.
 - **Other clients** get a single-use `confirm_token` (120 s, bound to the exact action). The agent
   should ask you, then repeat the call with it. The agent can do this without asking, so it guards
