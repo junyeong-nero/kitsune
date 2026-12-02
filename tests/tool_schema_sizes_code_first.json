@@ -23,9 +23,9 @@
   "browser_tabs": {
     "description": 33,
     "firstParagraph": 33,
-    "inputSchema": 520,
-    "total": 709,
-    "firstParagraphTotal": 709
+    "inputSchema": 542,
+    "total": 731,
+    "firstParagraphTotal": 731
   },
   "browser_take_screenshot": {
     "description": 125,

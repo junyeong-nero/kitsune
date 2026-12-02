@@ -121,6 +121,11 @@ class ScriptMcpTests(unittest.TestCase):
                 self.assertEqual(structure(minimal[name]), structure(legacy[name]))
                 self.assertLess(len(json.dumps(minimal[name])), len(json.dumps(legacy[name])))
 
+    def test_tabs_new_says_it_returns_the_snapshot(self):
+        # #701: 3 of 7 attempts took the same snapshot again in their first script.
+        self.assertEqual(self.probe(True)["schemas"]["browser_tabs"]["properties"]["url"]["description"],
+                         "new: URL; returns its snapshot.")
+
     def test_removed_settings_are_refused_at_startup(self):
         # #525: a configuration that still sets one expects a limit the server no longer applies.
         for name, value in (("KITSUNE_CAPS", "core"), ("KITSUNE_PUBLISH", "core"), ("KITSUNE_MODE", "read")):

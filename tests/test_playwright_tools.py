@@ -34,6 +34,11 @@ class PublishedSurfaceTests(unittest.TestCase):
         self.assertEqual([tool["name"] for tool in listed if tool["name"] not in playwright_tools.SCHEMAS], kitsune)
         self.assertEqual([tool for tool in listed if tool["name"] not in kitsune], VENDORED["tools"])
 
+    def test_kitsune_additions_to_the_vendored_definitions(self):
+        tools = {tool["name"]: tool for tool in VENDORED["tools"]}
+        # #701: agents took the same snapshot again in their first script.
+        self.assertIn("returns its snapshot", tools["browser_tabs"]["inputSchema"]["properties"]["url"]["description"])
+
     def test_every_vendored_tool_has_an_adapter(self):
         self.assertEqual([function.__name__ for function in playwright_tools._TOOLS],
                          [tool["name"] for tool in VENDORED["tools"]])

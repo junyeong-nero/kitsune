@@ -873,7 +873,7 @@
      "confirm_token": {"type": "string", "description": "request: approval token."},
      "reason": {"type": "string", "description": "request: reason shown to user."},
      "url": {
-      "description": "new: URL.",
+      "description": "new: URL; returns its snapshot.",
       "type": "string"
      }
     },
