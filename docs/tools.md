@@ -6,7 +6,7 @@ need your approval is set in the extension's options ([Your tabs and approvals](
 
 | Setting | `tools/list` |
 | --- | --- |
-| Default (unset or `1`) | 4 [code-first tools](#default-tools) |
+| Default (unset or `1`) | 3 [code-first tools](#default-tools), and `browser_recover` once a session needs it |
 | `KITSUNE_SCRIPTING=0` | 27 [`core` tools](#core-tools) + 3 [gateway tools](#finding-tools-without-a-restart) |
 
 Any other value fails at startup, as do the removed `KITSUNE_CAPS`, `KITSUNE_PUBLISH` and
@@ -32,6 +32,14 @@ runs that tool, with its validation, approvals and results; an argument of anoth
 `invalid_argument` and nothing is sent. Hints on this surface name the action
 (`browser_recover(action="resume", call, resume_token)`). The three old names are no longer
 listed but still answer a direct call, and the legacy list keeps them.
+
+`tools/list` leaves `browser_recover` out until a result of the session needs it (#698): a
+`needs_user` stop (of a direct call, or a script's `failed_operation`), a `needs_user` hint of the
+page, a `resume_token`, or a hint that names `browser_recover` (such as `dialog_open`'s). Then
+it lists it and sends `notifications/tools/list_changed` (the server advertises
+`tools.listChanged`), once per session. It answers before it is listed, and those results' hints
+name the call, so a client that does not refresh its list on the notification can still make it.
+Script failures other than a `needs_user` stop do not name it.
 
 `browser_run_python` runs **trusted local Python, not a sandbox**: scripts have host file and
 network access ([Python scripting](python-api.md#python-scripting-through-mcp)). It supplies

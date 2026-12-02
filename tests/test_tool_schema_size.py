@@ -69,25 +69,35 @@ class ToolSchemaSizeTests(unittest.TestCase):
                   f"{run_script()}\nIf the change is intended, run `uv run python scripts/tool_schema_size.py "
                   "--update` and commit tests/tool_schema_sizes_code_first.json.")
 
-    def test_code_first_lists_four_tools_within_budget(self):
+    def test_code_first_lists_three_tools_and_browser_recover_on_demand_within_budget(self):
         sizes = tool_schema_size.measure_code_first()
         self.assertEqual(set(sizes), {"browser_tabs", "browser_take_screenshot", "browser_run_python",
                                       "browser_recover"})
+        # #698: browser_recover is listed once a session needs it.
+        self.assertEqual({name for name, tool in sizes.items() if tool.get("onDemand")}, {"browser_recover"})
         self.assertEqual(tool_schema_size.code_first_over_budget(sizes), [],
                          "The code-first tool definitions grew past their budget (#691). Trim them, or raise "
-                         "CODE_FIRST_TOTAL_BUDGET/CODE_FIRST_TOOL_BUDGET in scripts/tool_schema_size.py deliberately.")
+                         "CODE_FIRST_TOTAL_BUDGET/CODE_FIRST_AFTER_STOP_BUDGET/CODE_FIRST_TOOL_BUDGET in "
+                         "scripts/tool_schema_size.py deliberately.")
 
     def test_code_first_budget_catches_growth_and_stays_below_its_size_before_698(self):
         sizes = json.loads(CODE_FIRST_SNAPSHOT.read_text())
         total, tool = tool_schema_size.CODE_FIRST_TOTAL_BUDGET, tool_schema_size.CODE_FIRST_TOOL_BUDGET
+        after_stop = tool_schema_size.CODE_FIRST_AFTER_STOP_BUDGET
         grown = {**sizes, "browser_run_python": {**sizes["browser_run_python"], "total": tool + 1}}
         self.assertIn(f"code-first browser_run_python: {tool + 1} > per-tool budget {tool}",
                       tool_schema_size.code_first_over_budget(grown))
         padded = {**sizes, "extra": {**sizes["browser_tabs"], "total": total}}
         self.assertTrue(any(problem.startswith("code-first: ")
                             for problem in tool_schema_size.code_first_over_budget(padded)))
-        # 8,655 characters of definitions before #691, 6,019 before #698 merged the recovery tools.
-        self.assertLess(total, 6_019)
+        # An on-demand tool counts only towards the list after a stop.
+        later = {**sizes, "extra": {**sizes["browser_tabs"], "total": after_stop, "onDemand": True}}
+        self.assertEqual([problem.split(":")[0] for problem in tool_schema_size.code_first_over_budget(later)],
+                         ["code-first after a stop", "code-first extra"])
+        # 8,655 characters of definitions before #691, 6,019 before #698 merged the recovery tools, and
+        # 5,433 before #698 listed browser_recover on demand.
+        self.assertLess(total, 5_433)
+        self.assertLessEqual(after_stop, 5_510)
 
     def test_instructions_within_budget(self):
         sizes = tool_schema_size.measure_instructions()

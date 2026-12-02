@@ -64,10 +64,13 @@ async def _ask_then_resume(env, url, user_acts, code_first=False):
     async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         listed = {tool.name for tool in (await session.list_tools()).tools}
-        assert {ask[0], resume[0]} <= listed, listed
+        # browser_recover is listed once a result needs it, and answers before (#698).
+        assert (ask[0] not in listed) if code_first else ({ask[0], resume[0]} <= listed), listed
         await session.call_tool("browser_tabs", {"action": "new", "url": url})
         asked = _payload(await session.call_tool(ask[0], {**ask[1], "reason": "sign_in",
                                                           "message": "Sign in to the shop, please."}))
+        listed = {tool.name for tool in (await session.list_tools()).tools}
+        assert {ask[0], resume[0]} <= listed, listed
         user = asyncio.create_task(asyncio.to_thread(user_acts))
         resumed = await session.call_tool(resume[0], {**resume[1], "call": asked["call"],
                                                       "resume_token": asked["resume_token"], "wait": 30})

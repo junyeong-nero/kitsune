@@ -22,7 +22,9 @@ The default code-first surface (KITSUNE_SCRIPTING=1, #525) is what agents get, s
 measured the same way (#691): every tool its tools/list publishes, snapshot in
 tests/tool_schema_sizes_code_first.json, its total under CODE_FIRST_TOTAL_BUDGET and each
 tool under CODE_FIRST_TOOL_BUDGET (full view; browser_run_python has no blank line, so
-truncating clients send all of it).
+truncating clients send all of it). Tools it lists only once a session needs them
+(browser_recover, #698) are marked onDemand: the total at session start leaves them out, and
+CODE_FIRST_AFTER_STOP_BUDGET covers the list with them.
 """
 
 from __future__ import annotations
@@ -65,7 +67,10 @@ INSTRUCTIONS_BUDGETS = {"legacy": 590, "code-first": 475}
 # #698 made browser_resume, browser_ask_user and browser_tools_call (2,129 characters) the actions of
 # one tool, browser_recover (1,515), and moved "an MCP restart clears the current tab" from the
 # instructions to browser_run_python's description (28): 5,433, with about 1.4% headroom.
-CODE_FIRST_TOTAL_BUDGET = 5_510
+# #698 then left browser_recover out of tools/list until a session needs it: 3,918 at session start,
+# with the same 77 characters of headroom. The list after a stop keeps the budget the four had.
+CODE_FIRST_TOTAL_BUDGET = 3_995
+CODE_FIRST_AFTER_STOP_BUDGET = 5_510
 CODE_FIRST_TOOL_BUDGET = 2_330  # any single code-first tool; browser_run_python is the largest
 
 
@@ -79,13 +84,15 @@ def first_paragraph(description: str) -> str:
 
 
 def measure(code_first: bool = False) -> dict:
-    """Sizes of every core tool, or of every tool the code-first surface lists. The server reads
-    KITSUNE_SCRIPTING at import, so one process measures one surface."""
+    """Sizes of every core tool, or of every tool the code-first surface lists, at session start or
+    on demand (onDemand). The server reads KITSUNE_SCRIPTING at import, so one process measures one
+    surface."""
     os.environ["KITSUNE_SCRIPTING"] = "1" if code_first else "0"  # legacy: the surface TOTAL_BUDGETS cover (#525)
-    from kitsune.server import GATEWAY_TOOLS, mcp
+    from kitsune.server import GATEWAY_TOOLS, ON_DEMAND_TOOLS, mcp
 
     tools = {}
-    for tool in asyncio.run(mcp.list_tools()):
+    on_demand = [tool for name, tool in asyncio.run(mcp.all_tools()).items() if code_first and name in ON_DEMAND_TOOLS]
+    for tool in [*asyncio.run(mcp.list_tools()), *on_demand]:
         if tool.name in GATEWAY_TOOLS and not code_first:
             continue
         definition = tool.model_dump(mode="json", exclude_none=True)
@@ -96,6 +103,7 @@ def measure(code_first: bool = False) -> dict:
             "inputSchema": _compact(definition["inputSchema"]),
             "total": _compact(definition),
             "firstParagraphTotal": _compact({**definition, "description": first}),
+            **({"onDemand": True} if tool in on_demand else {}),
         }
     return dict(sorted(tools.items()))
 
@@ -148,11 +156,18 @@ def over_budget(tools: dict) -> list[str]:
                        for name, sizes in tools.items() if sizes["total"] > TOOL_BUDGET]
 
 
+def at_start(tools: dict) -> dict:
+    """The code-first tools tools/list has when a session starts: all but the onDemand ones."""
+    return {name: sizes for name, sizes in tools.items() if not sizes.get("onDemand")}
+
+
 def code_first_over_budget(tools: dict) -> list[str]:
-    """The code-first total and tools whose full size exceeds CODE_FIRST_TOTAL_BUDGET or
-    CODE_FIRST_TOOL_BUDGET."""
-    total = totals(tools)["total"]
-    problems = [f"code-first: {total} > budget {CODE_FIRST_TOTAL_BUDGET}"] if total > CODE_FIRST_TOTAL_BUDGET else []
+    """The code-first totals and tools whose full size exceeds CODE_FIRST_TOTAL_BUDGET (at session
+    start), CODE_FIRST_AFTER_STOP_BUDGET (with the onDemand tools) or CODE_FIRST_TOOL_BUDGET."""
+    start, after_stop = totals(at_start(tools))["total"], totals(tools)["total"]
+    problems = [f"code-first: {start} > budget {CODE_FIRST_TOTAL_BUDGET}"] if start > CODE_FIRST_TOTAL_BUDGET else []
+    if after_stop > CODE_FIRST_AFTER_STOP_BUDGET:
+        problems.append(f"code-first after a stop: {after_stop} > budget {CODE_FIRST_AFTER_STOP_BUDGET}")
     return problems + [f"code-first {name}: {sizes['total']} > per-tool budget {CODE_FIRST_TOOL_BUDGET}"
                        for name, sizes in tools.items() if sizes["total"] > CODE_FIRST_TOOL_BUDGET]
 
@@ -182,10 +197,14 @@ def report(tools: dict, snapshot: dict, code_first: dict, code_first_snapshot: d
         lines.append("removed since snapshot: " + ", ".join(removed))
     lines.append("code-first surface (default):")
     for name, sizes in code_first.items():
-        lines.append(row(name, sizes, code_first_snapshot.get(name, {})))
-    now, before = totals(code_first), totals(code_first_snapshot)
+        heading = f"{name} (on demand)" if sizes.get("onDemand") else name
+        lines.append(row(heading, sizes, code_first_snapshot.get(name, {})))
+    now, before = totals(at_start(code_first)), totals(at_start(code_first_snapshot))
     lines.append(row(f"code-first ({now['tools']} tools)", now, before)
                  + f"  budget {CODE_FIRST_TOTAL_BUDGET}, per tool {CODE_FIRST_TOOL_BUDGET} (full view)")
+    now, before = totals(code_first), totals(code_first_snapshot)
+    lines.append(row(f"code-first after a stop ({now['tools']})", now, before)
+                 + f"  budget {CODE_FIRST_AFTER_STOP_BUDGET}")
     removed = sorted(set(code_first_snapshot) - set(code_first))
     if removed:
         lines.append("removed since code-first snapshot: " + ", ".join(removed))

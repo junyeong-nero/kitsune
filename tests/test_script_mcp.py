@@ -53,6 +53,7 @@ async def main():
                 recovered = await session.call_tool("browser_recover", {
                     "action": "tool", "name": "browser_click", "arguments": {"target": "#send"}})
                 gateway = await session.call_tool("browser_tools_publish", {"names": ["browser_hover"]})
+                result["listed_after"] = [tool.name for tool in (await session.list_tools()).tools]
                 result.update(ok=json.loads(ok.content[0].text), failed=json.loads(failed.content[0].text),
                               described=json.loads(described.content[0].text),
                               recovered=json.loads(recovered.content[0].text), gateway=json.loads(gateway.content[0].text),
@@ -88,11 +89,13 @@ class ScriptMcpTests(unittest.TestCase):
                 self.assertNotEqual(reply.returncode, 0)
                 self.assertIn("KITSUNE_SCRIPTING must be 0 or 1", reply.stderr)
 
-    def test_code_first_list_has_four_tools_with_direct_recovery_but_no_publication(self):
-        # #698: browser_resume, browser_ask_user and browser_tools_call are browser_recover's actions.
-        expected = {"browser_tabs", "browser_take_screenshot", "browser_run_python", "browser_recover"}
+    def test_code_first_list_has_three_tools_with_direct_recovery_but_no_publication(self):
+        # #698: browser_resume, browser_ask_user and browser_tools_call are browser_recover's actions, and
+        # browser_recover is listed once the script's needs_user stop needs it; it answered before.
+        expected = {"browser_tabs", "browser_take_screenshot", "browser_run_python"}
         result = self.probe(True)
         self.assertEqual(set(result["tools"]), expected)
+        self.assertEqual(set(result["listed_after"]), expected | {"browser_recover"})
         self.assertEqual(result["described"]["name"], "browser_click")
         self.assertIn("target", result["described"]["inputSchema"]["properties"])
         self.assertNotIn("inputSchema", result["recovered"])

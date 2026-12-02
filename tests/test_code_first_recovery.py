@@ -1,5 +1,6 @@
 """Code-first scripts stop safely; browser_recover's tool action runs just the held operation, and its
-resume and ask actions are browser_resume and browser_ask_user (#698)."""
+resume and ask actions are browser_resume and browser_ask_user (#698). tools/list has it once a result
+of the session needs it."""
 import ast
 import json
 import os
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import anyio
+from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from kitsune import bridge, script_runner, server
@@ -18,10 +20,45 @@ from test_elicitation_approval import ElicitationTestCase, answer_with
 
 OLD_CALLS = re.compile(r"browser_(resume|ask_user|tools_call)")
 
+# A legacy session (KITSUNE_SCRIPTING=0) whose call stops on needs_user: its tools/list does not change.
+LEGACY_STOP = r'''import asyncio, json
+from unittest.mock import patch
+from mcp import types
+from mcp.shared.memory import create_connected_server_and_client_session
+from kitsune import server
+
+STOP = {"error": "Ask the user", "code": "needs_user", "retryable": False,
+        "state": {"reason": "agent_request", "message": "Pick a seat"}}
+
+async def main():
+    notes = []
+    async def handler(message):
+        if isinstance(message, types.ServerNotification):
+            notes.append(type(message.root).__name__)
+    with patch.object(server.BridgeClient, "request", return_value=STOP):
+        async with create_connected_server_and_client_session(server.mcp, message_handler=handler) as session:
+            before = [tool.name for tool in (await session.list_tools()).tools]
+            result = await session.call_tool("browser_ask_user", {"reason": "other", "message": "Pick a seat"})
+            await asyncio.sleep(0.05)
+            after = [tool.name for tool in (await session.list_tools()).tools]
+    print(json.dumps({"before": before, "after": after, "notes": notes,
+                      "code": json.loads(result.content[0].text)["code"]}))
+
+asyncio.run(main())
+'''
+
 
 def recover(name, arguments=None):
     """browser_recover's tool action: name alone describes the tool, with arguments it runs."""
     return {"action": "tool", "name": name, **({} if arguments is None else {"arguments": arguments})}
+
+
+async def listed(session) -> set[str]:
+    return {tool.name for tool in (await session.list_tools()).tools}
+
+
+def payload(result) -> dict:
+    return json.loads(result.content[0].text)
 
 
 class CodeFirstRecoveryTests(ElicitationTestCase):
@@ -38,14 +75,29 @@ class CodeFirstRecoveryTests(ElicitationTestCase):
         self.assertEqual({request["path"] for request in self.requests} - {"/api/mcp-activity"}, set())
         self.assertEqual(self.extension.sent, [])
 
-    def test_the_surface_lists_one_recovery_tool_with_the_annotations_of_what_it_can_run(self):
-        async def listed():
+    def in_one_session(self, run):
+        """run(session, notes) in one MCP session of a client without elicitation; notes are the names of
+        the notifications the server has sent so far."""
+        notes = []
+
+        async def handler(message):
+            if isinstance(message, types.ServerNotification):
+                notes.append(type(message.root).__name__)
+
+        async def main():
+            async with create_connected_server_and_client_session(server.mcp, message_handler=handler) as session:
+                self.assertTrue(session.get_server_capabilities().tools.listChanged)
+                return await run(session, notes)
+        return anyio.run(main)
+
+    def test_the_surface_has_one_recovery_tool_with_the_annotations_of_what_it_can_run(self):
+        async def start():
             async with create_connected_server_and_client_session(server.mcp) as session:
-                return {tool.name: tool for tool in (await session.list_tools()).tools}
-        tools = anyio.run(listed)
-        self.assertEqual(set(tools), {"browser_tabs", "browser_take_screenshot", "browser_run_python",
-                                      "browser_recover"})
-        tool = tools["browser_recover"]
+                return await listed(session)
+        self.assertEqual(anyio.run(start), {"browser_tabs", "browser_take_screenshot", "browser_run_python"})
+        self.assertEqual(server.MINIMAL_TOOLS - server.ON_DEMAND_TOOLS, anyio.run(start))
+        # As tools/list publishes it once a session needs it.
+        tool = anyio.run(server.mcp.all_tools)["browser_recover"]
         self.assertEqual(tool.inputSchema["required"], ["action"])
         self.assertEqual(tool.inputSchema["properties"]["action"]["enum"], ["resume", "ask", "tool"])
         self.assertEqual(set(tool.inputSchema["properties"]) - {"action"},
@@ -53,6 +105,121 @@ class CodeFirstRecoveryTests(ElicitationTestCase):
         # Its tool action runs tools up to destructive ones, so it is not read-only as browser_ask_user was.
         self.assertEqual((tool.annotations.readOnlyHint, tool.annotations.destructiveHint), (False, True))
         self.assertNotIn("\n\n", tool.description, "truncating clients send only the first paragraph")
+
+    def test_browser_recover_is_listed_after_the_first_needs_user_stop_which_it_resumes(self):
+        # #698 option 3: listed on demand, with one notifications/tools/list_changed for the session.
+        self.extension.url = "https://example.test/form"
+        seen = {}
+
+        async def run(session, notes):
+            seen["start"] = await listed(session)
+            failed = await session.call_tool("browser_run_python", {"code": "raise ValueError('no stop')"})
+            seen["error"] = (payload(failed)["code"], await listed(session), list(notes))
+            seen["error hint"] = payload(failed)["hint"]
+            stopped = await session.call_tool("browser_run_python", {
+                "code": "tab.fill('#name', 'Ada'); tab.click('#send')"})
+            await anyio.sleep(0.05)
+            seen["stopped"] = (payload(stopped), await listed(session), list(notes))
+            held = payload(await session.call_tool("browser_recover", recover("browser_click", {"target": "#send"})))
+            await anyio.sleep(0.05)
+            seen["held"] = (held, list(notes))
+            with patch.dict(bridge._policy, {"ask": False}):  # the user turned ask-before-act off
+                done = await session.call_tool("browser_recover", {"action": "resume", "call": held["call"],
+                                                                   "resume_token": held["resume_token"]})
+            seen["done"] = (done.isError, payload(done), await listed(session), list(notes))
+
+        self.in_one_session(run)
+        self.assertNotIn("browser_recover", seen["start"])
+        self.assertEqual(seen["error"], ("script_error", seen["start"], []), "a stop without the user lists nothing")
+        self.assertNotIn("browser_recover", seen["error hint"], "nor names it")
+        stopped, tools, notes = seen["stopped"]
+        self.assertEqual(stopped["failed_operation"]["code"], "needs_user")
+        # Clients that ignore notifications/tools/list_changed still get the call to make.
+        self.assertIn('browser_recover(action="tool", name=recovery_tool)', stopped["failed_operation"]["hint"])
+        self.assertEqual(tools, seen["start"] | {"browser_recover"})
+        self.assertEqual(notes, ["ToolListChangedNotification"])
+        held, notes = seen["held"]
+        self.assertEqual((held["code"], held["state"]["reason"]), ("needs_user", "approval"))
+        self.assertIn('browser_recover(action="resume", call, resume_token)', held["hint"])
+        self.assertEqual(notes, ["ToolListChangedNotification"], "sent once per session")
+        failed, done, tools, notes = seen["done"]
+        self.assertFalse(failed, done)
+        self.assertEqual(len(self.extension.actions("click")), 1)
+        self.assertEqual(len(self.extension.actions("fill")), 1, "the script's fill is not sent again")
+        self.assertEqual((tools, notes), (seen["start"] | {"browser_recover"}, ["ToolListChangedNotification"]))
+
+    def test_a_direct_call_checkpoint_lists_browser_recover_which_answers_while_unlisted(self):
+        # Listing is discovery, not authorization (#704): browser_recover runs before it is listed, and
+        # a direct call's hold with a resume_token lists it.
+        seen = {}
+
+        async def run(session, notes):
+            seen["start"] = await listed(session)
+            described = await session.call_tool("browser_recover", recover("browser_click"))
+            seen["described"] = (described.isError, await listed(session), list(notes))
+            held = await session.call_tool("browser_click", {"target": "#send"})
+            await anyio.sleep(0.05)
+            seen["held"] = (payload(held), await listed(session), list(notes))
+
+        self.in_one_session(run)
+        self.assertEqual(seen["described"], (False, seen["start"], []))
+        held, tools, notes = seen["held"]
+        self.assertEqual(held["code"], "needs_user")
+        self.assertIn("resume_token", held)
+        self.assertIn('browser_recover(action="resume", call, resume_token)', held["hint"])
+        self.assertEqual((tools, notes), (seen["start"] | {"browser_recover"}, ["ToolListChangedNotification"]))
+
+    def test_a_script_stopped_by_an_open_dialog_lists_browser_recover_for_its_ask(self):
+        # dialog_open is no needs_user stop, but its hint asks the user through browser_recover (#709 review).
+        fake = self.extension
+
+        async def extension(action, params=None, timeout=30):
+            if action == "click":
+                return {"error": "A native confirm() dialog is open in this tab and blocks the page",
+                        "code": "dialog_open", "retryable": False,
+                        "hint": "Ask the user to answer it (browser_ask_user), then check the page.",
+                        "state": {"tabId": params.get("tabId"), "dialog": {"type": "confirm"}}}
+            return await fake(action, params, timeout)
+
+        self.extension = extension
+        self.addCleanup(setattr, self, "extension", fake)
+
+        async def run(session, notes):
+            start = await listed(session)
+            with patch.dict(bridge._policy, {"ask": False}):
+                stopped = payload(await session.call_tool("browser_run_python", {"code": "tab.click('#send')"}))
+            await anyio.sleep(0.05)
+            return start, stopped, await listed(session), list(notes)
+
+        start, stopped, tools, notes = self.in_one_session(run)
+        self.assertNotIn("browser_recover", start)
+        self.assertEqual(stopped["failed_operation"]["code"], "dialog_open")
+        self.assertIn("browser_recover action=ask", stopped["failed_operation"]["hint"])
+        self.assertEqual((tools, notes), (start | {"browser_recover"}, ["ToolListChangedNotification"]))
+
+    def test_what_needs_browser_recover(self):
+        for value, needs in (
+                ({"ok": True, "snapshot": "- text \"needs_user\""}, False),
+                ({"ok": True, "result": "needs_user"}, False),
+                ({"ok": True, "needs_user": None}, False),
+                ({"error": "x", "code": "script_error"}, False),
+                ({"error": "held", "code": "needs_user", "state": {"reason": "approval"}}, True),
+                ({"code": "script_operation_failed", "failed_operation": {"code": "needs_user"}}, True),
+                ({"ok": True, "needs_user": {"reason": "sign_in", "hint": "ask them"}}, True),
+                ({"ok": True, "results": [{"ok": True}, {"needs_user": {"reason": "human_check"}}]}, True),
+                ({"error": "stopped", "code": "step_failed", "call": 3, "resume_token": "t"}, True),
+                # A result whose hint names browser_recover needs it, whatever its code (#709 review).
+                ({"code": "dialog_open", "hint": "Ask the user to answer it (browser_recover action=ask)."}, True),
+                ({"code": "script_operation_failed", "failed_operation": {
+                    "code": "permission_required", "hint": "ask them (browser_recover action=ask) to turn on"}}, True),
+                ({"code": "tool_moved_to_python", "hint": "browser_recover(action=\"tool\", name) describes"}, True),
+                ({"code": "permission_required", "hint": "Reload Kitsune (browser_reload_extension)."}, False),
+                ({"ok": True, "result": {"text": "browser_recover"}}, False)):
+            with self.subTest(value=value):
+                result = types.CallToolResult(content=[server._compact_json(value)])
+                self.assertIs(server._needs_recovery(result), needs)
+        self.assertFalse(server._needs_recovery(types.CallToolResult(
+            content=[types.TextContent(type="text", text='not json "needs_user"')])))
 
     def test_a_parameter_of_another_action_is_refused_and_nothing_is_sent(self):
         for arguments, unknown in (
@@ -246,6 +413,9 @@ class SurfaceHintTests(unittest.TestCase):
         self.assertTrue(any("browser_ask_user" in hint for hint in hints[2:3]), "the extension's dialog_open hint")
         for hint in hints:
             self.assertNotRegex(server._surface_hint(hint), OLD_CALLS)
+            # ... and a result with it lists browser_recover (#698).
+            self.assertTrue(server._needs_recovery(types.CallToolResult(
+                content=[server._compact_json({"error": "x", "code": "other", "hint": server._surface_hint(hint)})])))
         # The bridge's replies reach the tools and the scripts through this client.
         self.assertIsInstance(server._client, server._SurfaceClient)
         with patch.object(server.BridgeClient, "request", return_value={"needs_user": {"hint": bridge.NEEDS_USER_HINT}}):
@@ -305,6 +475,15 @@ class SurfaceHintTests(unittest.TestCase):
         self.assertTrue(legacy["token"].startswith("browser_resume(call, resume_token) checks the hold again"))
         self.assertEqual(legacy["hint"], "browser_ask_user(reason, message)")
         self.assertIn("else browser_ask_user, to hand a step to the user", legacy["instructions"])
+
+    def test_a_legacy_needs_user_stop_lists_nothing_new(self):
+        stopped = json.loads(subprocess.run([sys.executable, "-c", LEGACY_STOP],
+                                            env={**os.environ, "KITSUNE_SCRIPTING": "0"},
+                                            capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(stopped["code"], "needs_user")
+        self.assertEqual(stopped["after"], stopped["before"])
+        self.assertNotIn("browser_recover", stopped["after"])
+        self.assertEqual(stopped["notes"], [])
 
 
 if __name__ == "__main__":
