@@ -4,7 +4,8 @@
     "firstParagraph": 449,
     "inputSchema": 854,
     "total": 1515,
-    "firstParagraphTotal": 1515
+    "firstParagraphTotal": 1515,
+    "onDemand": true
   },
   "browser_run_python": {
     "description": 1784,

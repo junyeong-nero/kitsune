@@ -28,7 +28,10 @@ anything is sent. `browser_recover(action="tool", name)` describes a direct tool
 `arguments` runs it; search and publication return `tool_moved_to_python`. Hints on this surface
 name the action where this reference names the tool, for example
 `browser_recover(action="resume", call, resume_token)`. Its annotations are destructive, as
-`browser_tools_call`'s are: the `tool` action can run any tool.
+`browser_tools_call`'s are: the `tool` action can run any tool. `tools/list` has
+`browser_recover` once a result of the session has a `needs_user` stop or hint or a
+`resume_token`, and the server then sends `notifications/tools/list_changed`
+([Default tools](tools.md#default-tools)).
 
 `browser_status` adds `mcp_tools` to the bridge status: this MCP server's `surface`
 (`minimal` or `legacy`), its audit `client` id and its tab `owner` id

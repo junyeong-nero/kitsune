@@ -183,8 +183,8 @@ class KitsuneMCP(FastMCP):
     Calls are still validated against the registered pydantic argument models.
 
     Every tool is registered; tools/list shows the published ones (the minimal tool-set, or the
-    legacy core group with the gateway tools) and the ones browser_tools_publish added for the
-    session (#227).
+    legacy core group with the gateway tools) and the ones added for the session: by
+    browser_tools_publish (#227), or browser_recover once a result needs it (#698).
     """
 
     def __init__(self, *args, **kwargs):
@@ -192,8 +192,9 @@ class KitsuneMCP(FastMCP):
         options = self._mcp_server.create_initialization_options
 
         def initialization_options(notification_options=None, experimental_capabilities=None):
-            # tools/list changes only when browser_tools_publish adds tools to a session.
-            return options(notification_options or NotificationOptions(tools_changed=GATEWAY),
+            # tools/list changes only when browser_tools_publish adds tools to a session, or the
+            # code-first surface lists browser_recover for it (#698).
+            return options(notification_options or NotificationOptions(tools_changed=GATEWAY or SCRIPTING),
                            experimental_capabilities)
 
         self._mcp_server.create_initialization_options = initialization_options
@@ -220,7 +221,10 @@ class KitsuneMCP(FastMCP):
         tool = _current_tool.set(name)
         call = None if nested else _current_call.set(secrets.token_hex(8))
         try:
-            return await self._call_tool(name, arguments)
+            result = await self._call_tool(name, arguments)
+            if not nested:
+                await self._list_on_demand(result)
+            return result
         except ToolError as error:
             if not _argument_error(name, error.__cause__):
                 raise
@@ -238,6 +242,17 @@ class KitsuneMCP(FastMCP):
                         _client.post, "/api/mcp-activity", {}, timeout=0.25, start_bridge=False))
                 except Exception:
                     pass
+
+    async def _list_on_demand(self, result):
+        """List ON_DEMAND_TOOLS for this session the first time a result needs them (_needs_recovery,
+        #698), and send notifications/tools/list_changed. Clients that ignore it keep their list: the
+        result's hint names the browser_recover call, which answers whether listed or not."""
+        session = self.session()
+        if (not SCRIPTING or session is None or ON_DEMAND_TOOLS <= session_tools(session)
+                or not _needs_recovery(result)):
+            return
+        _SESSION_TOOLS.setdefault(session, set()).update(ON_DEMAND_TOOLS)
+        await session.send_tool_list_changed()
 
     async def _call_tool(self, name, arguments):
         # Keep old direct calls compatible; listing is discovery, not authorization. Clients that
@@ -639,6 +654,9 @@ def _scripting(value: str | None) -> bool:
 SCRIPTING = _scripting(os.environ.get("KITSUNE_SCRIPTING"))
 # Code-first surface: composition plus user control, images and direct recovery. See docs/tools.md.
 MINIMAL_TOOLS = frozenset({"browser_tabs", "browser_take_screenshot", "browser_run_python", "browser_recover"})
+# Of those, the ones tools/list leaves out until a result of the session needs them (#698):
+# browser_recover is for after a stop, and its definition is resent with every model request.
+ON_DEMAND_TOOLS = frozenset({"browser_recover"})
 # The legacy tool behind each browser_recover action, and the parameters that action takes (#698).
 RECOVER_ACTIONS = {"resume": ("browser_resume", ("call", "resume_token", "observed", "wait")),
                    "ask": ("browser_ask_user", ("reason", "message", "tab_id")),
@@ -726,7 +744,8 @@ TOOL_GROUPS: dict[str, str] = {}
 # Tools tools/list publishes to every session: the minimal tool-set, or the legacy core group and
 # the gateway tools.
 PUBLISHED_TOOLS: set[str] = set()
-# Tools browser_tools_publish added to a session's tools/list; never shared between sessions.
+# Tools browser_tools_publish or _list_on_demand added to a session's tools/list; never shared
+# between sessions.
 _SESSION_TOOLS: "weakref.WeakKeyDictionary[object, set[str]]" = weakref.WeakKeyDictionary()
 
 
@@ -851,6 +870,29 @@ def _json_payload(result, marker='"confirmToken"') -> dict | None:
     except ValueError:
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def _needs_recovery(result) -> bool:
+    """Whether a tool result is one browser_recover continues (#698): at any depth, a needs_user stop
+    (a direct call's, or a script's failed_operation), a needs_user hint of the page, or a resume_token."""
+    def stopped(value) -> bool:
+        if isinstance(value, dict):
+            return (value.get("code") == "needs_user" or isinstance(value.get("needs_user"), dict)
+                    or "resume_token" in value or any(stopped(item) for item in value.values()))
+        return isinstance(value, list) and any(stopped(item) for item in value)
+
+    content = result.content if isinstance(result, CallToolResult) else result[0] if isinstance(result, tuple) \
+        else result
+    for item in content if isinstance(content, (list, tuple)) else ():
+        text = getattr(item, "text", None)
+        if not isinstance(text, str) or ('"needs_user"' not in text and '"resume_token"' not in text):
+            continue  # most results: no need to parse them
+        try:
+            if stopped(json.loads(text)):
+                return True
+        except ValueError:
+            pass
+    return False
 
 
 def _with_payload(result: CallToolResult, payload: dict) -> CallToolResult:
@@ -1456,7 +1498,8 @@ elif SCRIPTING:
 # as its actions, so the per-tool overhead of a definition is paid once. An action runs the tool
 # behind it (RECOVER_ACTIONS) through call_tool, as a direct call of that tool: checkpoints,
 # elicitation, per-tool approvals and the audit log see that tool. Its annotations are those of the
-# most the tool action can run.
+# most the tool action can run. tools/list has it once a result of the session needs it
+# (ON_DEMAND_TOOLS, _list_on_demand).
 
 async def browser_recover(
     action: Literal["resume", "ask", "tool"],
@@ -1560,7 +1603,7 @@ if SCRIPTING:
     mcp.tool(description=description, annotations=ToolAnnotations(title="Run Python", **DESTRUCTIVE))(browser_run_python)
     mcp.tool(annotations=ToolAnnotations(title="Resume, ask the user or run a direct tool", **DESTRUCTIVE))(
         browser_recover)
-    PUBLISHED_TOOLS |= {"browser_run_python", "browser_recover"}
+    PUBLISHED_TOOLS.add("browser_run_python")  # browser_recover is in ON_DEMAND_TOOLS
 
 
 # FastMCP logs at INFO through Rich, so every tool call printed a line from the MCP server and
