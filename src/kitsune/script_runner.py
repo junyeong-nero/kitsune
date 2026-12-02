@@ -405,9 +405,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         if reply.get("code") == "needs_user":
                             if route in ROUTE_TOOLS:
                                 reply["recovery_tool"] = ROUTE_TOOLS[route]
-                            reply["hint"] = ("Use browser_tools_call(name=recovery_tool) to inspect the direct tool, "
-                                             "then execute only the held operation with arguments for approval/help. "
-                                             "Earlier script operations remain done; never replay them.")
+                            reply["hint"] = ('Use browser_recover(action="tool", name=recovery_tool) to inspect the '
+                                             "direct tool, then execute only the held operation with arguments for "
+                                             "approval/help. Earlier script operations remain done; never replay them.")
                         raise operation_failed(reply)
                     await send({"reply": reply, "seconds_left": max(0, deadline - time.monotonic())})
                 else:
@@ -448,7 +448,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     if not result.get("ok"):
         result.update(ok=False, retryable=False,
                       hint="Earlier operations may have taken effect. Inspect the page; do not replay the whole script. "
-                           "Use browser_tools_call for direct approval/recovery, then a new script for remaining work.")
+                           "Use browser_recover action=tool for direct approval/recovery, then a new script for remaining work.")
         if result.get("code") in ("script_operation_limit", "script_timeout") and not _wrote(operations):
             # A read-only loop has nothing to inspect for partial writes (#618).
             result["hint"] = ("Nothing was written: every operation was a read or a navigation. Run the rest in "

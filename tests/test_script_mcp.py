@@ -49,9 +49,9 @@ async def main():
                 result.update(example=example, example_result=json.loads(ran.content[0].text))
                 failed = await session.call_tool("browser_run_python", {"code": "browser.tab(7).click('#send')"})
                 invalid = await session.call_tool("browser_run_python", {"code": "pass", "timeout": 0})
-                described = await session.call_tool("browser_tools_call", {"name": "browser_click"})
-                recovered = await session.call_tool("browser_tools_call", {
-                    "name": "browser_click", "arguments": {"target": "#send"}})
+                described = await session.call_tool("browser_recover", {"action": "tool", "name": "browser_click"})
+                recovered = await session.call_tool("browser_recover", {
+                    "action": "tool", "name": "browser_click", "arguments": {"target": "#send"}})
                 gateway = await session.call_tool("browser_tools_publish", {"names": ["browser_hover"]})
                 result.update(ok=json.loads(ok.content[0].text), failed=json.loads(failed.content[0].text),
                               described=json.loads(described.content[0].text),
@@ -88,9 +88,9 @@ class ScriptMcpTests(unittest.TestCase):
                 self.assertNotEqual(reply.returncode, 0)
                 self.assertIn("KITSUNE_SCRIPTING must be 0 or 1", reply.stderr)
 
-    def test_code_first_list_has_six_tools_with_direct_recovery_but_no_publication(self):
-        expected = {"browser_tabs", "browser_take_screenshot", "browser_ask_user", "browser_resume",
-                    "browser_run_python", "browser_tools_call"}
+    def test_code_first_list_has_four_tools_with_direct_recovery_but_no_publication(self):
+        # #698: browser_resume, browser_ask_user and browser_tools_call are browser_recover's actions.
+        expected = {"browser_tabs", "browser_take_screenshot", "browser_run_python", "browser_recover"}
         result = self.probe(True)
         self.assertEqual(set(result["tools"]), expected)
         self.assertEqual(result["described"]["name"], "browser_click")
@@ -160,6 +160,9 @@ class ScriptMcpTests(unittest.TestCase):
                           # Kept after the local fixtures (#691): without them agents acted on tab after
                           # browser.new_tab, and clicked before handle_dialogs, each costing a call.
                           "tab never changes, so later scripts use browser.tab(tab_id)",
+                          # #698: the instructions no longer say it, and without a current tab a
+                          # script's tab is the one the user views.
+                          "tab is the current tab (an MCP restart clears it), else the viewed one",
                           "handle_dialogs(accept=True) before a confirm to accept (else dismissed)"):
             self.assertIn(signature, description)
 

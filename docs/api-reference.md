@@ -5,7 +5,7 @@ Base URL: `http://127.0.0.1:47651`
 ## MCP tool surface
 
 Every client can call every tool; the groups only sort them. `tools/list` shows the
-[6 default tools](tools.md#default-tools), or with `KITSUNE_SCRIPTING=0` the
+[4 default tools](tools.md#default-tools), or with `KITSUNE_SCRIPTING=0` the
 [`core` group](tools.md#core-tools) and the [tool gateway](#tool-gateway). See
 [Tools](tools.md#tool-list) for every tool by group.
 
@@ -20,8 +20,15 @@ former tools (`browser_keypress`, `browser_js`, `browser_screenshot`, `browser_b
 `browser_form_fill`, `browser_upload_file`, `browser_watch_console`, `browser_console_logs`,
 `browser_double_click`) document their bridge commands.
 
-On the default surface, unlisted names stay callable. `browser_tools_call(name)` describes a
-direct tool, and with `arguments` runs it; search and publication return `tool_moved_to_python`.
+On the default surface, unlisted names stay callable. `browser_recover` has
+`browser_resume`, `browser_ask_user` and `browser_tools_call` as its `resume`, `ask` and `tool`
+actions (#698): each takes that tool's arguments next to `action` and returns its result, and an
+argument of another action returns `invalid_argument` (`state.unknown`, `state.arguments`) before
+anything is sent. `browser_recover(action="tool", name)` describes a direct tool, and with
+`arguments` runs it; search and publication return `tool_moved_to_python`. Hints on this surface
+name the action where this reference names the tool, for example
+`browser_recover(action="resume", call, resume_token)`. Its annotations are destructive, as
+`browser_tools_call`'s are: the `tool` action can run any tool.
 
 `browser_status` adds `mcp_tools` to the bridge status: this MCP server's `surface`
 (`minimal` or `legacy`), its audit `client` id and its tab `owner` id
@@ -678,6 +685,8 @@ show the user; `hint` tells the agent to ask the user
   "needs_user": { "reason": "sign_in", "message": "Sign in on this page.", "evidence": { "field": "password" },
                   "hint": "Kitsune noticed this; nothing was held for it. If you cannot go on without the user, ask them: browser_ask_user(reason, message)." } }
 ```
+
+On the default tool list the hint ends `browser_recover(action="ask", reason, message)`.
 
 | `reason` | When | `evidence` |
 |---|---|---|

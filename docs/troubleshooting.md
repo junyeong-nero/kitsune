@@ -33,6 +33,9 @@ Start with `browser_status`: it reports a `diagnosis.code` and `diagnosis.hint`
 
 ## Tabs and approvals
 
+On the default tool list, `browser_resume` and `browser_ask_user` are the `resume` and `ask`
+actions of `browser_recover` ([Default tools](tools.md#default-tools)).
+
 | Symptom | Check |
 |---|---|
 | `user_tab_read_only` | Nothing ran. Open the URL in an agent tab, or request a [handoff](api-reference.md#requesting-and-returning-a-tab) |
@@ -65,7 +68,8 @@ are synthetic, so OAuth/SSO popups are blocked or the site shows an error. When 
 click result has a `popup_blocked` warning (`state.reason: "script_popup"`) and a `needs_user`
 hint with `reason: "sign_in"`. Two ways through:
 
-1. **Ask the user to click (recommended).** The agent calls `browser_ask_user`, then finds the
+1. **Ask the user to click (recommended).** The agent calls `browser_ask_user` (`browser_recover`
+   with `action: "ask"` on the default tool list), then finds the
    new popup with `browser_tabs`.
 2. **`browser_trusted_click`.** A real OS click opens the popup, but moves your pointer and may
    take focus. Find the popup with `browser_tabs` afterwards.
