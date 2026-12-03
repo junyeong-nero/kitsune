@@ -1512,8 +1512,12 @@ async function waitForActionNavigation(tabId, watch, params) {
 async function runCommand(params, options) {
   const settles = (options.deltaSnapshot || options.settleOnly) && params.tabId != null && params.settle !== false;
   if (!settles) return await runCommandSettled(params, options, null);
+  // #681: the page as it looked before the action (null when unknown), asked before the watch
+  // starts so that requests the page sends meanwhile are not counted as the action's.
+  const renderBefore = await pageRenderState(params.tabId);
   const watch = { pending: new Set(), start: Date.now(), loadBefore: tabLoads.get(params.tabId),
-    documentsBefore: tabDocuments.get(params.tabId), requestBefore: mainFrameStatus.get(params.tabId)?.requestId };
+    documentsBefore: tabDocuments.get(params.tabId), requestBefore: mainFrameStatus.get(params.tabId)?.requestId,
+    renderBefore };
   settleRequests.set(params.tabId, watch.pending);
   try {
     return await runCommandSettled(params, options, watch);
@@ -1609,6 +1613,14 @@ async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnap
       await carryPageText(tabId, PAGE_TEXT_ACTIONS.get(params.action), result, actionCaller(params));
     }
   }
+  // #683: the Python API's first read after a page looked like it was still rendering checks it again.
+  if (params.action === 'navigate' || (params.action === 'newTab' && params.wait) || params.renderingCheck === true) {
+    await addRenderingHint(params.action === 'newTab' ? result?.tabId : params.tabId, result);
+  } else if (watch && !result?.no_visible_change && !result?.navigation_pending && (result?.navigated || watch.renderBefore)) {
+    // #681: an action that left the page loading gets navigate's rendering check. A page the action
+    // loaded is checked as navigate's is; in the same page, only a change from a page known to be rendered.
+    await addRenderingHint(params.tabId, result, result?.navigated ? null : watch.renderBefore);
+  }
   if (blankLink && params.tabId != null) await openBlockedLink(params.tabId, blankLink, result, params.ownerId, params);
   // A middle or Ctrl/Cmd click's link opens like a popup-blocked one; a cancelled click is the page's.
   if (newTabLink && !newTabLink.prevented && params.tabId != null) {
@@ -1659,6 +1671,45 @@ async function addActionDialogs(tabId, since, result, during) {
   if (!dialogs.length) return;
   result.dialogs = dialogs;
   if (dialogs.some(d => d.auto_dismissed && d.type !== 'alert')) result.dialog_hint = DISMISSED_DIALOG_HINT;
+}
+
+// The content script's renderState of the tab's page; null for a page it cannot ask.
+async function pageRenderState(tabId) {
+  try {
+    const url = await tabUrl(tabId);
+    if (typeof url !== 'string' || url.startsWith('about:') || isRestrictedUrl(url)) return null;
+    let timer;
+    const state = await Promise.race([
+      browser.tabs.sendMessage(tabId, { action: 'renderState' }, TOP_FRAME).catch(() => null),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), PAGE_URL_TIMEOUT_MS); }),
+    ]);
+    clearTimeout(timer);
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+// #631: navigate and a new tab return once the DOM is parsed (#601), so a client-rendered page may
+// still show nothing or a "Loading..." placeholder. The result says so, with the wait to use instead
+// of a fixed sleep. It adds no wait of its own. before: an action's page as it was before the action
+// (#681); a page that already looked like this (no content, a lasting "Loading...") adds nothing.
+async function addRenderingHint(tabId, result, before = null) {
+  if (tabId == null || !result || result.error || result.ok === false) return;
+  try {
+    const state = await pageRenderState(tabId);
+    if (!state?.rendering || before?.rendering) return;
+    result.rendering = true;
+    if (state.placeholder) result.placeholder = state.placeholder;
+    // #667: both forms, since the code-first MCP surface and the Python API have no browser_wait_for tool.
+    result.rendering_hint = state.placeholder
+      ? `The page still shows "${state.placeholder}" and may still be rendering. Wait with ` +
+        `browser_wait_for(text_gone="${state.placeholder}"), or tab.wait_for(text_gone="${state.placeholder}") ` +
+        'in a script, or for text you expect, then read it.'
+      : 'The page shows no content yet or is marked busy, and may still be rendering. Wait with ' +
+        'browser_wait_for(content=true), or tab.wait_for(content=True) in a script, then read it; ' +
+        'a loaded page can also be empty.';
+  } catch {}
 }
 
 async function tabUrl(tabId) {
@@ -3060,12 +3111,14 @@ async function withFrameFinds(tabId, response, query, scope) {
 // Each frame's fields follow the page's, with frame set to the frame's title or src (as
 // unavailableFrames names it) unless a frame inside it is named. A frame read leaves
 // unavailableFrames; frames inside it that were not read join it.
-async function withFrameForms(tabId, response, scope) {
+async function withFrameForms(tabId, response, scope, full = false) {
   const { frames, ...result } = response;
   if (!frames?.length || !Array.isArray(result.fields)) return result;
-  const { read, unread, tooDeep } = await readFrames(tabId, frames, scope, () => ({ action: 'getFormFields' }),
+  const { read, unread, tooDeep } = await readFrames(tabId, frames, scope,
+    () => ({ action: 'getFormFields', ...(full ? { full } : {}) }),
     child => Array.isArray(child.fields) ? resultRefs(child) : null);
-  const children = await Promise.all(read.map(({ frame, child }) => withFrameForms(tabId, child, innerScope(scope, frame))));
+  const children = await Promise.all(read.map(({ frame, child }) =>
+    withFrameForms(tabId, child, innerScope(scope, frame), full)));
   const { unavailableFrames = [], ...rest } = result;
   const entries = new Map(unavailableFrames.map(entry => [entry.ref, entry]));
   if (tooDeep) for (const { ref } of frames) if (entries.has(ref)) entries.get(ref).content = 'too_deep';
@@ -3210,6 +3263,40 @@ function expandShortRefs(params, tabId) {
     expanded[key] = entry.ref + rest;
   }
   return { params: expanded };
+}
+
+// browser_form_fill keys that are snapshot refs, expanded like a target (#666). A key whose ref
+// does not expand gets its stale_ref error and does not reach the page. internal: each expanded
+// key's ref in the page.
+function expandFormFieldRefs(fields, tabId) {
+  const expanded = {}, internal = new Map(), stale = {};
+  for (const [key, value] of Object.entries(fields)) {
+    const ref = leadingShortRef(key) && expandShortRefs({ ref: key }, tabId);
+    if (!ref) expanded[key] = value;
+    else if (ref.error) stale[key] = ref.error;
+    else {
+      expanded[ref.params.ref] = value;
+      internal.set(key, ref.params.ref);
+    }
+  }
+  return { fields: expanded, keys: Object.keys(fields), internal, stale };
+}
+
+// formFill's per-key results under the caller's keys, in their order; with the stale keys, the
+// call fails as a whole when no key was filled.
+function withFormFieldKeys(response, formRefs) {
+  if (!response?.results || response.code) return response;
+  const results = {};
+  for (const key of formRefs.keys) {
+    const ref = formRefs.internal.get(key);
+    let result = formRefs.stale[key] ?? response.results[ref ?? key];
+    if (ref && result?.state?.ref === ref) result = { ...result, state: { ...result.state, ref: key.trim() } };
+    results[key] = result;
+  }
+  const { error, ...rest } = response;
+  const values = Object.values(results);
+  return values.length && values.every(result => result?.error)
+    ? { ...rest, error: 'No field was filled', results } : { ...rest, results };
 }
 
 // A ref from another document whose snapshot line is known (label): when the targeted tab's
@@ -3486,6 +3573,10 @@ async function forwardToContent(action, params) {
 
     const { [TAB_ADMISSION]: admission, ownerId, sessionId, clientName, userTabsWritable, followSameLink,
       ...contentParams } = expanded.params;
+    const formFields = action === 'formFill' ? contentParams.fields : null;
+    const formRefs = formFields && typeof formFields === 'object' && !Array.isArray(formFields)
+      ? expandFormFieldRefs(formFields, tabId) : null;
+    if (formRefs) contentParams.fields = formRefs.fields;
     let message = { action, ...contentParams };
     if (delta) {
       deltaScope ??= { parent: frameId, depth: 0, budget: frameReadBudget() };
@@ -3509,6 +3600,7 @@ async function forwardToContent(action, params) {
     }
     if (!response) return await tabFailure(tabId, 'No response from content script', true);
     if (response.code) response = await withTabState(tabId, response);
+    if (formRefs) response = withFormFieldKeys(response, formRefs);
     // Reads of cross-origin frames (#343, #354), with a budget of their own.
     const frameScope = () => ({ parent: frameId, depth: 0, budget: frameReadBudget() });
     if (typeof response.snapshot === 'string') {
@@ -3520,7 +3612,9 @@ async function forwardToContent(action, params) {
       } else if (action === 'getSnapshot') response = await withFrameSnapshots(tabId, response, params, frameScope());
     }
     if (action === 'find') response = await withFrameFinds(tabId, response, expanded.params.query, frameScope());
-    if (action === 'getFormFields') response = await withFrameForms(tabId, response, frameScope());
+    if (action === 'getFormFields') {
+      response = await withFrameForms(tabId, response, frameScope(), expanded.params.full === true);
+    }
     if (action === 'getAccessibilityTree') {
       response = await withFrameTrees(tabId, response, frameScope(), expanded.params.depth ?? 6);
     }

@@ -5,7 +5,7 @@ Base URL: `http://127.0.0.1:47651`
 ## MCP tool surface
 
 Every client can call every tool; the groups only sort them. `tools/list` shows the
-[6 default tools](tools.md#default-tools), or with `KITSUNE_SCRIPTING=0` the
+[3 default tools](tools.md#default-tools), or with `KITSUNE_SCRIPTING=0` the
 [`core` group](tools.md#core-tools) and the [tool gateway](#tool-gateway). See
 [Tools](tools.md#tool-list) for every tool by group.
 
@@ -20,8 +20,23 @@ former tools (`browser_keypress`, `browser_js`, `browser_screenshot`, `browser_b
 `browser_form_fill`, `browser_upload_file`, `browser_watch_console`, `browser_console_logs`,
 `browser_double_click`) document their bridge commands.
 
-On the default surface, unlisted names stay callable. `browser_tools_call(name)` describes a
-direct tool, and with `arguments` runs it; search and publication return `tool_moved_to_python`.
+On the default surface, unlisted names stay callable. `browser_recover` has
+`browser_resume`, `browser_ask_user` and `browser_tools_call` as its `resume`, `ask` and `tool`
+actions (#698): each takes that tool's arguments next to `action` and returns its result, and an
+argument of another action returns `invalid_argument` (`state.unknown`, `state.arguments`) before
+anything is sent. `browser_recover(action="tool", name)` describes a direct tool, and with
+`arguments` runs it; search and publication return `tool_moved_to_python`. Hints on this surface
+name the action where this reference names the tool, for example
+`browser_recover(action="resume", call, resume_token)`. Its annotations are destructive, as
+`browser_tools_call`'s are: the `tool` action can run any tool. `tools/list` has
+`browser_recover` once a result of the session has a `needs_user` stop or hint, a
+`resume_token` or a hint that names it, and the server then sends
+`notifications/tools/list_changed` ([Default tools](tools.md#default-tools)).
+
+Scripts manage tabs and return screenshots on the default surface (#698):
+`browser_take_screenshot` is not listed, and `browser_tabs` is listed with the `request` action
+and its `tab_id`, `reason` and `confirm_token` only. Its other actions and arguments still
+answer, and `browser_recover(action="tool", name="browser_tabs")` describes all of them.
 
 `browser_status` adds `mcp_tools` to the bridge status: this MCP server's `surface`
 (`minimal` or `legacy`), its audit `client` id and its tab `owner` id
@@ -117,8 +132,8 @@ resolve a target with one shared resolver. It accepts a ref, CSS (including shad
 trees), and this subset of Playwright's selectors; it is not Playwright's engine.
 This is **not** the contract of every read: `tab.query(...)` accepts native CSS in the current
 document only (no refs or extended forms), while `tab.wait_for(target=...)` accepts native CSS
-or a ref, but not extended forms. Invalid CSS there returns `unsupported_selector` with a
-method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
+or a ref, but not extended forms. Invalid CSS there, and a ref passed to `query` (`e12`, or
+`[ref=e12]` matching nothing), returns `unsupported_selector` with a method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
 
 
 | Form | Matches |
@@ -131,7 +146,7 @@ method-specific recovery hint. See the [method matrix](python-api.md#selector-co
 | `internal:role=button[name="Save"i]` | `getByRole`: as `role=`, but `"…"i` is a substring |
 | `internal:label="Email"i` | `getByLabel`: elements whose `aria-labelledby` text, else `aria-label`, else `<label>` (for a form control) contains the text, ignoring case. `"Email"` and `"Email"s` are the whole label, case-sensitive; `/…/flags` is a regex |
 | `:has-text("…")`, `:text-is("…")`, `:text("…")`, `:visible` | CSS pseudo-classes: contains the text (lax), whose whole text it is, the smallest element containing it, rendered |
-| `a, b` | A CSS list, with or without the pseudo-classes above: the union of its alternatives |
+| `a, b` | A CSS list, with or without the pseudo-classes above: the union of its alternatives. Its items are CSS only: a list such as `a.delete, text=Delete` fails with `unsupported_selector` naming the Playwright item (#635) |
 | `a >> b` | Chains: `b` searched inside each match of `a`. A chain may start with a ref (`e12 >> xpath=..`, `e12 >> text=Save`) |
 | `nth=N` | The Nth match so far (0-based; `-1` is the last); not first in a chain |
 | `xpath=..`, `..` | The parent element; at the top of a shadow root, the shadow host. Only a bare `..` step leaves a shadow root: write `.. >> ..`, not `xpath=../..` |
@@ -140,12 +155,18 @@ method-specific recovery hint. See the [method matrix](python-api.md#selector-co
 Images, `<area>` and `<svg>` graphics are named as snapshots name images: by
 `aria-labelledby`, `aria-label`, `alt` (an `<svg>`'s `<title>`), then `title` unless
 `alt=""`. `<input type=image>` is a `button` named by its `alt`. Text and names are read
-redacted, so masked text and sensitive values never match. Write actions stay
+redacted, so masked text and sensitive values never match. As in a browser's accessible
+name, the text of a child that is not inline by computed display (a block, flex or grid
+item, table cell or list item) and a `<br>` are separated by a space:
+`<button><div>Chicago</div><div>$128</div></button>` is `button "Chicago $128"` in
+snapshots, `role=` and `text=`, while `<span>All Items</span><span>8</span>` stays
+`"All Items8"`. `browser_find` shows and matches the same text. Write actions stay
 [strict](#strict-selectors) for every form. Anything else (other engines such as `id=`
 or `data-testid=`, `:near()` and other layout pseudo-classes, Playwright pseudo-classes
 inside `:has()`, a ref after the start of a chain, invalid CSS, XPath or regex) fails
 with `unsupported_selector` (not retryable) before anything is dispatched. A valid
-selector that matches nothing is `not_found`, for scoped snapshots too.
+selector that matches nothing is `not_found`, for scoped snapshots too, unless it uses a ref
+as CSS (`e12 > button`, or `[ref=e12]` as snapshots print it): that is `unsupported_selector`.
 
 Regular expressions and XPath run on the page's main thread, as in Playwright, and are
 not capped: a pathological pattern (such as `text=/(a+)+$/` on long text) can block the
@@ -195,7 +216,7 @@ intended behavior change: these actions used to act on the first match silently.
 - Inside `browser_run_python` the hint names the Python argument, `first=True`.
 
 `click` and `hover` (and `clickAndWaitNavigation`, which clicks) take several actionable
-matches as one target in two cases (#573). The result then adds `matches`, the number of
+matches as one target in three cases (#573, #654). The result then adds `matches`, the number of
 actionable matches, and the reason. Every other action, double and trusted clicks included,
 stays strict on the same matches.
 
@@ -213,10 +234,17 @@ stays strict on the same matches.
   it is, or is inside, a control (a link, button, field, an element with a control role,
   `tabindex` or `onclick`, or an editor) while another match is not. Two matches that are
   equally good, or each better on one count, stay ambiguous.
+- **Matches inside one control** (`same_control: true`): every match is, or is inside, the
+  same control, such as a list button whose title and subtitle both read `Jane Smith`. That
+  control is used. The control must be one a click activates as a whole: a link, button or
+  `<summary>`, or a `button`, `link`, `checkbox`, `radio`, `tab`, `menuitem`, `option` or
+  `switch` role. Matches in no control, in different ones, or in a container that is only
+  focusable (`tabindex`), a listbox, a field or an editor stay ambiguous.
 
 ```json
 {"ok": true, "tag": "a", "text": "Data Science Intern", "matches": 2, "same_href": true}
 {"ok": true, "tag": "a", "text": "View Student Schedule", "matches": 2, "preferred": ["exact_text", "interactive"]}
+{"ok": true, "tag": "button", "matches": 2, "same_control": true}
 ```
 
 Under ask-before-act the inspection resolves a click's selector the same way, so the checks
@@ -445,6 +473,14 @@ is still loading by then returns with `load_pending: true` and a snapshot of the
 A main-frame request that keeps the document (a 204, a download) is not a navigation: the
 action returns its delta, after up to 1 s more.
 
+**An action that leaves the page loading (#681).** After that wait, an action gets the check
+`browser_navigate` gets ([`/api/navigate`](#post-apinavigate)): when the page shows a line that is
+only a loading placeholder, no content, or an `aria-busy` element, the result adds `rendering`,
+`placeholder` and `rendering_hint`. A page that already looked like that before the action (a
+placeholder that never goes away, a page without content), or that did not answer before it, adds
+nothing, and neither does an action with `no_visible_change` or `navigation_pending`; a page the
+action loaded is checked as navigate's is. In a script, the next read of the tab warns as after `tab.navigate`.
+
 **Text of a page a navigation loaded (#401).** The snapshot of a `browser_navigate` result, or of
 a `navigated` one, is readable, with the page's `- text "…"` lines, when the whole page fits
 2,000 characters; a larger page gets the compact snapshot (no text lines, up to 4,000
@@ -569,7 +605,7 @@ only `error`. MCP tools return these failures with `isError: true` (see
 
 | `code` | Meaning | `retryable` |
 |---|---|---|
-| `not_found` | No element matches the selector (also `No target`, `from/to element not found`; a scoped `browser_snapshot`/`browser_dom` reports `Selector not found: …` with `state.selector`); after an [actionability wait](#actionability-wait), `state` has `timeoutMs` and `elapsed` | true |
+| `not_found` | No element matches the selector (also `No target`, `from/to element not found`; a scoped `browser_snapshot`/`browser_dom` reports `Selector not found: …` with `state.selector`); after an [actionability wait](#actionability-wait), `state` has `timeoutMs` and `elapsed`. When the selector names a tag no element has but elements carry as their ARIA role (`article` for `role="article"`, as snapshots print it), the `hint` names `[role=article]` and `role=article` (#628). When a CSS selector reads a snapshot's `action` or `testid` state as an attribute (`button[action="/bookmark/t833"]`, `[testid="retweet-post-t833"]`), the `hint` names the selector that matches: `form[action="/bookmark/t833"] button` (with `*=` when the form's `action` also holds a query) or `[data-testid="retweet-post-t833"]` (#653), unless exactly one element is what it means, which is then used (#670, see [Snapshots](#browser_snapshottab_idnone-selectornone-refnone-max_depthnone-textfalse)); `browser_query` adds that `hint` to an empty result | true |
 | `not_editable` | A native field targeted by fill, type, editable-content or form-fill is readonly or disabled (including a disabled fieldset). `state.reason` is `readonly` or `disabled`; `state.tag` names the resolved field, including inside shadow roots. Nothing was focused, changed or dispatched for that field. Use the page's own control, such as its date picker, or an editable field. Earlier successful fields/operations remain completed | false |
 | `value_rejected` | Fill, type or form-fill wrote a value a `date`, `time`, `datetime-local`, `month`, `week`, `number`, `range` or `color` input did not keep (`05/03/2026` in a date input reads back as `""`; a range clamps; a color falls back). `state` has `type`, `expected_format`, `written`, the field's `value` (its previous value, put back) and `min`/`max`/`step` when set. No event was dispatched. A value the field keeps but that breaks its `min`/`max`/`step` is not an error: the result has `invalid: {reason, value, min, max}` (`reason` is `rangeUnderflow`, `rangeOverflow` or `stepMismatch`) and a `hint`. Snapshots list these inputs as `textbox "Departure" [type=date min=2026-04-01 max=2027-04-01 value=""]` | false |
 | `not_fillable` | `browser_type` (`type`/`fill` modes) or a `browser_form_fill` key found no field to write. The target is not a field (`fill` and `browser_form_fill`: input, textarea or select; `type`: input, textarea or `contenteditable` region) and has none in its open or closed shadow roots, searched through nested hosts up to 8 roots deep (`fill` and `browser_form_fill` also look in its light DOM). Nothing was written. `state.tag` is the target's tag; `state.reason` is `no_field`, or `shadow_depth` when its shadow roots nest deeper than 8. On an ARIA slider or spinbutton (`state.role`) that `fill` cannot step (no numeric `aria-valuenow`), that `type` mode targets, or that a `browser_form_fill` key names, the hint names the keyboard alternative (click it to focus it, then arrow keys with `browser_press_key` `repeat`), and for `type` and `browser_form_fill` on a slider with `aria-valuenow` also `fill` | true |
@@ -603,7 +639,7 @@ only `error`. MCP tools return these failures with `isError: true` (see
 | `extension_version_mismatch` | The extension does not know the command, and its version differs from the bridge's (`state.extensionVersion`, `state.bridgeVersion`) or it is a developer build edited but not reloaded (`state.reason: "stale_developer_build"`). Also `browser_press_key` with `repeat` on an extension older than `repeat`: it pressed the key once and ignored the count (`state.reason: "repeat_unsupported"`, `state.pressed: 1`, `retryable: false`). Likewise `browser_click` with `hold_ms` clicked without holding (`"hold_unsupported"`, `retryable: false`), and `browser_hover` with `duration_ms` or `steps` moved once (`"sustained_hover_unsupported"`, `state.moves: 1`, `retryable: false`) | true, except `repeat_unsupported`, `hold_unsupported` and `sustained_hover_unsupported` |
 | `browser_window_unavailable` | No active tab: the extension sees no normal window it can use | true |
 | `host_permission_denied` | Firefox does not let Kitsune script the tab's site (`state.reason`: `not_granted`, `restricted_domain`) | true |
-| `permission_required` | A [history or bookmark lookup](#history-and-bookmarks) needs an optional browser permission the user has not granted (`state.permission`: `history` or `bookmarks`). Only the user can grant it, on Kitsune's options page; the agent cannot. Also returned, with a reload hint, when the permission is granted but the running extension has not picked it up. `browser_trusted_type`, `browser_trusted_press_key` and `browser_trusted_drag` return it when the bridge lacks macOS Accessibility permission; nothing was sent | false |
+| `permission_required` | A [history or bookmark lookup](#history-and-bookmarks) needs an optional browser permission the user has not granted (`state.permission`: `history` or `bookmarks`). Only the user can grant it, on Kitsune's options page; the agent cannot. Also returned, with a reload hint, when the permission is granted but the running extension has not picked it up. `browser_trusted_click`, `browser_trusted_type`, `browser_trusted_press_key` and `browser_trusted_drag` return it when the bridge lacks macOS Accessibility permission (`state.permission: "accessibility"`, and `state.app`/`state.app_path` for the app macOS checks); nothing was sent, and the first refusal also shows macOS's own permission prompt | false |
 | `needs_user` | Nothing ran: only the user can let the call go on (#376). `state.reason: "approval"`: it needs the user's approval, and `state.detail` is the code it replaces (below). `state.message` is a short request to show the user. On an MCP client with elicitation the MCP server asks the user itself and the result has no token (see [Approval prompts](#approval-prompts)); elsewhere, the fallback for clients without elicitation, a direct call's `state.confirmToken` runs it once the user approves. `state.approval` says how it can be approved (`token`, `elicitation`). `state.reason: "agent_request"`: [`browser_ask_user`](#browser_ask_userreason-message-tab_idnone) asks the user, and `state.detail` is what it asks for. A resumable direct call's result also has `call`, the audit call id of the hold, and, from the MCP server when the user did not resolve it in the call, `resume_token` for [`browser_resume`](checkpoint-resume.md#direct-calls). Explicit [handoff requests](#requesting-and-returning-a-tab) use `state.detail: "tab_handoff"` and have no resume checkpoint. What Kitsune sees only the user can do on a page (`sign_in`, `human_check`, `trusted_input`) is never this error, but a [`needs_user` hint](#needs_user-hints) on the result. See the [end-to-end example](#example-needs_user-end-to-end) | false |
 | `user_active` | The user is using the tab (`state.reason`: `input`, `typing`, `navigating`); the write or navigation did not run (see [User activity](#user-activity)) | true |
 | `outcome_not_observed` | The action was dispatched, but the outcome given in `expect` did not happen in time (see [Action outcomes](#action-outcomes)) | false for writes |
@@ -657,6 +693,8 @@ show the user; `hint` tells the agent to ask the user
   "needs_user": { "reason": "sign_in", "message": "Sign in on this page.", "evidence": { "field": "password" },
                   "hint": "Kitsune noticed this; nothing was held for it. If you cannot go on without the user, ask them: browser_ask_user(reason, message)." } }
 ```
+
+On the default tool list the hint ends `browser_recover(action="ask", reason, message)`.
 
 | `reason` | When | `evidence` |
 |---|---|---|
@@ -1763,8 +1801,8 @@ tab the user is viewing:
   "state": { "tool": "browser_scroll" } }
 ```
 
-The hint names only tools the MCP server publishes (#448). The core
-tools' schemas, Playwright MCP's, list no `tab_id`, so a core tool's hint does not offer one: it
+The hint names only tools the MCP server publishes (#448). The schemas of the core
+tools that write, Playwright MCP's, list no `tab_id`, so a core tool's hint does not offer one: it
 says to open a tab with `browser_tabs action=new url=<url>` or select one of the agent's own
 tabs. When exactly one tab is active (one browser window), that hint also names it by its
 `browser_tabs` index and URL, since the refs of the write likely came from a snapshot of it: on a
@@ -2716,6 +2754,70 @@ reported as buttons; their children remain discoverable. Explicit roles and nati
 controls are preserved. Custom controls use explicit labels/title/alt, then direct
 text; subtree text is used only when at most 80 characters and five elements long.
 
+A `<button>` is named by its `aria-label`, label or text, the name `role=button[name=…]` matches,
+and keeps its `value` as a state (`button "Delete" [ref=e5] [value="delete"]`); an
+`<input type=button|submit|reset>` is named by its value (#649). A button's `value` is left out
+when it is empty or equal to its name (`button "Search" [ref=e4]`, #656); a field keeps an empty
+one (`textbox "Title" [ref=e6] [value=""]`).
+
+A field without `aria-label`, `aria-labelledby` or an associated `<label>` is named by a
+`<label>` that names no control (no `for`, no field inside) before its placeholder (#655): the
+field's previous sibling when no other field follows that label before the next one, else the
+only label in the field's parent when the parent holds no other field. A label that two fields
+share names neither. `browser_forms` (`label`) and `role=textbox[name=…]` use the same name. A
+field named by a label keeps its placeholder as a state:
+`textbox "Email" [ref=e18] [placeholder="john@example.com" value=""]`.
+
+A field is named by its labels, never by its own content (#678): a `<select>` inside its
+`<label>` is `combobox "City"`, not the label followed by its options' text, and a `<textarea>`
+is not named by its text. `browser_forms` (`label`), `role=` and `internal:label=` use the
+same name, including for a field labelled with `<label for>`.
+
+A line's `value` is the element's own: a `<form>` that holds a control named `value` has none,
+and neither does its row in `browser_query(fields=["value"])` (#648).
+
+A control left without a name (an icon-only button) carries one state that tells it apart
+from its unnamed neighbors (#632), the first that exists: a submit control's form action
+(`formaction`, else its form's `action`) as its path, with its origin when that is another,
+never its query or fragment (`button "" [ref=e263] [action="/bookmark/t835"]`);
+its `data-testid` or `data-test` (`[testid="bookmark-post-t836"]`); or its icon,
+an inner `<svg>`'s `<title>` or the id after `#` in a `<use href>` (`[icon="icon-repost"]`).
+A control named only by a count or symbol, a name with no letter but a count's `K`, `M`, `B` or `k`
+suffix right after a digit (`"6"`, `"1,204"`, `"3.4K"`, `"1k"`, `"+1"`, `"×"`), carries it too (#684):
+`button "6" [ref=e12] [testid="retweet-post-t1"]`. Controls with a worded name, in any script
+(`"Follow @citydesk"`, `"팔로우"`) or a time (`"12m"`, `"5h"`), and sensitive fields have none. These states are not attributes of the control:
+select by `form[action="/bookmark/t835"] button` or `[data-testid="bookmark-post-t836"]`. A
+selector that reads one as an attribute and matches nothing still names the element it means
+when exactly one is (#670): `button[action="/bookmark/t835"]` the one submit control matching the
+rest of the selector whose action is printed as `/bookmark/t835` (`=` only; a bare
+`[action=…]` is any submit control's), `[testid="bookmark-post-t836"]` the one element with that
+`data-testid`, else `data-test`. Every action or read that resolves a selector uses it, and the
+result adds `form_action: true`, `data_testid: true` or `data_test: true`. With none or several,
+it stays `not_found`, with a hint naming the selector to use (#653); `browser_query` reads the
+selector as written and only adds the hint.
+
+A snapshot without text lines (`text: false`, this tool's and `tab.snapshot()`'s default) still
+lists the elements that carry state, with their text (#699): an `<output>` (a `status`) and
+elements with `role="status"`, `role="alert"` or `role="log"`. For
+`<p>Selected: <output>none</output></p>` it has `- status "none" [ref=e6]`, and after a click that
+changes the output the next one has `- status "Team, annual ($120/yr)" [ref=e6]`, so a value a
+page shows only as text is not missing from it. The line is named by the element's rendered text,
+without sensitive text, cut to 160 characters and marked with `…` where it is cut: at its end,
+or for a `log` at its start, since a log's newest entries are its last
+(`- log "…09:28 synced 09:29 synced"`). It has a ref like any role line, and an `<output>` has no
+`[value=…]` repeating its text. The text is the name also when the element has an `aria-label`,
+an `aria-labelledby` or a `<label>`; a `role=` selector's `[name=…]` reads an ARIA label first:
+`<div role="status" aria-label="Cart">3 items</div>` is `- status "3 items"`, found by
+`role=status[name="Cart"]` and not by `[name="3 items"]`, so target a state line by its ref.
+A state element without text has no line, and neither has a hidden or `aria-hidden` one, or one
+whose text is already in the name of a line it is under (a control, a heading or another state
+element): `<button>Inbox <span role="status">2 unread</span></button>` is only
+`- button "Inbox 2 unread"`, while an alert in a `- dialog "Payment"` has its own line under it.
+`role=status` matches an `<output>`. A snapshot with text lines has no state lines: the text is
+already one of its `- text "…"` lines. An `<output>` it lists for another reason (the element an
+action acted on, or a clickable one) reads `status "…"` there too, where it read `output "…"` or
+`button "…"`.
+
 Consecutive composite siblings (children containing elements, or list items) with
 identical tag/role/input-type structure show the first five items, followed by
 `- … N more similar items; snapshot e14 to list all`. A marker always hides at least three
@@ -2968,9 +3070,13 @@ HTML insertion use `browser_js`; the underlying endpoint still accepts `format="
 
 ### `browser_form_fill(fields, tab_id=None)`
 
-Fills several fields in one call via POST `/api/form-fill`. Each key is matched
-as a CSS selector, then `name` attribute, label text, and placeholder; results
-are returned per key, and one failing key does not stop the others. A matched
+Fills several fields in one call via POST `/api/form-fill`. Each key is a snapshot
+ref (`e12`), or is matched as a CSS selector, then `name` attribute, label text, and
+placeholder; results are returned per key, and one failing key does not stop the others.
+Label text includes a field's unassociated `<label>`, the name the snapshot and
+`browser_forms` show for it (#655). A ref key from another snapshot or document gets
+`stale_ref`; a key that matches nothing gets `{"error": "Not found"}` with a `hint` naming
+what a key can be. A matched
 web-component host is filled through the same shadow-root lookup as
 [`/api/fill`](#post-apifill); a key with no reachable field gets a `not_fillable`
 [action error](#action-errors). Selectors, names, labels and placeholders also match
@@ -3184,8 +3290,9 @@ once more so no key stays pressed.
 
 On macOS, the app running the bridge (your terminal or MCP client) needs
 Accessibility permission (System Settings > Privacy & Security > Accessibility);
-without it, or without either backend, the call returns `{error}` explaining what
-is missing instead of clicking. The click runs in the bridge, which keeps the Python
+without it the call returns `permission_required` naming that app (with a framework
+Python it may be `Python.app` itself) and, once per bridge, macOS shows its permission
+prompt; without either backend it returns `{error}` explaining what is missing instead of clicking. The click runs in the bridge, which keeps the Python
 and `PATH` of the MCP server that started it, so after adding the `[macos]` extra or
 `cliclick`, run `kitsune-bridge stop` and let a client that has it start the bridge
 again. On Linux, a missing `xdotool`, a failed `xdotool` run or a Wayland session also
@@ -3507,10 +3614,10 @@ absence of `browser_diagnostics` is not a successful build comparison.
 ### GET /api/version
 Bridge and extension version info.
 ```json
-{ "bridge": "0.8.2", "api": "1", "extension_connected": true, "extension_version": "0.8.2", "extension_build": "dev", "extension": 25 }
+{ "bridge": "0.8.3", "api": "1", "extension_connected": true, "extension_version": "0.8.3", "extension_build": "dev", "extension": 25 }
 ```
 
-## Page data (GET, cached 5 s except page-info)
+## Page data (GET)
 
 ### GET /api/page-info
 Page metadata plus current dialog policy and recent dialog history. Never cached.
@@ -3525,6 +3632,8 @@ Also accepts POST with `{ "tabId": 123 }`. MCP tool: `browser_page_info(tab_id=N
 ### GET /api/page-text
 All visible text on the page (`document.body.innerText`), or of the element `selector`
 names (POST). Text over 20,000 characters is cut and has `truncated: true` and `fullLength`.
+POST `{ "full": true }`, which the Python `tab.text()` sends, raises the cut to 500,000
+characters: a script's reads are not model-visible (#630).
 ```json
 { "text": "..." }
 ```
@@ -3550,6 +3659,10 @@ Sensitive fields report `redacted`/`hasValue` instead of `value`. A tree past th
 ### GET /api/forms
 All form fields on the page. Sensitive fields have `redacted`/`hasValue`
 instead of `value` (see [Sensitive-field redaction](#sensitive-field-redaction)).
+A `value` over 100 characters is cut, ends with `…` and its field has `"valueClipped": true`.
+POST `{ "full": true }`, which the Python `tab.forms()` sends, raises the cut to 100,000
+characters, and so does `full` on `/api/query`, whose `value` is otherwise cut at 400 the same
+way (and counted in `clipped`): a script's reads are not model-visible (#650).
 ```json
 { "fields": [{ "ref": "e0", "tag": "input", "type": "password", "name": "password", "id": "password", "placeholder": "", "redacted": true, "hasValue": true, "label": "Password", "required": false, "selector": "#password", "bounds": [...] }] }
 ```
@@ -3642,6 +3755,14 @@ field's label, say), adds `already_present: true` and a `hint` (#402). With `"ne
 counts the text's occurrences at its start and is met only once more occur. The bridge polls
 single reads (see `browser_wait_for`); a zero timeout performs one immediate check.
 
+`{ "content": true, "timeout": 10000 }` waits for page content instead, needing no text of the
+page (#652): it is met once the page is no longer empty, has no line that is only a loading
+placeholder and no visible `aria-busy="true"` element, the check that sets a navigate's
+`rendering`. It returns `{ok: true, content: true, elapsed}`, and on timeout `ok: false` with
+`Timed out after …ms waiting for page content`. MCP tool: `browser_wait_for(content=true)`;
+the core tool accepts `content` but does not publish it, as with `newOnly`. Python:
+`tab.wait_for(content=True)`.
+
 ## Navigation (POST)
 
 ### POST /api/navigate
@@ -3663,6 +3784,24 @@ single reads (see `browser_wait_for`); a zero timeout performs one immediate che
   `{ "ok": true, "url": "...", "load_pending": true }` with the page's snapshot: the page can be
   read and acted on while its resources still load (#561). This needs a document that started
   after the navigation; the page being navigated away from does not count.
+- A loaded page can still be rendering its content (a client-rendered app, #631). When the page
+  has no content yet, has a line that is only a loading placeholder (`Loading...`, `Please wait`,
+  `Just a moment`), or shows an element with `aria-busy="true"`, the result adds
+  `"rendering": true`, the `placeholder` line when there is one, and a `rendering_hint` naming the
+  wait to use (`browser_wait_for` with `text_gone` set to the placeholder, else
+  `browser_wait_for(content=true)`, which needs no text of the page, #652), and its script form
+  (`tab.wait_for(...)`) for the code-first tool-set, which has no `browser_wait_for` (#667). It is
+  an observation, not an error, and adds no wait. The Python `tab.navigate` and
+  `browser.new_tab` warn with a `UserWarning` instead, at the tab's first read after them
+  (`text`, `snapshot`, `query`, `forms`, `find`, `markdown`, `html`) and only when no
+  `tab.wait_for` on that tab came in between (#651). That read sends `"renderingCheck": true`,
+  which checks the page again and adds `rendering`, `placeholder` and `rendering_hint` to the
+  read's reply in the same way, so the warning is raised only when the page is still rendering
+  as it is read (#683).
+  A direct `browser_navigate` or `browser_tabs` `new` whose result has `rendering` does the same
+  for the next `browser_run_python` script: its first read of that tab warns unless a
+  `tab.wait_for` on it comes first (#682). A direct `browser_wait_for` with a condition on the tab
+  before the script clears that state; one that only waits a `time` does not.
 - Any other load that does not finish in 15 s returns `{ "ok": false, "timedOut": true, "url": "..." }`.
   When the tab sent a request for it, `waiting_for` says what is still missing, with a `hint`
   (#605): `"response"`, the server has not answered (read again shortly, or repeat the
@@ -3692,7 +3831,8 @@ already be read and acted on: 500 ms after it is parsed, or at the timeout, a pa
 returns `{ "ok": true, "load_pending": true, "tabId": 123, "url": "...", "status": "loading" }`
 (#561, #601); a load that ends without a parsed page is
 `{ "ok": false, "timedOut": true, "tabId": 123, "url": "...", "status": "loading" }`, with
-`waiting_for` and `hint` as for [navigate](#post-apinavigate) (#605).
+`waiting_for` and `hint` as for [navigate](#post-apinavigate) (#605). A loaded page that looks
+like it is still rendering adds `rendering`, `placeholder` and `rendering_hint` as for navigate (#631).
 While Zen's first-run welcome screen is open, the browser keeps reporting a loaded tab's URL as
 `about:blank` (#360); the wait then asks the page, and `url` is the page's own URL.
 With `wait`, `"pageText": true`, an internal flag the core `browser_tabs action=new url=…` sends,
@@ -4064,7 +4204,9 @@ milliseconds), `POST /api/history-visits` `{url}`, and `POST /api/bookmarks-sear
 ## Cache control
 
 ### POST /api/cache
-Control the response cache (pageText is cached for 5s by default; tab inventories are always read fresh).
+Control the response cache. It is off by default (TTL 0): pages change their text without a
+bridge write, so a cached read can be stale. With a TTL above 0, pageText replies are reused for
+that many seconds and carry `"_cached": true`; tab inventories are always read fresh.
 
 - Clear the cache: `{ "action": "clear" }`
 - Check its status: `{ "action": "status" }` returns `{ "entries": 3, "ttl": 5 }`

@@ -2,10 +2,12 @@
 
 This is not a sandbox. Code has ordinary local Python host access.
 """
+import base64
 import contextlib
 import json as json_module
 import re
 import sys
+import threading
 import time
 import traceback
 
@@ -28,9 +30,39 @@ _SNAPSHOT_FIELDS = ("snapshot", "snapshot_delta", "no_visible_change", "snapshot
                     "navigated")
 
 
+# How a PNG and a JPEG start: a result of such bytes is returned to the model as an image (#698).
+IMAGE_SIGNATURES = {"png": b"\x89PNG\r\n\x1a\n", "jpeg": b"\xff\xd8\xff"}
+
+
+def image_format(data) -> str | None:
+    """"png" or "jpeg" for bytes that start like one, else None."""
+    if not isinstance(data, (bytes, bytearray)):
+        return None
+    return next((name for name, signature in IMAGE_SIGNATURES.items() if data.startswith(signature)), None)
+
+
+# #698: a result that holds image bytes next to other values, which is not JSON.
+BYTES_RESULT_HINT = ("To return an image, set result to the PNG or JPEG bytes alone: "
+                     "result = tab.screenshot(preview=True).")
+
+
+def _image_result(namespace) -> dict | None:
+    """The script's result as {format, data: base64} when it is PNG or JPEG bytes, else None."""
+    image = image_format(namespace.get("result"))
+    return {"format": image, "data": base64.b64encode(namespace["result"]).decode("ascii")} if image else None
+
+
+# Threads of one script share the frame stream to the host (#634): a frame is written whole, and a
+# call holds the stream until its reply arrives, so each thread reads its own reply. The host runs
+# one call at a time; browser.parallel runs tabs concurrently.
+_SEND_LOCK = threading.Lock()
+_CALL_LOCK = threading.Lock()
+
+
 def _send(message):
-    _OUTPUT.write(json_module.dumps(message, ensure_ascii=False) + "\n")
-    _OUTPUT.flush()
+    with _SEND_LOCK:
+        _OUTPUT.write(json_module.dumps(message, ensure_ascii=False) + "\n")
+        _OUTPUT.flush()
 
 
 class ScriptLimit(BaseException):
@@ -55,20 +87,21 @@ class _Client:
         self.deadline = time.monotonic() + seconds_left
 
     def request(self, method, endpoint, *, json=None, timeout=15):
-        _send({"event": "call", "method": method, "route": endpoint, "body": json, "timeout": timeout})
-        line = _INPUT.readline()
-        if not line:
-            raise RuntimeError("The script host disconnected")
-        frame = json_module.loads(line)
-        if "limit" in frame:
-            self.calls_left = 0
-            raise ScriptLimit(frame["limit"], frame["error"])
-        # The host's clock: its deadline moves while the user is asked to approve a tool.
-        self.calls_left -= 1
-        self.deadline = time.monotonic() + frame["seconds_left"]
-        self.reply = frame["reply"]
-        self.last = (endpoint, self.reply)
-        return self.reply
+        with _CALL_LOCK:
+            _send({"event": "call", "method": method, "route": endpoint, "body": json, "timeout": timeout})
+            line = _INPUT.readline()
+            if not line:
+                raise RuntimeError("The script host disconnected")
+            frame = json_module.loads(line)
+            if "limit" in frame:
+                self.calls_left = 0
+                raise ScriptLimit(frame["limit"], frame["error"])
+            # The host's clock: its deadline moves while the user is asked to approve a tool.
+            self.calls_left -= 1
+            self.deadline = time.monotonic() + frame["seconds_left"]
+            reply = self.reply = frame["reply"]
+            self.last = (endpoint, reply)
+            return reply
 
 
 class _ScriptBrowser(Browser):
@@ -141,6 +174,7 @@ def main():
     request = json_module.loads(_INPUT.readline())
     client = _Client(request["calls_left"], request["seconds_left"])
     browser = _ScriptBrowser(client)
+    browser._rendering.update(request.get("rendering_tabs") or ())  # #682
     # #574: scripts used time, re and json without importing them, after earlier operations had run.
     namespace = {"__name__": "__main__", "browser": browser, "time": time, "re": re, "json": json_module,
                  "tab": browser.tab(request["tab_id"]) if request.get("tab_id") is not None else None,
@@ -150,12 +184,19 @@ def main():
         try:
             exec(compile(request["code"], "<kitsune-script>", "exec"), namespace)
             chosen = "result" in namespace or _Output.written  # result = None is an assignment too
-            _send({"event": "done", "result": namespace.get("result") if chosen
-                   else _last_action_snapshot(client.last)})
+            image = _image_result(namespace)
+            if image:
+                # #698: result = tab.screenshot(preview=True). Other bytes fail as not JSON, as before.
+                _send({"event": "done", "image": image})
+            else:
+                _send({"event": "done", "result": namespace.get("result") if chosen
+                       else _last_action_snapshot(client.last)})
         except ScriptLimit as error:
             # #618: what the script had in result, so a stopped loop does not lose it.
             kept = {}
-            if "result" in namespace:
+            if image := _image_result(namespace):  # #698: not lost to the limit
+                kept = {"image": image}
+            elif "result" in namespace:
                 try:
                     kept = {"result": json_module.loads(json_module.dumps(namespace["result"], ensure_ascii=False))}
                 except (TypeError, ValueError):
@@ -164,6 +205,8 @@ def main():
         except BaseException as error:
             message = "".join(traceback.format_exception_only(type(error), error)).strip()
             method = _unbound_call(error) if isinstance(error, TypeError) else None
+            if isinstance(error, TypeError) and str(error) == "Object of type bytes is not JSON serializable":
+                message += f"\n{BYTES_RESULT_HINT}"
             if method is not None:
                 # #524, #574: same-named direct tools and Playwright use different arguments and
                 # semantics. Add local help, not aliases, browser calls or retries; keep the
@@ -174,7 +217,9 @@ def main():
                     message += f"\n{inspect.getdoc(method)}"
             # #568: an uncaught failure of the last call ends the script as that failed operation.
             uncaught_reply = isinstance(error, KitsuneError) and error.result is client.reply
-            _send({"event": "done", "error": message, **({"uncaught_reply": True} if uncaught_reply else {})})
+            _send({"event": "done", "error": message, **({"uncaught_reply": True} if uncaught_reply else {}),
+                   # #668: not UnboundLocalError, a function's own local read before assignment.
+                   **({"name_error": True} if type(error) is NameError else {})})
 
 
 if __name__ == "__main__":

@@ -343,6 +343,10 @@ time.sleep(60)
                         patch.object(tools, "client", client):
                     async with create_connected_server_and_client_session(server.mcp,
                             elicitation_callback=answer if elicits else None) as mcp_client:
+                        # #698: the handoff is requested on the default code-first surface, which lists it
+                        # from the start; browser_recover is listed once a result needs it.
+                        self.assertEqual({tool.name for tool in (await mcp_client.list_tools()).tools},
+                                         server.MINIMAL_TOOLS - server.ON_DEMAND_TOOLS)
                         args = {"action": "request", "tab_id": 1, "reason": "work"}
                         response = await mcp_client.call_tool("browser_tabs", args)
                         value = json.loads(response.content[0].text)
@@ -355,6 +359,8 @@ time.sleep(60)
                             listed = await mcp_client.list_tools()
                             schema = next(t.inputSchema for t in listed.tools if t.name == "browser_tabs")
                             self.assertIn("confirm_token", schema["properties"])
+                            # #698: scripts manage tabs; the listing has the handoff request only.
+                            self.assertEqual(schema["properties"]["action"]["enum"], ["request"])
                             token = value["state"]["confirmToken"]
                             response = await mcp_client.call_tool("browser_tabs", {**args, "confirm_token": token})
                             self.assertTrue(json.loads(response.content[0].text)["owned"])

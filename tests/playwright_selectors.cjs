@@ -468,6 +468,9 @@ async function testUnsupportedSyntaxIsNotRetryable() {
     'tab=x': /tab= selector engine/,
     '저장': /not an element name/,
     'e12 > button': /not an element name/,
+    // #691: snapshots print [ref=e12], but a ref is not an attribute.
+    '[ref=e12]': /\[ref=e12\] is not an attribute; .*use the ref on its own, e12/,
+    'button[ref="s1e2"]': /\[ref=s1e2\] is not an attribute/,
     'div[': /not valid CSS/,
   };
   for (const [selector, reason] of Object.entries(selectors)) {
@@ -799,6 +802,41 @@ async function testSelectorListsAndScopedMisses() {
   assert.equal(unsupported.code, 'unsupported_selector', JSON.stringify(unsupported));
 }
 
+async function testSelectorListNamesPlaywrightItems() {
+  // #635: a comma list is CSS only; the error names its Playwright item and how to try it.
+  const lists = {
+    'a.delete, #rcmbtn_delete, text=Delete': ['`text=Delete` is a Playwright form',
+      'Try each alternative in turn, or use `:is(a.delete, #rcmbtn_delete)` plus a separate `text=Delete`.'],
+    'a.delete, text=Delete': ['`text=Delete` is a Playwright form',
+      'Try each alternative in turn, or use `a.delete` plus a separate `text=Delete`.'],
+    'button:has-text("#66"), role=button[name="a, b"]': ['`role=button[name="a, b"]` is a Playwright form',
+      'Try each alternative in turn, or use `button:has-text("#66")` plus a separate `role=button[name="a, b"]`.'],
+    '#cell1, xpath=//button, "저장"': ['`xpath=//button`, `"저장"` are Playwright forms',
+      'Try each alternative in turn, or use `#cell1` plus a separate `xpath=//button`, `"저장"`.'],
+    'css=#cell1, internal:label="Email"': ['`css=#cell1`, `internal:label="Email"` are Playwright forms',
+      'Try each alternative in turn.'],
+  };
+  for (const [selector, [reason, hint]] of Object.entries(lists)) {
+    const dom = galleryPage();
+    const send = load(dom);
+    for (const action of ['click', 'getSnapshot']) {
+      const result = await send({ action, selector });
+      assert.equal(result.code, 'unsupported_selector', `${selector}: ${JSON.stringify(result)}`);
+      assert.equal(result.retryable, false);
+      assert.equal(result.error, `Unsupported selector: a comma selector list is CSS only; ${reason}`, selector);
+      assert.equal(result.hint, hint, selector);
+    }
+    assert.equal(dom.html.descendants().some(el => el.events.length), false, `${selector} dispatched nothing`);
+  }
+  // Commas inside quotes and brackets do not split the list, and other invalid CSS keeps its error.
+  const send = load(galleryPage());
+  const quoted = await send({ action: 'click', selector: '#missing, [aria-label="a, text=b"]' });
+  assert.equal(quoted.code, 'not_found', JSON.stringify(quoted));
+  const invalid = await send({ action: 'click', selector: 'div[, text=Delete' });
+  assert.equal(invalid.error, 'Unsupported selector: it is not valid CSS');
+  assert.match(invalid.hint, /text=.*role=.*>> chains/);
+}
+
 async function testMethodSelectorContractMatrix() {
   // #541: a valid action/snapshot selector is not automatically a query/wait selector.
   const dom = page();
@@ -816,8 +854,17 @@ async function testMethodSelectorContractMatrix() {
   assert.deepEqual(clicks(dom.pages), [0, 5, 0]);
   const extracted = await send({ action: 'query', selector: '#p2', fields: ['id'] });
   assert.deepEqual(extracted.items, [{ tag: 'button', id: 'p2' }]);
-  // A ref is merely a CSS tag name to query, never a handle. Do not reinterpret valid CSS.
-  assert.deepEqual((await send({ action: 'query', selector: ref })).items, []);
+  // A ref is merely a CSS tag name to query, never a handle. Like an action's CSS miss, a type
+  // selector no element can have is reported instead of an empty list (#691).
+  const asRef = await send({ action: 'query', selector: ref });
+  assert.equal(asRef.code, 'unsupported_selector', JSON.stringify(asRef));
+  assert.equal(asRef.retryable, false);
+  assert.match(asRef.hint, /snapshot refs/);
+  const asAttribute = await send({ action: 'query', selector: `[ref=${ref}]` });
+  assert.equal(asAttribute.code, 'unsupported_selector', JSON.stringify(asAttribute));
+  assert.match(asAttribute.hint, /snapshot refs/);
+  assert.deepEqual((await send({ action: 'query', selector: `${ref}, #p2`, fields: ['id'] })).items,
+    [{ tag: 'button', id: 'p2' }], 'a list that matches is not refused');
   for (const selector of ['#p2', ref]) {
     const waited = await send({ action: 'waitForElement', selector, timeout: 0 });
     assert.equal(waited.ok, true, JSON.stringify(waited));
@@ -857,6 +904,15 @@ async function testPlainCssIsUnchanged() {
   // One rendered match among hidden ones is the target, for CSS too.
   assert.equal((await send({ action: 'click', selector: 'option, #p1' })).ok, true);
   assert.deepEqual(clicks([dom.nativeOption, ...dom.pages]), [0, 1, 1, 0]);
+  // A page's own ref attribute still matches (#691 refuses [ref=e12] only when it matches nothing).
+  const own = page();
+  own.pages[2].setAttribute('ref', 'e12');
+  const sendOwn = load(own);
+  assert.equal((await sendOwn({ action: 'click', selector: '[ref=e12]' })).ok, true);
+  assert.equal((await sendOwn({ action: 'click', selector: 'button[ref="e12"]' })).ok, true);
+  assert.deepEqual(clicks(own.pages), [0, 0, 2]);
+  assert.deepEqual((await sendOwn({ action: 'query', selector: '[ref=e12]', fields: ['id'] })).items,
+    [{ tag: 'button', id: 'p12' }]);
 }
 
 async function testEquivalentMatchesAreOneTarget() {
@@ -953,6 +1009,7 @@ async function testEquivalentMatchesAreOneTarget() {
   await testRefStartsChain();
   await testParentStepLeavesShadowRoot();
   await testSelectorListsAndScopedMisses();
+  await testSelectorListNamesPlaywrightItems();
   await testRegexValuesAndQuotesInChains();
   await testXPathGuardCoversShadowRootsAndFrames();
   await testScriptTextNeverMatchesAndShadowTextDoes();

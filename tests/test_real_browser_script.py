@@ -1,5 +1,6 @@
 """Python scripting over an actual stdio MCP client and the isolated Zen/Firefox fixture."""
 import asyncio
+import base64
 from http.server import BaseHTTPRequestHandler
 import json
 import re
@@ -105,8 +106,8 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             listed = await session.list_tools()
             description = next(tool.description for tool in listed.tools if tool.name == "browser_run_python")
             self.assertIn("list[dict]", description)
+            self.assertIn('browser.tab(t["id"]) -> Tab', description)
             example = 'browser.tab(t["id"]).snapshot(text=True)'
-            self.assertIn(example, description)
             # Read the fixture's page, not browser-owned about:blank or welcome tabs.
             code = f't = next(t for t in browser.tabs() if t["id"] == {tab_id})\nresult = {example}'
             snapshot = await session.call_tool("browser_run_python", {"code": code})
@@ -116,6 +117,33 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
                 "code": f'result = browser.tab({tab_id}).query("h1", fields=["text"])'})
             # #525: no capability group limits the supplied browser API.
             self.assertFalse(query.isError, query)
+        self.run_scenario(run)
+
+    def test_a_script_opens_a_tab_returns_its_screenshot_as_an_image_and_closes_it(self):
+        # #698: browser_take_screenshot is not listed and browser_tabs lists the handoff request only.
+        async def run(session, tab_id):
+            listed = {tool.name: tool for tool in (await session.list_tools()).tools}
+            self.assertEqual(set(listed), {"browser_run_python", "browser_tabs"})
+            self.assertEqual(listed["browser_tabs"].inputSchema["properties"]["action"]["enum"], ["request"])
+            shot = await session.call_tool("browser_run_python", {"code": (
+                f'opened = browser.new_tab("{self.nav.origin}/a")\n'
+                "print(opened.id)\n"
+                "result = opened.screenshot(preview=True)")})
+            self.assertFalse(shot.isError, shot)
+            image, text = shot.content
+            opened = int(json.loads(text.text)["output"])
+            self.addCleanup(self.call, "/api/close-tab", {"tabId": opened})
+            self.assertNotEqual(opened, tab_id)
+            self.assertEqual(image.type, "image")
+            data = base64.b64decode(image.data)
+            self.assertEqual(image.mimeType, "image/png" if data.startswith(b"\x89PNG") else "image/jpeg")
+            self.assertTrue(data.startswith((b"\x89PNG", b"\xff\xd8\xff")))
+            self.assertLessEqual(len(image.data), 950000, "the preview browser_take_screenshot returns")
+            closed = await session.call_tool("browser_run_python", {"code": (
+                f"browser.tab({opened}).close()\n"
+                'result = [t["id"] for t in browser.tabs()]')})
+            self.assertFalse(closed.isError, closed)
+            self.assertNotIn(opened, json.loads(closed.content[0].text)["result"])
         self.run_scenario(run)
 
     def test_actions_return_what_changed_and_a_script_of_only_actions_returns_it(self):
@@ -169,9 +197,13 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertIn('heading "Orders"', opened["snapshot"])
             self.assertNotIn("snapshot_delta", opened)
 
-            # submit_form's snapshot is taken before its navigation: it is not returned as what changed.
+            # submit_form waits for the page its submit loads (#586): that page is what changed.
             submitted = await python("tab.fill('#name', 'Bo'); tab.submit_form('#order')")
-            self.assertNotIn("result", submitted)
+            self.assertEqual(submitted["result"]["last_action"], "/api/submit-form")
+            self.assertEqual(submitted["result"]["navigated"]["title"], "Done")
+            self.assertIn("name=Bo", submitted["result"]["navigated"]["url"])
+            self.assertIn("Thanks", submitted["result"]["snapshot"])
+            self.assertNotIn("snapshot_delta", submitted["result"])
             self.assertEqual([entry["route"] for entry in submitted["operations"]], ["/api/fill", "/api/submit-form"])
             done = await python("tab.wait_for(title='Done'); result = tab.info()['url']")
             self.assertIn("name=Bo", done["result"])
@@ -333,8 +365,9 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
                                     "tab.fill('#draft', 'keep this draft')\nresult = tab.text()")
             self.assertEqual([entry["status"] for entry in selected["operations"]], ["ok", "ok", "ok"])
             self.assertTrue(selected["result"].startswith("배송과 반품 정책 안내 항목 0 참고 자료입니다. "), selected["result"][:80])
-            # text() takes no target: the bridge-cap warning names reads that do.
-            self.assertIn("tab.snapshot(target=..., text=True) or tab.query(...)", selected["output"])
+            # #630: a script reads the page whole, past the direct tool's 20,000 characters; only the
+            # output limit cuts what is shown.
+            self.assertNotIn("Page text was cut", selected["output"])
             printed = await python("print(tab.text())")
             self.assertIn(selected["result"][:5000], printed["output"], "print and result show the same start")
             snapshot = await python("print(tab.snapshot())\ntab.fill('#draft', 'after the read')")
@@ -420,15 +453,15 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertEqual(next(field["value"] for field in fields if field.get("name") == "name"), "Keep this draft")
             self.assertEqual(self.call("/api/page-info", {"tabId": tab_id})["title"], "Python API")
             self.assertEqual(result["failed_operation"]["recovery_tool"], "browser_submit_form")
-            described = await session.call_tool("browser_tools_call", {"name": "browser_submit_form"})
+            described = await session.call_tool("browser_recover", {"action": "tool", "name": "browser_submit_form"})
             self.assertIn("inputSchema", json.loads(described.content[0].text))
             arguments = {"selector": "#order", "tab_id": tab_id}
-            held = await session.call_tool("browser_tools_call", {
+            held = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_submit_form", "arguments": arguments})
             self.assertTrue(held.isError, held)
             token = json.loads(held.content[0].text)["state"]["confirmToken"]
             # Disposable fixture: exercise the non-eliciting client's explicit approval step.
-            submitted = await session.call_tool("browser_tools_call", {
+            submitted = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_submit_form", "arguments": {**arguments, "confirm_token": token}})
             self.assertFalse(submitted.isError, submitted)
             done = await session.call_tool("browser_run_python", {
@@ -547,13 +580,38 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
                     self.assertEqual(self.field_value(tab_id), "")
         self.run_scenario(run)
 
+    def test_a_not_found_in_a_script_names_the_tabs_methods_and_a_direct_call_the_tools(self):
+        # #685: the code-first surface publishes neither browser_snapshot nor browser_wait_for.
+        scripted = "take a new tab.snapshot(), or tab.wait_for(target=...) if the page is still updating"
+        direct = "take a new browser_snapshot, or browser_wait_for the element if the page is still updating"
+
+        async def run(session, tab_id):
+            stopped = await session.call_tool("browser_run_python", {"code": "tab.click('#missing')"})
+            failed = json.loads(stopped.content[0].text)["failed_operation"]
+            self.assertEqual(failed["code"], "not_found")
+            self.assertIn(scripted, failed["hint"])
+            self.assertNotIn("browser_", failed["hint"])
+            caught = await session.call_tool("browser_run_python", {
+                "code": "try:\n    tab.snapshot(target='#missing')\nexcept KitsuneError as error:\n"
+                        "    result = [error.code, error.hint]"})
+            code, hint = json.loads(caught.content[0].text)["result"]
+            self.assertEqual(code, "not_found")
+            self.assertIn(scripted, hint)
+            clicked = await session.call_tool("browser_recover", {"action": "tool",
+                "name": "browser_click", "arguments": {"target": "#missing"}})
+            self.assertTrue(clicked.isError, clicked)
+            failed = json.loads(clicked.content[0].text)
+            self.assertEqual(failed["code"], "not_found")
+            self.assertIn(direct, failed["hint"])
+        self.run_scenario(run)
+
     def test_a_direct_tool_does_not_follow_a_field_ref(self):
         async def run(session, tab_id):
             read = await session.call_tool("browser_run_python", {
                 "code": f"tab.navigate({self.nav.origin + '/search'!r}); result = tab.snapshot()"})
             old = re.search(r'textbox "Search" \[ref=(e\d+)\]', json.loads(read.content[0].text)["result"]).group(1)
             await session.call_tool("browser_run_python", {"code": f"tab.navigate({self.nav.origin + '/search'!r})"})
-            typed = await session.call_tool("browser_tools_call", {
+            typed = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_type", "arguments": {"target": old, "text": "transit"}})
             self.assertTrue(typed.isError, typed)
             failed = json.loads(typed.content[0].text)
@@ -590,10 +648,10 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
         async def run(session, tab_id):
             refs = await self.page_a_refs(session, tab_id)
             old = refs['link "Bookmarks"']
-            clicked = await session.call_tool("browser_tools_call", {
+            clicked = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_click", "arguments": {"target": refs['link "Next"'], "element": "Next"}})
             self.assertFalse(clicked.isError, clicked)
-            stale = await session.call_tool("browser_tools_call", {
+            stale = await session.call_tool("browser_recover", {"action": "tool",
                 "name": "browser_click", "arguments": {"target": old, "element": "Bookmarks"}})
             self.assertTrue(stale.isError, stale)
             failed = json.loads(stale.content[0].text)

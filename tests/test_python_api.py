@@ -128,13 +128,14 @@ class TabRequestTests(BridgeTestCase):
             (lambda t: t.show(), "/api/switch-tab", {}),
             (lambda t: t.close(force=True), "/api/close-tab", {"force": True}),
             (lambda t: t.info(), "/api/page-info", {}),
-            (lambda t: t.text(), "/api/page-text", {}),
+            (lambda t: t.text(), "/api/page-text", {"full": True}),
             (lambda t: t.snapshot(), "/api/snapshot", {"text": False}),
             (lambda t: t.snapshot("main", max_depth=2, text=True), "/api/snapshot",
              {"selector": "main", "maxDepth": 2, "text": True}),
-            (lambda t: t.forms(), "/api/forms", {}),
+            (lambda t: t.forms(), "/api/forms", {"full": True}),
             (lambda t: t.find("login button"), "/api/find", {"query": "login button"}),
-            (lambda t: t.query("a", fields=["href"], limit=5), "/api/query", {"selector": "a", "fields": ["href"], "limit": 5}),
+            (lambda t: t.query("a", fields=["href"], limit=5), "/api/query",
+             {"selector": "a", "fields": ["href"], "limit": 5, "full": True}),
             (lambda t: t.html("e2"), "/api/html", {"selector": "", "ref": "e2"}),
             (lambda t: t.markdown(), "/api/markdown", {}),
             (lambda t: t.links(internal_only=True), "/api/links", {"internalOnly": True}),
@@ -146,6 +147,7 @@ class TabRequestTests(BridgeTestCase):
             (lambda t: t.wait_for(js="window.ready"), "/api/wait-for-result",
              {"timeout": 10000, "code": "window.ready", "pollInterval": 500}),
             (lambda t: t.wait_for(network_idle=True), "/api/wait-for-network-idle", {"timeout": 10000, "idleMs": 500}),
+            (lambda t: t.wait_for(content=True), "/api/wait-for-text", {"timeout": 10000, "content": True}),
         ]
         for call, route, body in cases:
             with self.subTest(route=route, body=body):
@@ -175,10 +177,96 @@ class TabRequestTests(BridgeTestCase):
         self.assertEqual(self.tab.links(), [{"href": "https://example.com/"}])
         self.assertEqual(self.tab.click("e3"), {"ok": True}, "actions return the bridge's result")
 
+    def test_an_empty_query_warns_with_the_role_hint(self):
+        # #628: "article" matches <article> only; the page's cards are role="article".
+        hint = 'No <article> element is on the page, but 2 elements have role="article": use [role=article].'
+        self.reply("/api/query", {"items": [], "count": 0, "total": 0, "truncated": False, "hint": hint})
+        with self.assertWarnsRegex(UserWarning, r"Query matched no elements: .*\[role=article\]"):
+            self.assertEqual(self.tab.query("article"), [])
+
+    def test_a_read_after_navigate_or_new_tab_warns_while_the_page_renders(self):
+        # #631: a page read right after its DOM is parsed may still show only a placeholder.
+        # #651: the warning comes at the first read, once, and not after a wait_for.
+        # #683: that read checks the page again (renderingCheck) and warns with what it found then.
+        rendering = {"ok": True, "rendering": True, "placeholder": "Loading...", "rendering_hint": "..."}
+        self.reply("/api/navigate", rendering)
+        self.reply("/api/page-text", {"text": "Loading...", "rendering": True, "placeholder": "Loading..."})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(self.tab.navigate("/deals/48"), rendering)
+        with self.assertWarnsRegex(UserWarning, r"still shows 'Loading\.\.\.'.*tab\.wait_for\(text_gone='Loading\.\.\.'\)") as caught:
+            self.assertEqual(self.tab.text(), "Loading...")
+        self.assertEqual(caught.filename, __file__, "the warning names the caller's line")
+        self.assertEqual(self.bridge.last.body, {"full": True, "renderingCheck": True, "tabId": 7})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.tab.text()
+        self.assertEqual(self.bridge.last.body, {"full": True, "tabId": 7}, "only the first read checks")
+
+        self.reply("/api/new-tab", {"ok": True, "tabId": 9, "rendering": True})
+        self.reply("/api/snapshot", {"snapshot": "", "rendering": True})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            opened = self.browser.new_tab("https://example.com/")
+        with self.assertWarnsRegex(UserWarning, r"no content yet.*tab\.wait_for\(content=True\)") as caught:
+            self.assertEqual(opened.snapshot(), "")
+        self.assertEqual(caught.filename, __file__)
+
+        self.reply("/api/wait-for-text", {"ok": True})
+        self.tab.navigate("/deals/48")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.tab.wait_for(text_gone="Loading...")
+            self.tab.text()
+            self.reply("/api/navigate", {"ok": True})
+            self.tab.navigate("https://example.com/")
+            self.tab.text()
+
+    def test_an_action_that_left_the_page_loading_warns_at_the_next_read(self):
+        # #681: a click answered with "Loading..." gave no signal, so scripts slept after clicks.
+        self.reply("/api/click", {"ok": True, "rendering": True, "placeholder": "Loading..."})
+        self.reply("/api/page-text", {"text": "Loading...", "rendering": True, "placeholder": "Loading..."})
+        self.tab.click("#s")
+        with self.assertWarnsRegex(UserWarning, r"tab\.wait_for\(text_gone='Loading\.\.\.'\)"):
+            self.tab.text()
+        self.tab.click("#s")
+        self.reply("/api/wait-for-text", {"ok": True})
+        self.tab.wait_for(text_gone="Loading...")
+        self.reply("/api/click", {"ok": True, "snapshot": '- text "12 results"'})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.tab.text()
+            self.tab.click("#s")
+            self.tab.text()
+        self.assertEqual(self.bridge.last.body, {"full": True, "tabId": 7}, "a click that rendered checks nothing")
+
+    def test_a_read_after_the_page_rendered_does_not_warn(self):
+        # #683: a script that slept until the page rendered was told it still showed "Loading...".
+        self.reply("/api/navigate", {"ok": True, "rendering": True, "placeholder": "Loading..."})
+        self.reply("/api/page-text", {"text": "Vault"})
+        self.tab.navigate("/vault")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(self.tab.text(), "Vault")
+        self.assertEqual(self.bridge.last.body, {"full": True, "renderingCheck": True, "tabId": 7})
+
+    def test_cached_page_text_warns(self):
+        # #627: an opted-in read cache can serve text the page has since replaced.
+        self.reply("/api/page-text", {"text": "Loading...", "_cached": True})
+        with self.assertWarnsRegex(UserWarning, "read cache and may be stale"):
+            self.assertEqual(self.tab.text(), "Loading...")
+
+    def test_a_cut_form_value_warns(self):
+        # #650: forms() names the cut it made; the value ends with … and its row has valueClipped.
+        fields = [{"ref": "e1", "value": "x" * 100000 + "…", "valueClipped": True}, {"ref": "e2", "value": "y"}]
+        self.reply("/api/forms", {"fields": fields})
+        with self.assertWarnsRegex(UserWarning, r"Form field values were cut \(1 field; .*valueClipped"):
+            self.assertEqual(self.tab.forms(), fields)
+
     def test_reads_the_bridge_cut_warn(self):
-        self.reply("/api/page-text", {"text": "x" * 20000, "truncated": True, "fullLength": 30000})
+        self.reply("/api/page-text", {"text": "x" * 500000, "truncated": True, "fullLength": 600000})
         with self.assertWarnsRegex(UserWarning, "Page text was cut") as caught:
-            self.assertEqual(len(self.tab.text()), 20000)
+            self.assertEqual(len(self.tab.text()), 500000)
         # #570: text() takes no target, so its warning names reads that do.
         self.assertNotIn("with a target", str(caught.warning))
         self.assertIn("tab.snapshot(target=..., text=True) or tab.query(...)", str(caught.warning))
@@ -192,8 +280,18 @@ class TabRequestTests(BridgeTestCase):
     def test_query_warns_when_filtering_an_incomplete_result(self):
         self.reply("/api/query", {"items": [{"text": "first"}], "count": 1, "total": 3, "truncated": True})
         with self.assertWarnsRegex(UserWarning, "Query results were truncated"):
-            self.assertEqual(self.tab.query("a", fields=["text"], limit=1), [{"text": "first"}])
+            self.assertEqual(self.tab.query("a", fields=["text"]), [{"text": "first"}])
+        self.assertEqual(self.bridge.last.body["limit"], 50)
         self.assertEqual(len(self.bridge.requests), 1, "do not fetch or replay automatically")
+        # #633: an explicit limit took the rows it asked for, so it does not warn...
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(self.tab.query("a", fields=["text"], limit=1), [{"text": "first"}])
+            self.tab.query("a", limit=50)
+        # ...unless it reached the 500-row ceiling.
+        self.reply("/api/query", {"items": [{}] * 500, "count": 500, "total": 900, "truncated": True})
+        with self.assertWarnsRegex(UserWarning, "Query results were truncated"):
+            self.tab.query("a", limit=1000)
         self.reply("/api/query", {"items": [], "count": 0, "total": 0, "truncated": False})
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -207,10 +305,26 @@ class TabRequestTests(BridgeTestCase):
                                                 r"in full with tab\.markdown\(target\)"):
             self.tab.query("p")
 
+    def test_query_warns_once_about_fields_no_row_has(self):
+        # #633: fields=['outerHTML'] read as an attribute gave rows without it and no word why.
+        self.reply("/api/query", {"items": [{"tag": "button", "text": ""}], "count": 1, "total": 1,
+                                  "truncated": False, "unknownFields": ["outerHTML", "herf"]})
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            self.tab.query("button", fields=["text", "outerHTML", "herf"])
+        self.assertEqual([str(w.message) for w in caught],
+                         ["Query fields outerHTML, herf: no such field or attribute on any row; use html for the "
+                          "inner markup or tab.html(target) for one element's outerHTML"])
+        self.reply("/api/query", {"items": [{"tag": "a"}], "count": 1, "total": 1, "truncated": False,
+                                  "unknownFields": ["herf"]})
+        with self.assertWarnsRegex(UserWarning, r"^Query fields herf: no such field or attribute on any row$"):
+            self.tab.query("a", fields=["herf"])
+
     def test_query_takes_fields_positionally_and_limit_by_keyword_only(self):
         # #574: tab.query('tr', ['text'], limit=30) was a TypeError after the script's earlier writes.
         self.assertEqual(self.tab.query("tr", ["text"], limit=30), [{"text": "a"}])
-        self.assertEqual(self.bridge.last.body, {"selector": "tr", "fields": ["text"], "limit": 30, "tabId": 7})
+        self.assertEqual(self.bridge.last.body, {"selector": "tr", "fields": ["text"], "limit": 30, "full": True,
+                                                 "tabId": 7})
         sent = len(self.bridge.requests)
         with self.assertRaises(TypeError):
             self.tab.query("tr", ["text"], 30)
@@ -306,6 +420,32 @@ class BrowserRequestTests(BridgeTestCase):
         self.browser.resume(42, "token", {"1": "applied"})
         self.assertEqual(self.bridge.last.body, {"call": 42, "resume_token": "token", "observed": {"1": "applied"}})
         self.assertEqual(self.browser.workflows(), ["test"])
+
+    def test_parallel_returns_the_sequences_and_takes_tab_method_names(self):
+        # #669: wap-247 learned pageText from an error and found the text at results[0][seq][step].
+        read, failed = {"text": "Page 1"}, {"error": "Timed out", "code": "timeout", "retryable": True}
+        self.reply("/api/batch", {"results": [[[{"ok": True}, read], [failed, {"text": ""}]]],
+                                   "progress": [{"action": "parallel"}], "status": "failed", "summary": "..."})
+        result = self.browser.parallel([[{"action": "navigate", "url": "/1", "tabId": 7}, {"action": "text", "tabId": 7}],
+                                        [{"action": "back", "tabId": 8}, {"action": "info", "tabId": 8}]])
+        self.assertEqual(result["results"], [[{"ok": True}, read], [failed, {"text": ""}]])
+        self.assertEqual((result["results"][0][1]["text"], result["status"]), ("Page 1", "failed"))
+        self.assertEqual([[step["action"] for step in sequence]
+                          for sequence in self.bridge.last.body["commands"][0]["sequences"]],
+                         [["navigate", "pageText"], ["goBack", "pageInfo"]])
+
+        refused = {"error": "Sequence 0: \"click\" inside parallel requires explicit tabId", "code": "tab_required",
+                   "retryable": True}
+        self.reply("/api/batch", {"results": [refused], "progress": [], "status": "failed"})
+        with self.assertRaises(kitsune.KitsuneError) as raised:
+            self.browser.parallel([[{"action": "click", "selector": "#a"}]])
+        self.assertEqual(raised.exception.code, "tab_required")
+
+    def test_parallel_help_shows_an_example_and_the_result_shape(self):
+        doc = Browser.parallel.__doc__
+        for shown in ("browser.parallel([[{'action': 'navigate'", "{'action': 'text'", "r['results'][seq][step]",
+                      "does not raise", "'error'"):
+            self.assertIn(shown, doc)
 
     def test_cookies_history_and_bookmarks(self):
         self.assertEqual(self.browser.cookies.get(domain="example.com"), [{"name": "sid"}])
@@ -575,10 +715,7 @@ class McpParityTests(BridgeTestCase):
             (lambda: tools.browser_handle_dialog(accept=True, prompt_text="Ada", tab_id=7),
              lambda: self.tab.handle_dialogs(True, "Ada")),
             (lambda: tools.browser_wait_for(url="/done$", tab_id=7), lambda: self.tab.wait_for(url="/done$")),
-            (lambda: tools.browser_page_text(tab_id=7), lambda: self.tab.text()),
             (lambda: tools.browser_snapshot(tab_id=7, ref="e2", max_depth=1), lambda: self.tab.snapshot("e2", max_depth=1)),
-            (lambda: tools.browser_query(selector="a", fields=["href"], limit=5, tab_id=7),
-             lambda: self.tab.query("a", fields=["href"], limit=5)),
             (lambda: tools.browser_html(ref="e5", tab_id=7), lambda: self.tab.html("e5")),
             (lambda: tools.browser_markdown(selector="main", tab_id=7), lambda: self.tab.markdown("main")),
             (lambda: tools.browser_find(query="login", tab_id=7), lambda: self.tab.find("login")),
@@ -604,6 +741,19 @@ class McpParityTests(BridgeTestCase):
         sent = self.sent(lambda: self.tab.wait_for(text="Done", timeout=3000))
         self.assertEqual(self.sent(lambda: tools.browser_wait_for(text="Done", timeout=3000, tab_id=7)),
                          sent + [("/api/snapshot", {"sinceObservation": True, "maxChars": 4000, "tabId": 7}, 15)])
+
+    def test_page_text_is_whole_for_python_and_bounded_for_the_mcp_tool(self):
+        # #630: a script's read is not model-visible; the direct tool's result is.
+        self.assertEqual(self.sent(lambda: self.tab.text()), [("/api/page-text", {"full": True, "tabId": 7}, 15)])
+        self.assertEqual(self.sent(lambda: tools.browser_page_text(tab_id=7)), [("/api/page-text", {"tabId": 7}, 15)])
+
+    def test_query_and_form_values_are_whole_for_python_and_bounded_for_the_mcp_tools(self):
+        # #650: a script that reads a value and writes it back must not write a cut one.
+        self.assertEqual(self.sent(lambda: self.tab.query("a", fields=["href"], limit=5)),
+                         [("/api/query", {"selector": "a", "limit": 5, "full": True, "fields": ["href"], "tabId": 7}, 15)])
+        self.assertEqual(self.sent(lambda: tools.browser_query(selector="a", fields=["href"], limit=5, tab_id=7)),
+                         [("/api/query", {"selector": "a", "fields": ["href"], "limit": 5, "tabId": 7}, 15)])
+        self.assertEqual(self.sent(lambda: self.tab.forms()), [("/api/forms", {"full": True, "tabId": 7}, 15)])
 
     def test_every_other_capability_matches_its_mcp_tool(self):
         tab, browser = self.tab, self.browser

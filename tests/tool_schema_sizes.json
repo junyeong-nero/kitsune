@@ -163,16 +163,16 @@
   "browser_tabs": {
     "description": 33,
     "firstParagraph": 33,
-    "inputSchema": 577,
-    "total": 766,
-    "firstParagraphTotal": 766
+    "inputSchema": 599,
+    "total": 788,
+    "firstParagraphTotal": 788
   },
   "browser_take_screenshot": {
     "description": 125,
     "firstParagraph": 125,
-    "inputSchema": 1331,
-    "total": 1629,
-    "firstParagraphTotal": 1629
+    "inputSchema": 1359,
+    "total": 1657,
+    "firstParagraphTotal": 1657
   },
   "browser_type": {
     "description": 33,

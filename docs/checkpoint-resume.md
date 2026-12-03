@@ -32,6 +32,8 @@ A container call whose `status` is not `ok` keeps a checkpoint, and its response
 browser_resume(call, resume_token, observed=None, wait=120)
 ```
 
+On the default tool list it is `browser_recover` with `action: "resume"` and the same arguments.
+
 The response has the shape of the original call. If it still did not finish `ok`, it carries the
 same `call` and a new `resume_token`; the old token stops working. A container resume has a fixed
 300 s deadline.

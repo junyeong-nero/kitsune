@@ -18,9 +18,10 @@ local program with the bridge token reaches the bridge directly. See [Security](
 
 The agent can read every tab, but writes, scrolling, hovering, focusing, navigation, reload and
 close on your tabs (and other clients') fail at once with `user_tab_read_only`. The agent should
-open its own tab (`browser_tabs action=new`) instead, or ask for yours:
+open its own tab (`browser.new_tab(url)` in a script on the default tool list, `browser_tabs
+action=new` on the legacy one) instead, or ask for yours:
 
-- `browser_tabs action=request` with an `index` or `tab_id` and a `reason` asks for a
+- `browser_tabs action=request` with a `tab_id` (or, on the legacy list, an `index`) and a `reason` asks for a
   [handoff](api-reference.md#requesting-and-returning-a-tab). You answer in the toolbar popup
   or, with elicitation, the client's prompt (up to 30 s); the first answer counts.
 - An approved tab is the agent's until you press **Take back** or its session ends. It allows
@@ -41,7 +42,8 @@ For a sign-in, CAPTCHA or a button that ignores synthetic clicks, results carry 
 hint (`sign_in`, `human_check`, `trusted_input`). When the agent cannot go on it calls
 `browser_ask_user`: answer Accept when done or Decline in the client's prompt, or in chat on
 clients without elicitation. For a sign-in or CAPTCHA, `browser_resume` waits until it is gone
-([details](api-reference.md#browser_ask_userreason-message-tab_idnone)).
+([details](api-reference.md#browser_ask_userreason-message-tab_idnone)). On the default tool list
+both are actions of `browser_recover` (`ask`, `resume`).
 
 ## Tools that need your approval
 
@@ -86,7 +88,8 @@ A held call returns `needs_user` with `state.reason: "approval"` and does not ru
 
 - **Clients with elicitation** (Claude Code, Codex) ask you in their prompt with the action,
   target and tab. Approve runs that one call; the agent never sees a token. Declined or dismissed
-  calls return `state.decision` `declined` or `cancelled`; `browser_resume` asks again. Batch and
+  calls return `state.decision` `declined` or `cancelled`; `browser_resume` (`browser_recover`'s
+  `resume` action on the default tool list) asks again. Batch and
   workflow steps are not asked about: the agent repeats the step as a direct call.
 - **Other clients** get a single-use `confirm_token` (120 s, bound to the exact action). The agent
   should ask you, then repeat the call with it. The agent can do this without asking, so it guards

@@ -13,7 +13,7 @@ Start with `browser_status`: it reports a `diagnosis.code` and `diagnosis.hint`
 | `Remove KITSUNE_CAPS from the MCP server environment` | Removed setting: delete it (and `KITSUNE_PUBLISH`, `KITSUNE_MODE`) from the client config |
 | A call waits, or returns `needs_user` with `state.detail: "tool_approval"` | You require approval for that tool: answer in the toolbar popup, or uncheck it in [the options](your-tabs.md#tools-that-need-your-approval) |
 | `tool_moved_to_python` | The [default tools](tools.md#default-tools) use `browser_run_python`; `KITSUNE_SCRIPTING=0` restores the legacy list |
-| Upgrade not picked up | Restart the client; use `uvx --refresh …` ([Upgrading](installation.md#upgrading)) |
+| Upgrade not picked up | Restart the client; rerun setup to switch an older launcher to `@latest` ([Upgrading](installation.md#upgrading)) |
 | The bridge restarts whenever another client starts | Clients use different sources or refs ([compatibility](installation.md#extension-and-server-compatibility)) |
 | "needs the developer extension build" | The signed build cannot run agent JavaScript; load the [developer build](installation.md#developer-build) |
 | Stop or restart the bridge | `kitsune-bridge stop` with the same source as your clients; the next call starts it again |
@@ -32,6 +32,9 @@ Start with `browser_status`: it reports a `diagnosis.code` and `diagnosis.hint`
 | `token_mismatch` | `KITSUNE_TOKEN` or `KITSUNE_HOME` differs between client and daemon |
 
 ## Tabs and approvals
+
+On the default tool list, `browser_resume` and `browser_ask_user` are the `resume` and `ask`
+actions of `browser_recover` ([Default tools](tools.md#default-tools)).
 
 | Symptom | Check |
 |---|---|
@@ -65,10 +68,11 @@ are synthetic, so OAuth/SSO popups are blocked or the site shows an error. When 
 click result has a `popup_blocked` warning (`state.reason: "script_popup"`) and a `needs_user`
 hint with `reason: "sign_in"`. Two ways through:
 
-1. **Ask the user to click (recommended).** The agent calls `browser_ask_user`, then finds the
-   new popup with `browser_tabs`.
+1. **Ask the user to click (recommended).** The agent calls `browser_ask_user` (`browser_recover`
+   with `action: "ask"` on the default tool list), then finds the
+   new popup with `browser.tabs()` in a script (`browser_tabs` on the legacy list).
 2. **`browser_trusted_click`.** A real OS click opens the popup, but moves your pointer and may
-   take focus. Find the popup with `browser_tabs` afterwards.
+   take focus. Find the popup with `browser.tabs()` (or `browser_tabs`) afterwards.
 
 ## Trusted clicks
 
@@ -76,7 +80,8 @@ hint with `reason: "sign_in"`. Two ways through:
 
 - **macOS**: install a backend (`uvx --from 'kitsune-browser-mcp[macos]' kitsune`, or
   `brew install cliclick`), grant Accessibility permission to the app running the bridge, then
-  run `kitsune-bridge stop` so the next start picks it up. The bridge uses the Python and `PATH`
+  run `kitsune-bridge stop` so the next start picks it up. Without it, the call fails with
+  `permission_required`, its `state.app` names the app to allow, and macOS shows its prompt once. The bridge uses the Python and `PATH`
   of whichever client started it, so add the extra to every client.
 - **Windows**: works without extra setup. `focus=True` finds the browser by window title; set
   `KITSUNE_BROWSER_WINDOW_TITLE` if yours differs.

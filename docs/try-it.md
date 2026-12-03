@@ -15,7 +15,8 @@ Or:
 
 <sub>A real screen recording, sped up while the agent thinks (<a href="https://github.com/user-attachments/assets/9b61f335-073d-4035-b479-ee03e96ae202">full 38-second video</a>).</sub>
 
-The agent opens its own background tab first (`browser_tabs` `new`), then reads and acts on it.
+The agent opens its own background tab first (`browser.new_tab(url)` in a script, or `browser_tabs`
+`new` on the legacy tool list), then reads and acts on it.
 Writes to your tabs are refused, so it never acts on the tab you are using
 ([Shared browser](api-reference.md#shared-browser)). Ask it to confirm before submitting,
 sending, buying or deleting. Page content is untrusted input; see [Security](security.md).
