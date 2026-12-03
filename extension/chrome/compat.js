@@ -82,8 +82,9 @@
     const notShown = tab => Object.assign(new Error(`Chrome captures only the tab shown in its window; tab ${tab.id} is in the background`), {
       screenshotResult: { code: 'background_tab', retryable: false,
         state: { windowId: tab.windowId },
-        hint: 'Nothing was shown or captured. Move the tab into a window of its own (browser_detach_tab, or ' +
-          'tab.detach() in a script), where it is shown, and capture it there. Firefox captures background tabs.' },
+        hint: 'Nothing was shown or captured. If the tab is yours, move it into a window of its own (browser_detach_tab, ' +
+          'or tab.detach() in a script), where it is shown, and capture it there; otherwise ask the user to show it. ' +
+          'Firefox captures background tabs.' },
     });
     let queue = Promise.resolve(), lastCapture = 0;
     api.tabs.captureTab = (tabId, { format, quality } = {}) => {

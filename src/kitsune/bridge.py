@@ -1822,8 +1822,8 @@ _REPEAT_UNSAFE_ACTIONS = WRITE_ACTIONS | {"uploadCommit", "focusElement", "blurE
 # approves closing their tab (needs_user; a v0.7.1 extension's user_tab), until the user grants a
 # browser permission (permission_required), until the container step names a batch action
 # (unknown_action), until the navigation names a URL that parses (invalid_url), or because the
-# target is not what the action sets (wrong_element_type) or its <select> has no such option
-# (no_such_option).
+# target is not what the action sets (wrong_element_type), its <select> has no such option
+# (no_such_option) or the Chrome build cannot capture a tab that is not shown (background_tab).
 _PERSISTENT_FAILURE_CODES = {"error_page", "ambiguous_target", "unsupported_selector", "needs_user", "user_tab",
                              "user_tab_read_only", "invalid_tab_id", "invalid_window_id", "window_unavailable",
                              "invalid_coordinates", "permission_required", "unknown_action", "invalid_url",
@@ -5252,7 +5252,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
             "/api/resize-window": lambda: self._forward("resizeWindow"),
             "/api/move-tab": lambda: self._forward("moveTab"),
             "/api/detach-tab": lambda: self._forward("detachTab"),
-            "/api/element-screenshot": lambda: self._forward("elementScreenshot", default_timeout=20),
+            # Up to 60 stitched captures, 600 ms apart on Chrome; under the clients' 45 s, so they get the error.
+            "/api/element-screenshot": lambda: self._forward("elementScreenshot", default_timeout=40),
             "/api/full-page-screenshot": lambda: self._forward("fullPageScreenshot", default_timeout=60),
             "/api/cookies": lambda: self._forward("cookies"),
             "/api/clipboard": lambda: self._forward("clipboard"),

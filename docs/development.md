@@ -47,8 +47,11 @@ Screenshots (viewport, element, full page, and the inline previews) use Chrome's
 `tabs.captureTab` captures any tab without showing it, and Kitsune never shows a tab to capture
 it. So on Chrome, a capture of a tab that is not shown in its window, such as a tab the agent
 opened with `new_tab`, fails with code `background_tab` (`retryable: false`, `state.windowId`).
-Nothing is shown or captured. Move the tab into a window of its own (`browser_detach_tab`, or
-`tab.detach()` in a script), where it is shown, and capture it there. Chrome also:
+Nothing is shown or captured, and a discarded tab is not reloaded for it. If the tab is the
+agent's, move it into a window of its own (`browser_detach_tab`, or `tab.detach()` in a script),
+where it is shown, and capture it there. A user's tab cannot be moved (`user_tab_read_only`), so
+the user has to show it. The detached window opens unfocused; that capture was checked in
+headless Chromium, not yet in a headed Chrome with the window behind another. Chrome also:
 
 - allows two captures a second, so captures are spaced 600 ms apart (a full page of six
   viewports takes about 3 s);

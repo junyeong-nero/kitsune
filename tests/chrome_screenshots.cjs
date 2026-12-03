@@ -38,18 +38,22 @@ function chromeShim() {
   return { captureTab: context.browser.tabs.captureTab, state };
 }
 
-// background.js as screenshot_capture.cjs loads it, with the Chrome shim's captureTab.
-function background(captureTab) {
+// background.js as screenshot_capture.cjs loads it, with the Chrome shim's captureTab. build sets
+// KITSUNE_BUILD as scripts/build_extension.py does; tabFields are added to the tab it reads.
+function background(captureTab, { build = 'dev', tabFields = {} } = {}) {
   const operations = [];
-  const tab = { id: 3, url: 'https://example.test/b', width: 100, height: 100 };
+  const tab = { id: 3, url: 'https://example.test/b', width: 100, height: 100, ...tabFields };
+  const source = BACKGROUND.replace("const KITSUNE_BUILD = 'dev';", `const KITSUNE_BUILD = '${build}';`);
+  assert.ok(source.includes(`const KITSUNE_BUILD = '${build}';`));
   const context = vm.createContext({
     console: { log() {}, error() {} },
     WebSocket: class {},
     setTimeout: (fn, delay) => { if (delay <= 160) queueMicrotask(fn); return 1; }, clearTimeout() {},
     btoa: value => Buffer.from(value, 'binary').toString('base64'),
     browser: {
-      tabs: { onCreated: event(), onUpdated: event(), onRemoved: event(), get: async () => tab, query: async () => [tab], captureTab },
-      storage: { local: { get: async () => ({}), set: async () => {} } },
+      tabs: { onCreated: event(), onUpdated: event(), onRemoved: event(), get: async () => tab, query: async () => [tab], captureTab,
+        reload: async id => { operations.push(`reload ${id}`); } },
+      storage: { local: { get: async () => ({}), set: async () => {} }, session: { get: async () => ({}), set: async () => {} } },
       runtime: { onMessage: event(), onStartup: event(), onInstalled: event() },
     },
     OffscreenCanvas: class {
@@ -58,7 +62,7 @@ function background(captureTab) {
       async convertToBlob(options) { return { type: options.type, arrayBuffer: async () => new ArrayBuffer(4) }; }
     },
   });
-  vm.runInContext(BACKGROUND, context);
+  vm.runInContext(source, context);
   context.loadDataUrl = async () => ({ width: 100, height: 100 });
   context.forwardToContent = async action => {
     operations.push(action);
@@ -92,7 +96,7 @@ function background(captureTab) {
     assert.deepEqual(copy(error.screenshotResult.state), { windowId: 1 });
     assert.equal(error.screenshotResult.code, 'background_tab');
     assert.equal(error.screenshotResult.retryable, false);
-    assert.match(error.screenshotResult.hint, /browser_detach_tab.*tab\.detach\(\)/);
+    assert.match(error.screenshotResult.hint, /If the tab is yours.*browser_detach_tab.*tab\.detach\(\).*otherwise ask the user to show it/);
     assert.deepEqual(state.captures, []);
     assert.equal(state.shown, 2);
     // A failed capture does not hold up the next one.
@@ -125,6 +129,17 @@ function background(captureTab) {
     assert.equal(result.dataUrl, undefined);
     assert.deepEqual(state.captures, []);
     if (cleanup) assert.equal(operations.at(-1), cleanup);
+  }
+
+  // The Chrome build does not wake (reload) a discarded background tab for a capture it refuses.
+  {
+    const { captureTab, state } = chromeShim();
+    const { context, operations } = background(captureTab, { build: 'chrome', tabFields: { discarded: true, active: false } });
+    const result = copy(await context.dispatchCommand({ action: 'screenshot', tabId: 3 }));
+    assert.equal(result.code, 'background_tab', JSON.stringify(result));
+    assert.equal(result.state.stage, 'tabs.captureTab');
+    assert.deepEqual(operations, []);
+    assert.deepEqual(state.captures, []);
   }
   console.log('chrome_screenshots: ok');
 })().catch(error => { console.error(error); process.exit(1); });
