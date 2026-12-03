@@ -772,6 +772,8 @@
       'submitForm':            () => submitForm(msg.selector, msg.first),
       'describeTarget':        () => describeTarget(msg.selector, msg.coords, msg.key, msg.first, msg.equivalent),
       'formFill':              () => formFill(msg.fields, msg.first),
+      'credentialFields':      () => credentialFieldNames(),
+      'fillCredentials':       () => fillCredentials(msg.origin, msg.values, msg.submit !== false, msg.write !== false),
       'media':                 () => controlMedia(msg.selector, msg.op, msg.time, msg.first),
       'drag':                  () => dragElement(msg.from, msg.to, msg.first),
       'waitForUrl':            () => waitForUrl(msg.pattern, msg.timeout),
@@ -991,6 +993,104 @@
     let needsUser = null;
     try { needsUser = pageNeedsUser(); } catch {}  // a hint never fails the read it comes with
     return needsUser ? { needs_user: needsUser } : {};
+  }
+
+  // ── Terminal sign-in (#717) ──
+  // The user types an ID, a password or a one-time code into a terminal (kitsune login) and the
+  // bridge sends them here; no tool or script does. The fields are the shown, editable ones of the
+  // top document and its shadow roots, as pageNeedsUser looks for them. A new-password field (a
+  // sign-up or a password change) rules them all out.
+  const CREDENTIAL_FIELDS = ['username', 'password', 'otp'];
+  const USERNAME_TYPES = new Set(['text', 'email', 'tel']);
+  const OTP_NAME = /(?:^| )(?:otp|totp|mfa|2fa|one time|two factor|security code|verification code)(?: |$)/;
+  // Fields filled from the terminal read as sensitive while they stay attached, the ID included.
+  const credentialFilled = new WeakSet();
+
+  // A one-time code field by its autocomplete token or name. A box per digit is not one to fill.
+  function isOtpField(el) {
+    if (!TEXT_ENTRY_TYPES.has(el.type) || el.maxLength === 1) return false;
+    if (String(el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).includes('one-time-code')) return true;
+    return [el.name, el.id, el.placeholder, el.getAttribute('aria-label')]
+      .some(name => OTP_NAME.test(identifierWords(name)));
+  }
+
+  // { username, password, otp }: the field of each kind the page shows, if any. Without an
+  // autocomplete=username field, the ID is the text field before the password in its form.
+  function credentialFields() {
+    const found = {};
+    const inputs = queryTreeSelectorAll('input', document).filter(el => shownOnPage(el) && !refuseFieldWrite(el));
+    for (const el of inputs) {
+      const field = signInField(el);
+      if (field === 'new-password') return {};
+      const kind = field === 'password' ? 'password' : isOtpField(el) ? 'otp' : field === 'username' ? 'username' : null;
+      if (kind) found[kind] ??= el;
+    }
+    if (found.password && !found.username) {
+      const peers = found.password.form ? formOwnedControls(found.password.form, 'input') : inputs;
+      const before = peers.slice(0, peers.indexOf(found.password))
+        .filter(el => inputs.includes(el) && USERNAME_TYPES.has(el.type) && el !== found.otp && !hasSecretName(el));
+      if (before.length) found.username = before[before.length - 1];
+    }
+    return found;
+  }
+
+  // What a terminal sign-in would fill on this page: the kinds of field, never a value.
+  function credentialFieldNames() {
+    const fields = credentialFields();
+    return { ok: true, origin: location.origin, title: document.title,
+      fields: CREDENTIAL_FIELDS.filter(kind => fields[kind]), ...withNeedsUser() };
+  }
+
+  // Fills the fields named in values and, with submit, submits their form as a user's submit would.
+  // Nothing is written unless this document's origin is the one the user confirmed in the terminal
+  // and every named field is shown. rejected lists the fields the page did not keep the value in
+  // (a page that ignores synthetic input), each with a ref the bridge's OS keyboard types into;
+  // nothing is submitted then. write: false only checks the values, after that typing. The result
+  // never has a value or its length.
+  async function fillCredentials(origin, values, submit, write) {
+    if (location.origin !== origin) {
+      return { ...actionError('The page is not the site this sign-in was confirmed for; nothing was filled',
+        'credential_origin_changed', 'Ask for a new sign-in on the page the tab shows now.',
+        { origin: location.origin, expected: origin }), retryable: false };
+    }
+    const fields = credentialFields();
+    const kinds = CREDENTIAL_FIELDS.filter(kind => typeof values?.[kind] === 'string' && values[kind]);
+    const missing = kinds.filter(kind => !fields[kind]);
+    if (!kinds.length || missing.length) {
+      return { ...actionError(`The page shows no ${missing.join(' or ') || 'sign-in'} field to fill; nothing was filled`,
+        'credential_field_missing', 'The page changed since it was read. Run the sign-in again.',
+        { missing, fields: CREDENTIAL_FIELDS.filter(kind => fields[kind]) }), retryable: false };
+    }
+    if (write) {
+      for (const kind of kinds) {
+        const el = fields[kind];
+        el.focus();
+        const setter = nativeValueSetter(el);
+        if (setter) setter.call(el, values[kind]); else el.value = values[kind];
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      // The page's handlers and its framework's re-render run before the values are read back.
+      await nextTask();
+      await nextTask();
+    }
+    for (const kind of kinds) credentialFilled.add(fields[kind]);
+    const rejected = kinds.filter(kind => !fields[kind].isConnected || fields[kind].value !== values[kind]);
+    const filled = kinds.filter(kind => !rejected.includes(kind));
+    if (rejected.length) {
+      return { ok: true, filled, submitted: false,
+        rejected: rejected.map(kind => ({ field: kind, target: issueRef(fields[kind]) })) };
+    }
+    const last = fields[kinds[kinds.length - 1]];
+    const form = last.form || last.closest('form');
+    const button = form && formSubmitControl(form);
+    // Without a form, or with its submit control disabled, the page's own button is left to press.
+    if (!submit || !form || button?.disabled) return { ok: true, filled, submitted: false };
+    lastFilledField = last;
+    if (button) button.click();
+    else if (typeof form.requestSubmit === 'function') form.requestSubmit();
+    else form.submit();
+    return { ok: true, filled, submitted: true };
   }
 
   // ── Page Text ──
@@ -4908,7 +5008,7 @@
 
   function isSensitiveField(el) {
     if (el.tagName === 'INPUT') {
-      return el.type === 'password' || hasSensitiveAutocomplete(el) ||
+      return el.type === 'password' || credentialFilled.has(el) || hasSensitiveAutocomplete(el) ||
         (TEXT_ENTRY_TYPES.has(el.type) && hasSecretName(el)) || isAutofilled(el) || isMasked(el);
     }
     // A masked textarea or editing region holds its secret as text content.

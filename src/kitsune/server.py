@@ -33,7 +33,7 @@ from mcp.types import (CallToolResult, CancelledNotification, CancelledNotificat
                        ImageContent, RootsCapability, ServerNotification, TextContent, ToolAnnotations)
 from pydantic import Field, ValidationError
 
-from . import playwright_tools, tools
+from . import login, playwright_tools, tools
 from .bridge_client import BridgeClient
 from .errors import failed as _failed  # whether a tool's own result reports failure
 from .task_modes import APPROVAL_HEADER, CALL_HEADER, GATEWAY_TOOL_HEADER, TOOL_HEADER, user_tabs
@@ -514,14 +514,31 @@ class KitsuneMCP(FastMCP):
         if seconds <= 0:
             return _with_payload(result, {**asked, "hint": UNASKED_REQUEST_HINT})
         one_step = _one_step(session)
-        answer = await _elicit(session, self._mcp_server.request_context, _request_message(state, one_step),
-                               ONE_STEP_SCHEMA if one_step else ASK_USER_SCHEMA, seconds,
-                               "Waiting for the user", "prompt")
-        decision = _choice(answer, "answer", {"Done": "done", "Can't": "declined"}, "done" if one_step else None)
+        answer = ended = None
+        async with anyio.create_task_group() as group:
+            async def signed_in_from_a_terminal():
+                # `kitsune login` (#717) answers for the user: the prompt closes when it ends.
+                nonlocal ended
+                while (ended := await anyio.to_thread.run_sync(_terminal_sign_in, state)) is None:
+                    await anyio.sleep(PAGE_STATE_POLL_SECONDS)
+                group.cancel_scope.cancel()
+
+            if state.get("credential") and type(state.get("tabId")) is int:
+                group.start_soon(signed_in_from_a_terminal)
+            answer = await _elicit(session, self._mcp_server.request_context, _request_message(state, one_step),
+                                   ONE_STEP_SCHEMA if one_step else ASK_USER_SCHEMA, seconds,
+                                   "Waiting for the user", "prompt")
+            group.cancel_scope.cancel()
+        if ended is not None and ended["via"] == "credentials":
+            return CallToolResult(content=[_compact_json(_user_done(state, **ended))])
+        decision = "declined" if ended is not None else _choice(
+            answer, "answer", {"Done": "done", "Can't": "declined"}, "done" if one_step else None)
         if decision == "done":
             return CallToolResult(content=[_compact_json(_user_done(state, "elicitation"))])
-        return _with_payload(result, {**asked, "state": {**state, "decision": decision},
-                                      "hint": REQUEST_HINTS[decision]})
+        hint = REQUEST_HINTS[decision]
+        if decision == "cancelled" and state.get("credential"):
+            hint += " " + login.AGENT_HINT.format(code=state["credential"]["code"])
+        return _with_payload(result, {**asked, "state": {**state, "decision": decision}, "hint": hint})
 
     def _checkpointed(self, name, arguments, result, elicits, tab, call=None):
         """result, with call and resume_token when it is a needs_user stop of a direct call that
@@ -601,6 +618,9 @@ class KitsuneMCP(FastMCP):
         reason = held["state"]["reason"]
         request = self._mcp_server.request_context if session is not None else None
         if reason == "agent_request" and elicits:
+            ended = held["state"].get("credential") and await anyio.to_thread.run_sync(_terminal_sign_in, held["state"])
+            if ended:  # typed in a terminal since the prompt went unanswered (#717)
+                return _request_ended(held, ended)
             # browser_ask_user asks again in the client's prompt.
             result = await self._run_tool(name, args)
             if isinstance(result, CallToolResult):
@@ -608,11 +628,12 @@ class KitsuneMCP(FastMCP):
             return self._checkpointed(name, args, result, elicits, checkpoint["tabId"], call)
         if reason != "approval":
             page = _page_reason(held["state"])  # None: asked with elicitation, now without
-            if page is None or not await _page_resolved(session, request, page, held["state"], wait):
+            resolved = page and await _page_resolved(session, request, page, held["state"], wait)
+            if not resolved:
                 stopped = CallToolResult(content=[_compact_json(held)], isError=True)
                 return self._checkpointed(name, args, stopped, elicits, checkpoint["tabId"], call)
-            if reason == "agent_request":  # what browser_ask_user asked for is gone from the tab
-                return CallToolResult(content=[_compact_json(_user_done(held["state"], "page"))])
+            if reason == "agent_request":  # what browser_ask_user asked for is gone from the tab, or was typed
+                return _request_ended(held, resolved)
         hold = playwright_tools.repeat_hold.set(held)
         try:
             result = await self._run_tool(name, args)
@@ -1139,16 +1160,31 @@ def _request_message(state: dict, one_step: bool = False) -> str:
     Accept and Decline instead of the Done and Can't choices."""
     tab = " - ".join(str(state[key]) for key in ("title", "url") if state.get(key))
     lines = [f"The agent asks: {state.get('message')}"] + ([f"Tab: {tab}"] if tab else [])
+    if state.get("credential"):
+        lines.append(login.USER_LINE.format(code=state["credential"]["code"]))
     done, cannot = (ONE_STEP_ACCEPT, "Decline") if one_step else ("Done", "Can't")
     return "\n".join(lines + [f"{done} tells the agent you did it; {cannot} tells it you could not."])
 
 
-def _user_done(state: dict, via: str) -> dict:
+def _user_done(state: dict, via: str, submitted: bool = True) -> dict:
     """browser_ask_user's result once the user is done: they answered Done in the prompt (via
-    "elicitation"), or what it asked for is gone from the tab (via "page")."""
+    "elicitation"), what it asked for is gone from the tab (via "page"), or they typed the sign-in in a
+    terminal (via "credentials", #717; submitted false when the page had no form to submit)."""
     return {"ok": True, "answer": "done", "via": via, "reason": state.get("detail"),
             **({"tabId": state["tabId"]} if "tabId" in state else {}),
-            "hint": "Check the page (browser_snapshot) before going on."}
+            **({} if submitted else {"submitted": False}),
+            "hint": "Check the page (browser_snapshot) before going on." if submitted else
+                    "The sign-in fields are filled but not submitted: press the page's sign-in button, then "
+                    "check the page (browser_snapshot)."}
+
+
+def _request_ended(held: dict, ended: dict) -> CallToolResult:
+    """browser_resume's result for browser_ask_user's stop once it ended (PAGE_STATE_CHECKS): done, or the
+    stop with state.decision declined when the user answered no in the terminal (#717)."""
+    if ended["via"] == "declined":
+        declined = {**held, "state": {**held["state"], "decision": "declined"}, "hint": REQUEST_HINTS["declined"]}
+        return CallToolResult(content=[_compact_json(declined)], isError=True)
+    return CallToolResult(content=[_compact_json(_user_done(held["state"], **ended))])
 
 
 # ── Direct-call checkpoints (#376, docs/checkpoint-resume.md#direct-calls) ──
@@ -1163,16 +1199,35 @@ RESUME_TTL_SECONDS = 30 * 60  # bridge.RESUME_TTL_SECONDS
 
 
 def _hint_gone(reason: str):
-    def gone(state: dict) -> bool:
-        """Whether tab state.tabId no longer shows the needs_user hint of reason; a failed read is not."""
-        result = tools._post("/api/needs-user", {"tabId": state["tabId"]}, timeout=10)
-        return not _failed(result) and (result.get("needs_user") or {}).get("reason") != reason
+    def gone(state: dict) -> dict | None:
+        """How the stop on tab state.tabId ended, else None. {via: "page"}: the tab no longer shows the
+        needs_user hint of reason; a failed read is not that. For a sign-in with a code (state.credential,
+        #717), how `kitsune login` ended comes first: {via: "credentials", submitted} or {via: "declined"}."""
+        code = (state.get("credential") or {}).get("code")
+        result = tools._post("/api/needs-user", {"tabId": state["tabId"], **({"credential": code} if code else {})},
+                             timeout=10)
+        credential = result.get("credential") or {}
+        if credential.get("status") == "done":
+            return {"via": "credentials", "submitted": credential.get("submitted") is not False}
+        if credential.get("status") == "declined":
+            return {"via": "declined"}
+        if credential.get("status") == "started":  # between two pages of the sign-in: not done yet
+            return None
+        gone = not _failed(result) and (result.get("needs_user") or {}).get("reason") != reason
+        return {"via": "page"} if gone else None
     return gone
 
 
-# needs_user reasons the page resolves (sign_in, human_check) -> check(state), true once the user is
-# done: browser_resume polls it every PAGE_STATE_POLL_SECONDS for up to its wait, then runs the call
-# again (browser_ask_user's returns done). A stop without a check (_page_reason) gets no checkpoint.
+def _terminal_sign_in(state: dict) -> dict | None:
+    """How `kitsune login` ended the sign-in of state.credential, else None: also when the page shows the
+    user signed in there, which the client's open prompt is still asked about."""
+    ended = PAGE_STATE_CHECKS["sign_in"](state)
+    return ended if ended and ended["via"] != "page" else None
+
+
+# needs_user reasons the page resolves (sign_in, human_check) -> check(state), how it ended once the
+# user is done: browser_resume polls it every PAGE_STATE_POLL_SECONDS for up to its wait, then runs the
+# call again (browser_ask_user's returns done). A stop without a check (_page_reason) gets no checkpoint.
 PAGE_STATE_CHECKS: dict = {reason: _hint_gone(reason) for reason in ("sign_in", "human_check")}
 PAGE_STATE_POLL_SECONDS = 1
 RESUME_HINTS = {reason: _surface_hint(hint) for reason, hint in {
@@ -1232,10 +1287,10 @@ def _page_reason(state: dict) -> str | None:
     return reason if reason in PAGE_STATE_CHECKS and type(state.get("tabId")) is int else None
 
 
-async def _page_resolved(session, request, reason: str, state: dict, wait: float) -> bool:
-    """Whether PAGE_STATE_CHECKS[reason] tells, within wait seconds, that the user is done."""
+async def _page_resolved(session, request, reason: str, state: dict, wait: float) -> dict | None:
+    """What PAGE_STATE_CHECKS[reason] tells, within wait seconds, once the user is done; else None."""
     check = PAGE_STATE_CHECKS[reason]
-    resolved = False
+    resolved = None
     async with anyio.create_task_group() as group:
         if _sends_progress(request):
             group.start_soon(_keep_alive, session, request, "Waiting for the user")

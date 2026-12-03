@@ -1195,7 +1195,7 @@ const OPENER_ACTIONS = new Set([
 // Writes and navigations that back off from a tab the user is using (see userActivity): the page
 // actions above and these. Element and full-page captures scroll the page.
 const USER_GUARDED_ACTIONS = new Set([
-  ...OPENER_ACTIONS, 'media', 'executeJS', 'waitForResult', 'uploadCommit',
+  ...OPENER_ACTIONS, 'media', 'executeJS', 'waitForResult', 'uploadCommit', 'fillCredentials',
   'closeTab', 'closeWindow', 'switchTab', 'focusWindow', 'elementScreenshot', 'fullPageScreenshot',
   'pinTab', 'muteTab', 'setZoom', 'resizeWindow', 'moveTab', 'detachTab', 'wakeTab',
   'highlight', 'clearHighlight', 'handleDialog', 'neuterUnload', 'focusState',
@@ -1380,10 +1380,12 @@ async function handleCommand(command) {
   // A submit's snapshot is full, but it settles like a click: it waits for the page the submit
   // loads and reports navigated, or snapshots the page that held the form once it is quiet (#586).
   const settleOnly = withSnapshot && params.action === 'submitForm';
+  // A terminal sign-in (#717) submits too. It has no snapshot: its result goes to the user's terminal.
+  const signIn = params.action === 'fillCredentials';
   if (deltaSnapshot) {
     if (params.keepBaseline) params.settleWatch = true;
     else params.deltaBaseline = true;
-  } else if (settleOnly) params.settleWatch = true;
+  } else if (settleOnly || signIn) params.settleWatch = true;
   // Text snapshots report which tab they read.
   const textSnapshot = params.action === 'getSnapshot' && !!params.text;
   const tracksOpenedTabs = OPENER_ACTIONS.has(params.action);
@@ -1411,7 +1413,8 @@ async function handleCommand(command) {
   const touched = touches ? params.tabId : null;
   if (touched != null) touchStart(touched);
   try {
-    const result = await runCommand(params, { withSnapshot, deltaSnapshot, settleOnly, textSnapshot, tracksOpenedTabs, pageText });
+    const result = await runCommand(params, { withSnapshot, deltaSnapshot, settleOnly: settleOnly || signIn, textSnapshot,
+      tracksOpenedTabs, pageText });
     if (['screenPoint', 'agentInput', 'focusState'].includes(params.action)) return tabAdmissionError(params) || result;
     return repeatSnapshot && params.tabId != null ? await unchangedSince(params.tabId, actionCaller(params), result) : result;
   } catch (e) {
@@ -2016,6 +2019,8 @@ async function dispatchCommand(command) {
     case 'doubleClick':
     case 'submitForm':
     case 'formFill':
+    case 'credentialFields':
+    case 'fillCredentials':
     case 'media':
     case 'drag':
     case 'waitForNetworkIdle':
