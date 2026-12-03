@@ -2351,10 +2351,24 @@ function timedOutWaitingFor(tabId, requestBefore) {
     + 'instead of repeating the navigation.' };
 }
 
+// The window a new tab opens in: the normal window the user focused last, also while they are in
+// another app. Without a windowId, Zen 1.25b puts the tab in its first window, which is not the one
+// the user looks at after Zen started with a URL or opened a link from another app (#705). Null
+// (a popup or no window) leaves the choice to the browser.
+async function lastFocusedWindowId() {
+  try {
+    const focused = await browser.windows.getLastFocused();
+    return focused.type === 'normal' ? focused.id : null;
+  } catch {
+    return null;
+  }
+}
+
 async function createTab(url, { wait = false, timeout = 15000, ownerId = null } = {}) {
   try {
     const target = url || 'about:blank';
-    const tab = await browser.tabs.create({ url: target, active: false });
+    const windowId = await lastFocusedWindowId();
+    const tab = await browser.tabs.create({ url: target, active: false, ...(windowId == null ? {} : { windowId }) });
     markAgentTab(tab.id, ownerId);
     if (!wait) return { ok: true, tabId: tab.id };
     // A new tab has no previous document, so any non-about: 'complete' is the destination.
