@@ -632,8 +632,10 @@ const revertActivation = new Map(); // agent-opened tabId -> deadline for undoin
 const lastActivation = new Map();   // windowId -> { tabId, previousTabId }
 const revertFocus = new Map();      // agent popup windowId -> deadline for undoing its focus
 let focusedWindowId = null, previousFocusedWindowId = null;
+const windowFocusOrder = [];        // windowIds by focus, most recent last (lastFocusedWindowId)
 browser.windows?.getLastFocused?.().then(w => {
   focusedWindowId ??= w.focused ? w.id : browser.windows.WINDOW_ID_NONE;
+  if (!windowFocusOrder.includes(w.id)) windowFocusOrder.unshift(w.id);
 }, () => {});
 function keepOpenedTabInBackground(tab) {
   const deadline = Date.now() + OPENED_TAB_REVERT_MS;
@@ -667,6 +669,10 @@ browser.tabs.onActivated?.addListener(({ tabId, previousTabId, windowId }) => {
 });
 browser.windows?.onFocusChanged?.addListener(windowId => {
   [previousFocusedWindowId, focusedWindowId] = [focusedWindowId, windowId];
+  if (windowId !== browser.windows.WINDOW_ID_NONE) {
+    if (windowFocusOrder.includes(windowId)) windowFocusOrder.splice(windowFocusOrder.indexOf(windowId), 1);
+    windowFocusOrder.push(windowId);
+  }
   if (revertFocus.has(windowId)) undoFocus(windowId, previousFocusedWindowId);
   const agentWindow = agentWindowRecord(windowId);
   if (agentWindow?.focusWindowId != null && Date.now() < agentWindow.until) {
@@ -674,6 +680,7 @@ browser.windows?.onFocusChanged?.addListener(windowId => {
   }
 });
 browser.windows?.onRemoved?.addListener(windowId => {
+  if (windowFocusOrder.includes(windowId)) windowFocusOrder.splice(windowFocusOrder.indexOf(windowId), 1);
   revertFocus.delete(windowId);
   lastActivation.delete(windowId);
   const agentWindow = agentWindowRecord(windowId);
@@ -2351,10 +2358,36 @@ function timedOutWaitingFor(tabId, requestBefore) {
     + 'instead of repeating the navigation.' };
 }
 
+// The window a new tab opens in: the normal window the user focused last, also while they are in
+// another app. Without a windowId, Zen 1.25b puts the tab in its first window, which is not the one
+// the user looks at after Zen started with a URL or opened a link from another app (#705).
+// Zen focuses an agent window it creates even while the user is in another app, so an agent window
+// gives way to the user's normal window focused most recently before it. Null (a popup, a private
+// window, whose storage is not the default cookie store's, or no window) leaves the choice to the browser.
+const isNewTabWindow = w => w.type === 'normal' && !w.incognito;
+async function lastFocusedWindowId() {
+  try {
+    const focused = await browser.windows.getLastFocused();
+    if (!agentWindowRecord(focused.id)) return isNewTabWindow(focused) ? focused.id : null;
+    for (const windowId of [...windowFocusOrder].reverse()) {
+      if (agentWindowRecord(windowId)) continue;
+      const win = await browser.windows.get(windowId).catch(() => null);
+      if (win && isNewTabWindow(win)) return win.id;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function createTab(url, { wait = false, timeout = 15000, ownerId = null } = {}) {
   try {
     const target = url || 'about:blank';
-    const tab = await browser.tabs.create({ url: target, active: false });
+    const windowId = await lastFocusedWindowId();
+    const createProps = { url: target, active: false };
+    // The chosen window may close before tabs.create; then the browser picks one.
+    const tab = windowId == null ? await browser.tabs.create(createProps)
+      : await browser.tabs.create({ ...createProps, windowId }).catch(() => browser.tabs.create(createProps));
     markAgentTab(tab.id, ownerId);
     if (!wait) return { ok: true, tabId: tab.id };
     // A new tab has no previous document, so any non-about: 'complete' is the destination.
