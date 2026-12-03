@@ -38,6 +38,10 @@ UPDATE_URL = "https://github.com/junyeong-nero/kitsune/releases/latest/download/
 VARIANTS = ("signed", "dev", "chrome")
 CHROME_DIR = "chrome"
 CHROME_COMPAT = f"{CHROME_DIR}/compat.js"
+# content.js again, for the page's main world: Chrome injects a file listed twice only once.
+CHROME_PAGE_WORLD = f"{CHROME_DIR}/page-world.js"
+# content.js's main-world marker, which only page-world.js turns on.
+MAIN_WORLD_LINE = "const KITSUNE_MAIN_WORLD = false;"
 CHROME_SERVICE_WORKER = f"{CHROME_DIR}/service-worker.js"
 # The service worker's list of Firefox's background scripts, filled in from the manifest.
 BACKGROUND_SCRIPTS_LINE = "const BACKGROUND_SCRIPTS = [];"
@@ -109,8 +113,11 @@ def chrome_manifest(manifest: dict) -> dict:
     manifest["host_permissions"] = [p for p in permissions if p in CHROME_HOST_PERMISSIONS]
     manifest["action"] = manifest.pop("browser_action")
     manifest["background"] = {"service_worker": CHROME_SERVICE_WORKER}
-    manifest["content_scripts"] = [{**entry, "js": [CHROME_COMPAT, *entry["js"]]}
-                                   for entry in manifest["content_scripts"]]
+    entries = manifest["content_scripts"]
+    # content.js also runs in the page's main world, to install what Firefox injects there.
+    manifest["content_scripts"] = ([{**entry, "js": [CHROME_COMPAT, *entry["js"]]} for entry in entries] +
+                                   [{**entry, "js": [CHROME_PAGE_WORLD], "world": "MAIN"}
+                                    for entry in entries if entry["js"] == ["content/content.js"]])
     return manifest
 
 
@@ -120,6 +127,14 @@ def fill_background_scripts(service_worker: Path, scripts: list[str]) -> None:
         raise BuildError(f"{CHROME_SERVICE_WORKER}: expected exactly one {BACKGROUND_SCRIPTS_LINE!r}")
     filled = f"const BACKGROUND_SCRIPTS = {json.dumps(scripts)};"
     service_worker.write_text(text.replace(BACKGROUND_SCRIPTS_LINE, filled), encoding="utf-8")
+
+
+def write_page_world(out: Path) -> None:
+    text = (out / "content" / "content.js").read_text(encoding="utf-8")
+    if text.count(MAIN_WORLD_LINE) != 1:
+        raise BuildError(f"content/content.js: expected exactly one {MAIN_WORLD_LINE!r}")
+    page_world = text.replace(MAIN_WORLD_LINE, "const KITSUNE_MAIN_WORLD = true;")
+    (out / CHROME_PAGE_WORLD).write_text(page_world, encoding="utf-8")
 
 
 def add_chrome_compat(page: Path) -> None:
@@ -164,6 +179,8 @@ def build(variant: str, out: Path, version: str) -> Path:
                     raise BuildError(f"{name}: expected exactly one {BUILD_LINE!r}")
                 text = text.replace(BUILD_LINE, f"const KITSUNE_BUILD = '{variant}';")
             path.write_text(text, encoding="utf-8")
+    if variant == "chrome":
+        write_page_world(out)
     if variant != "dev":
         check_signed(out)
     return out

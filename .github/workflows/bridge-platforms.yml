@@ -39,3 +39,4 @@ jobs:
       - run: node tests/tab_handoff_races.cjs
       - run: node tests/extension_reconnect.cjs
       - run: node tests/chrome_compat.cjs
+      - run: uv run --frozen node tests/chrome_page_calls.cjs
