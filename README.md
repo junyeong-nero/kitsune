@@ -51,13 +51,13 @@ attempts, graded by the sites' backend state and the agent's answer.
 - The misses are one task, whose check needs a flight number. All four agents found the same flight, and two of
   them left the number out.
 
-[![WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
+[![WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-firefox-mcp.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
 
 <sub>claude-opus-5-5 on a Claude subscription, one attempt per task, 2026-12-03. Kitsune is main `571ca21`, the code
 of the 0.9.0 release. All four ran headless Firefox on throwaway profiles. Input includes cache and is not billed
 cost. Kitsune's 5% more input than dh1011 is within run-to-run variation. These are tasks the tools already passed,
 so the set compares cost, not success. Grading has no LLM judge, so the scores are not comparable to the WebArena-Pro
-paper's. The earlier comparison with Aside and EgoLite (26 tasks, Claude Code and Codex) is on the benchmark page.
+paper's. The earlier comparison with Aside and EgoLite (26 tasks, Claude Code and Codex) is on the <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/#webarena-pro-four-way-26-tasks-2026-11-20">benchmark page</a>.
 <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">Results, methodology and limitations →</a></sub>
 
 ## Get started

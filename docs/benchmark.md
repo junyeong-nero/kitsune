@@ -13,7 +13,7 @@ only with a full score from the task's backend-state and answer checks.
 Kitsune is main `571ca21`, the code of the 0.9.0 release: the release commit changes only version numbers. All four
 servers ran Playwright's Firefox, headless, on throwaway profiles, signed in before the timer started.
 
-![WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)
+![WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-firefox-mcp.svg)
 
 | Server | Fixed tokens | Passed | Tool calls | Tool errors | Input, incl. cache | Median s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -56,8 +56,8 @@ Limits:
 - Grading has no LLM judge, so these scores are not comparable to the WebArena-Pro paper's. Input counts are usage
   counters, not billed cost. The sites ran in a GitHub codespace over forwarded ports.
 
-Source: the [kitsune-benchmark report](https://github.com/junyeong-nero/kitsune-benchmark/blob/cb4bf27/docs/results/2026-12-03-webarena-pro-four-arm-claude.md)
-and its [per-attempt CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/cb4bf27/docs/results/2026-12-03-webarena-pro-four-arm-claude.csv). The earlier four-way comparison with
+Source: the [kitsune-benchmark report](https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-03-webarena-pro-four-arm-claude.md)
+and its [per-attempt CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-03-webarena-pro-four-arm-claude.csv). The earlier four-way comparison with
 Aside and EgoLite, on 26 tasks under Claude Code and Codex, is under
 [Earlier results](#webarena-pro-four-way-26-tasks-2026-11-20).
 
@@ -217,7 +217,7 @@ itself measured 13/26, 283k input and 14.0 tool calls per attempt under Claude C
 earlier build. The v0.8.3 run used commit `0a8ada9`; the release adds only the `kitsune setup` command on top, with
 no change to the server, tools or extension.
 
-![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 201k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 12.1 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-four-way.svg)
+![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 201k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 12.1 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)
 
 | Arm | Passed (Claude / Codex) | Mean score | Tool calls / attempt | Input / attempt, incl. cache | Median s |
 | --- | ---: | ---: | ---: | ---: | ---: |

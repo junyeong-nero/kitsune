@@ -216,7 +216,7 @@
         the agent’s answer.
       </p>
       <a class="chart" href="docs/benchmark/">
-        <img src="https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg"
+        <img src="https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-firefox-mcp.svg"
              width="1200" height="830" loading="lazy"
              alt="WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.">
       </a>
@@ -225,7 +225,7 @@
         <li>Kitsune used 5% more input than dh1011/firefox-mcp, which is within run-to-run variation, and 21% of mozilla/firefox-mcp’s.</li>
         <li>Kitsune is main <code>571ca21</code>, the code of the 0.9.0 release. Model: claude-opus-5-5 on a Claude subscription, one attempt per task, 2026-12-03. All four ran headless Firefox on throwaway profiles.</li>
         <li>These are tasks the tools already passed, so the set compares cost, not success. Input counts include cache and differ from billed cost. Grading has no LLM judge, so scores are not comparable to the WebArena-Pro paper’s.</li>
-        <li>The earlier comparison with Aside and EgoLite (26 tasks, Claude Code and Codex) is on the benchmark page.</li>
+        <li>The earlier comparison with Aside and EgoLite (26 tasks, Claude Code and Codex) is on the <a class="text-link" href="docs/benchmark/#webarena-pro-four-way-26-tasks-2026-11-20">benchmark page</a>.</li>
       </ul>
       <a class="text-link" href="docs/benchmark/">Read the results and methodology</a>
     </div>
