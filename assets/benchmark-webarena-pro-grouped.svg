@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1020" viewBox="0 0 1200 1020" role="img" aria-labelledby="title desc">
+<title id="title">WebArena-Pro, 13 tasks: Kitsune, Playwright MCP and mozilla/firefox-mcp (2026-12-03); Aside and EgoLite (2026-11-20)</title>
+<desc id="desc">Kitsune: passed 12/13, mean input 86k tokens, mean tool calls 8.1; Playwright MCP: passed 13/13, mean input 239k tokens, mean tool calls 16.4; mozilla/firefox-mcp: passed 12/13, mean input 411k tokens, mean tool calls 32.8; Aside: passed 12/13, mean input 227k tokens, mean tool calls 11.6; EgoLite: passed 12/13, mean input 176k tokens, mean tool calls 7.8.</desc>
+<defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#091f23"/><stop offset="1" stop-color="#10483f"/></linearGradient><linearGradient id="fox"><stop stop-color="#f58b42"/><stop offset="1" stop-color="#ffc36d"/></linearGradient></defs>
+<rect width="1200" height="1020" rx="28" fill="url(#bg)"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<rect x="48" y="38" width="404" height="32" rx="16" fill="#173c39" stroke="#46635a"/>
+<circle cx="66" cy="54" r="5" fill="#b8d89d"/>
+<text x="82" y="59.5" fill="#c9ddba" font-size="14" letter-spacing="2">KITSUNE BENCHMARK / WEBARENA-PRO</text>
+<text x="48" y="122" fill="#fff0d6" font-size="38" font-weight="700">One task apart on success. Up to 4.8× on input.</text>
+<text x="48" y="156" fill="#b5ccc1" font-size="18">13 WebArena-Pro tasks · MCP servers on 2026-12-03, agentic browsers on 2026-11-20 · graded by backend state and answers</text>
+<g transform="translate(1097.0 33.0) scale(1.25)">
+  <path fill="#f58b42" d="M5 26 7 6c.1-1 1.2-1.3 2-.6L19 14h10L39 5.4c.8-.7 1.9-.4 2 .6l2 20c.1.8-.2 1.5-.8 2L26 41.7a3.1 3.1 0 0 1-4 0L5.8 28a2.3 2.3 0 0 1-.8-2Z"/>
+  <path fill="#ffc36d" d="m9.6 9.6 6.4 5.6-7.3 3.2 0.9-8.8Z M38.4 9.6 32 15.2l7.3 3.2-.9-8.8Z"/>
+  <path fill="#fff0d6" d="M5.8 28 12 25l12 6 12-6 6.2 3L26 41.7a3.1 3.1 0 0 1-4 0Z"/>
+  <path fill="#09272a" d="M12.2 22.7c-.5-.5 0-1.3.7-1.1l5.4 1.6c.7.2.9 1.1.3 1.5l-1.3 1c-.4.3-.9.3-1.3 0Z M35.8 22.7c.5-.5 0-1.3-.7-1.1l-5.4 1.6c-.7.2-.9 1.1-.3 1.5l1.3 1c.4.3.9.3 1.3 0Z M21.1 31.1q2.9-1.2 5.8 0a1.1 1.1 0 0 1 .4 1.8l-2.4 2.4a1.3 1.3 0 0 1-1.8 0l-2.4-2.4a1.1 1.1 0 0 1 .4-1.8Z"/>
+</g>
+<text x="520" y="209" fill="#d3ded0" font-size="15">Claude Code · claude-opus-5-5 · subscription</text>
+<text x="48" y="278" fill="#a5bdb0" font-size="13" font-weight="700" letter-spacing="1.2">TOOL</text>
+<g transform="translate(324 261) scale(0.916667)" fill="none" stroke="currentColor" stroke-opacity="1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#a5bdb0">
+  <circle cx="12" cy="12" r="9"/>
+  <polyline points="8 12 11 15 16 9"/>
+</g><text x="354" y="278" fill="#a5bdb0" font-size="13" font-weight="700" letter-spacing="1.2">TASKS PASSED</text>
+<g transform="translate(520 261) scale(0.916667)" fill="none" stroke="currentColor" stroke-opacity="1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#a5bdb0">
+  <ellipse cx="12" cy="6" rx="8" ry="3"/>
+  <path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 10c0 1.7 3.6 3 8 3s8-1.3 8-3 M4 14c0 1.7 3.6 3 8 3s8-1.3 8-3"/>
+</g><text x="550" y="278" fill="#a5bdb0" font-size="13" font-weight="700" letter-spacing="1.2">INPUT TOKENS / ATTEMPT</text>
+<g transform="translate(890 261) scale(0.916667)" fill="none" stroke="currentColor" stroke-opacity="1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#a5bdb0">
+  <path d="M15.4 3.2a5.6 5.6 0 0 0-4.5 6.8l-7.3 7.3a2 2 0 0 0 2.8 2.8l7.4-7.3a5.6 5.6 0 0 0 6.7-4.5c.1-.6.1-1.2 0-1.8l-3 3-2.1-1.1-1.1-2.1 3-3c-.7-.2-1.3-.2-1.9-.1Z"/>
+</g><text x="920" y="278" fill="#a5bdb0" font-size="13" font-weight="700" letter-spacing="1.2">TOOL CALLS / ATTEMPT</text>
+<path d="M520 340 V568 M578 340 V568 M636 340 V568 M694 340 V568 M752 340 V568 M810 340 V568 M890 340 V568 M940 340 V568 M990 340 V568 M1040 340 V568 M1090 340 V568 M520 608 V760 M578 608 V760 M636 608 V760 M694 608 V760 M752 608 V760 M810 608 V760 M890 608 V760 M940 608 V760 M990 608 V760 M1040 608 V760 M1090 608 V760" stroke="#2f5149" stroke-width="1"/>
+<text x="520" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">0k</text>
+<text x="578" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">100k</text>
+<text x="636" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">200k</text>
+<text x="694" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">300k</text>
+<text x="752" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">400k</text>
+<text x="810" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">500k</text>
+<text x="890" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">0</text>
+<text x="940" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">10</text>
+<text x="990" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">20</text>
+<text x="1040" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">30</text>
+<text x="1090" y="780" fill="#a5bdb0" font-size="13" text-anchor="middle">40</text>
+<text x="48" y="326" fill="#c9ddba" font-size="13"><tspan font-weight="700" letter-spacing="1.2">MCP SERVERS</tspan> · 2026-12-03 run · 13 tasks · headless Firefox</text>
+<path d="M48 340 H1152" stroke="#46635a"/>
+<rect x="32" y="344" width="1136" height="68" rx="14" fill="#f58b42" fill-opacity="0.07" stroke="#f58b42" stroke-opacity="0.35"/>
+<g transform="translate(44.666666666666664 358.0) scale(0.833333)">
+  <path fill="#f58b42" d="M5 26 7 6c.1-1 1.2-1.3 2-.6L19 14h10L39 5.4c.8-.7 1.9-.4 2 .6l2 20c.1.8-.2 1.5-.8 2L26 41.7a3.1 3.1 0 0 1-4 0L5.8 28a2.3 2.3 0 0 1-.8-2Z"/>
+  <path fill="#ffc36d" d="m9.6 9.6 6.4 5.6-7.3 3.2 0.9-8.8Z M38.4 9.6 32 15.2l7.3 3.2-.9-8.8Z"/>
+  <path fill="#fff0d6" d="M5.8 28 12 25l12 6 12-6 6.2 3L26 41.7a3.1 3.1 0 0 1-4 0Z"/>
+  <path fill="#09272a" d="M12.2 22.7c-.5-.5 0-1.3.7-1.1l5.4 1.6c.7.2.9 1.1.3 1.5l-1.3 1c-.4.3-.9.3-1.3 0Z M35.8 22.7c.5-.5 0-1.3-.7-1.1l-5.4 1.6c-.7.2-.9 1.1-.3 1.5l1.3 1c.4.3.9.3 1.3 0Z M21.1 31.1q2.9-1.2 5.8 0a1.1 1.1 0 0 1 .4 1.8l-2.4 2.4a1.3 1.3 0 0 1-1.8 0l-2.4-2.4a1.1 1.1 0 0 1 .4-1.8Z"/>
+</g>
+<text x="104" y="375" fill="#ffbb73" font-size="20" font-weight="700">Kitsune</text>
+<text x="104" y="395" fill="#a5bdb0" font-size="13">Python scripts · extension</text>
+<rect x="324" y="368" width="64" height="20" rx="10" fill="#173b36" stroke="#46635a"/>
+<text x="356" y="383" fill="#fff0d6" font-size="14" font-weight="700" text-anchor="middle">12/13</text>
+<rect x="520" y="368" width="49.7" height="20" rx="4" fill="url(#fox)"/>
+<text x="577.7" y="383" fill="#fff0d6" font-size="14" font-weight="700">86k</text>
+<rect x="890" y="368" width="40.4" height="20" rx="4" fill="url(#fox)"/>
+<text x="938.4" y="383" fill="#fff0d6" font-size="14" font-weight="700">8.1</text>
+<path d="M48 416 H1152" stroke="#2f5149" stroke-dasharray="2 4"/>
+<g transform="translate(44.666666666666664 434.0) scale(0.833333)">
+  <path fill="#fff0d6" d="M10 7c4 0 8 3 14 3s10-3 14-3c2.4 0 4 1.8 4 4.2V17c0 12.7-8.1 24-18 24S6 29.7 6 17v-5.8C6 8.8 7.6 7 10 7Z"/>
+  <path fill="#09272a" d="M11.5 21c.3-3.5 6.2-4.6 9-1.4.8.9.1 2-1 1.8-2-.6-4.4-.3-6.5.8-.9.4-1.6-.3-1.5-1.2Z M36.5 21c-.3-3.5-6.2-4.6-9-1.4-.8.9-.1 2 1 1.8 2-.6 4.4-.3 6.5.8.9.4 1.6-.3 1.5-1.2Z M17 28.5c4.4 1.8 9.6 1.8 14 0 .9-.3 1.5.5 1 1.4-1.9 3.2-4.7 5.1-8 5.1s-6.1-1.9-8-5.1c-.5-.9.1-1.7 1-1.4Z"/>
+</g>
+<text x="104" y="451" fill="#fff0d6" font-size="20" font-weight="700">Playwright MCP</text>
+<text x="104" y="471" fill="#a5bdb0" font-size="13">25 tools · Playwright</text>
+<rect x="324" y="444" width="64" height="20" rx="10" fill="#173b36" stroke="#46635a"/>
+<text x="356" y="459" fill="#fff0d6" font-size="14" font-weight="700" text-anchor="middle">13/13</text>
+<rect x="520" y="444" width="138.8" height="20" rx="4" fill="#e7d9bd"/>
+<text x="666.8" y="459" fill="#fff0d6" font-size="14" font-weight="700">239k</text>
+<rect x="890" y="444" width="81.9" height="20" rx="4" fill="#e7d9bd"/>
+<text x="979.9" y="459" fill="#fff0d6" font-size="14" font-weight="700">16.4</text>
+<path d="M48 492 H1152" stroke="#2f5149" stroke-dasharray="2 4"/>
+<g transform="translate(44.666666666666664 510.0) scale(0.833333)">
+  <rect x="5" y="8" width="38" height="32" rx="5" fill="#86b9a8"/>
+  <rect x="8" y="15" width="32" height="22" rx="2" fill="#09272a"/>
+  <g fill="#fff0d6">
+    <rect x="12" y="20.5" width="18" height="3" rx="1.5"/>
+    <path d="M29 18l7 4-7 4Z"/>
+    <rect x="18" y="28.5" width="18" height="3" rx="1.5"/>
+    <path d="M19 26l-7 4 7 4Z"/>
+  </g>
+</g>
+<text x="104" y="527" fill="#fff0d6" font-size="20" font-weight="700">mozilla/firefox-mcp</text>
+<text x="104" y="547" fill="#a5bdb0" font-size="13">37 tools · WebDriver BiDi</text>
+<rect x="324" y="520" width="64" height="20" rx="10" fill="#173b36" stroke="#46635a"/>
+<text x="356" y="535" fill="#fff0d6" font-size="14" font-weight="700" text-anchor="middle">12/13</text>
+<rect x="520" y="520" width="238.2" height="20" rx="4" fill="#86b9a8"/>
+<text x="766.2" y="535" fill="#fff0d6" font-size="14" font-weight="700">411k</text>
+<rect x="890" y="520" width="163.8" height="20" rx="4" fill="#86b9a8"/>
+<text x="1061.8" y="535" fill="#fff0d6" font-size="14" font-weight="700">32.8</text>
+<text x="48" y="594" fill="#c9ddba" font-size="13"><tspan font-weight="700" letter-spacing="1.2">AGENTIC BROWSERS</tspan> · 2026-11-20 run, a different day · the same 13 tasks out of its 26 · Kitsune above is not from this run</text>
+<path d="M48 608 H1152" stroke="#46635a"/>
+<g transform="translate(44.666666666666664 626.0) scale(0.833333)">
+  <rect x="5" y="8" width="38" height="32" rx="5" fill="#c6dcb0"/>
+  <g fill="#09272a">
+    <rect x="8" y="17" width="32" height="20" rx="2"/>
+    <circle cx="12" cy="12.5" r="1.25"/>
+    <circle cx="16.5" cy="12.5" r="1.25"/>
+    <circle cx="21" cy="12.5" r="1.25"/>
+  </g>
+  <g fill="#fff0d6">
+    <path d="M15.6 22.3l6.4 4a1.2 1.2 0 0 1 0 2l-6.4 4a1.5 1.5 0 0 1-1.6-2.5l4-2.5-4-2.5a1.5 1.5 0 0 1 1.6-2.5Z"/>
+    <rect x="24" y="29.5" width="10" height="3" rx="1.5"/>
+  </g>
+</g>
+<text x="104" y="643" fill="#fff0d6" font-size="20" font-weight="700">Aside</text>
+<text x="104" y="663" fill="#a5bdb0" font-size="13">JavaScript via CLI · Aside app</text>
+<rect x="324" y="636" width="64" height="20" rx="10" fill="#173b36" stroke="#46635a"/>
+<text x="356" y="651" fill="#fff0d6" font-size="14" font-weight="700" text-anchor="middle">12/13</text>
+<rect x="520" y="636" width="131.9" height="20" rx="4" fill="#c6dcb0"/>
+<text x="659.9" y="651" fill="#fff0d6" font-size="14" font-weight="700">227k</text>
+<rect x="890" y="636" width="58.1" height="20" rx="4" fill="#c6dcb0"/>
+<text x="956.1" y="651" fill="#fff0d6" font-size="14" font-weight="700">11.6</text>
+<path d="M48 684 H1152" stroke="#2f5149" stroke-dasharray="2 4"/>
+<g transform="translate(44.666666666666664 702.0) scale(0.833333)">
+  <g fill="#718e81">
+    <path d="M18 7h20a5 5 0 0 1 5 5v16q0 2.5-2 4V16a7 7 0 0 0-7-7H14q1.5-2 4-2Z"/>
+    <path d="M14 11h20a5 5 0 0 1 5 5v16q0 2.5-2 4V20a7 7 0 0 0-7-7H10q1.5-2 4-2Z"/>
+    <rect x="5" y="15" width="30" height="26" rx="5"/>
+  </g>
+  <path fill="#fff0d6" d="M12.3 35.7a1.2 1.2 0 0 1 0-1.7l2.3-2.3C12.6 25.8 20 20 28 20c0 8-5.8 15.4-11.7 13.4L14 35.7a1.2 1.2 0 0 1-1.7 0Z"/>
+  <path fill="#718e81" d="m15.5 31.5 6.9-6.9a.7.7 0 0 1 1 1l-6.9 6.9Z"/>
+</g>
+<text x="104" y="719" fill="#fff0d6" font-size="20" font-weight="700">EgoLite</text>
+<text x="104" y="739" fill="#a5bdb0" font-size="13">JavaScript via CLI · EgoLite app</text>
+<rect x="324" y="712" width="64" height="20" rx="10" fill="#173b36" stroke="#46635a"/>
+<text x="356" y="727" fill="#fff0d6" font-size="14" font-weight="700" text-anchor="middle">12/13</text>
+<rect x="520" y="712" width="101.9" height="20" rx="4" fill="#9cc3d0"/>
+<text x="629.9" y="727" fill="#fff0d6" font-size="14" font-weight="700">176k</text>
+<rect x="890" y="712" width="38.8" height="20" rx="4" fill="#9cc3d0"/>
+<text x="936.8" y="727" fill="#fff0d6" font-size="14" font-weight="700">7.8</text>
+<rect x="48" y="804" width="1104" height="64" rx="14" fill="#173c39" fill-opacity="0.55" stroke="#b8d89d" stroke-opacity="0.6"/>
+<g transform="translate(66 824) scale(1)" fill="none" stroke="currentColor" stroke-opacity="1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" color="#b8d89d">
+  <circle cx="12" cy="12" r="9"/>
+  <polyline points="8 12 11 15 16 9"/>
+</g>
+<text x="104" y="831" fill="#fff0d6" font-size="15"><tspan font-weight="700">Pass rate did not separate the tools:</tspan> every miss was wap-077, where every tool found the same Delta flight.</text>
+<text x="104" y="853" fill="#d3ded0" font-size="14">Playwright MCP passed it by naming the flight number; Kitsune, mozilla, Aside and EgoLite left it out.</text>
+<text x="48" y="900" fill="#bfd1c3" font-size="14">Means per attempt; input includes cache. Both runs count calls and input the same way: a call is one Claude Code tool call,</text>
+<text x="48" y="922" fill="#bfd1c3" font-size="14">that is one MCP call or one Aside/EgoLite CLI command running a JavaScript snippet. A Kitsune script or a CLI command can batch actions.</text>
+<text x="48" y="944" fill="#bfd1c3" font-size="14">One repeat per task. Kitsune main 571ca21 (0.9.0 code). Aside and EgoLite ran in their own apps on existing profiles.</text>
+<text x="48" y="966" fill="#bfd1c3" font-size="14">Kitsune 4e6d6fb also ran these 13 tasks on 2026-11-20: 13/13, with 100k input and 8.2 calls per attempt.</text>
+<text x="48" y="988" fill="#bfd1c3" font-size="14">The 13 come from earlier runs: 12 tasks every arm there always passed, plus wap-077. They compare cost, not success. No LLM judge: not comparable to the paper.</text>
+</g>
+</svg>

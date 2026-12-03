@@ -38,26 +38,28 @@ Kitsune is designed to reduce interruptions, not eliminate them: site-opened pop
 OS-level trusted input can still move focus. See the
 [shared-browser limits](https://junyeong-nero.github.io/kitsune/docs/api-reference/#shared-browser).
 
-## Benchmark: four Firefox MCP servers
+## Benchmark: Firefox MCP servers and agentic browsers
 
-**On 13 realistic web tasks, pass rate did not separate Kitsune from three other Firefox MCP servers; cost did.**
-Kitsune used 36% of Playwright MCP's input and 21% of mozilla/firefox-mcp's. It used about the same as
-dh1011/firefox-mcp.
+**On 13 realistic web tasks, pass rate did not separate Kitsune from the other tools; cost did.** In the 2026-12-03
+run, Kitsune used 36% of Playwright MCP's input and 21% of mozilla/firefox-mcp's.
 
-The run gave the four servers 13 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks under Claude Code: 52
-attempts, graded by the sites' backend state and the agent's answer.
+The MCP servers ran 13 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks under Claude Code on 2026-12-03,
+graded by the sites' backend state and the agent's answer. The Aside and EgoLite numbers are the same 13 tasks in an
+earlier run, on 2026-11-20. In that run Kitsune used 100k input per attempt on these tasks, against 227k for Aside and 176k
+for EgoLite.
 
-- dh1011 and Playwright MCP passed 13/13; Kitsune and mozilla passed 12/13.
-- The misses are one task, whose check needs a flight number. All four agents found the same flight, and two of
-  them left the number out.
+- Playwright MCP passed 13/13; Kitsune, mozilla, Aside and EgoLite passed 12/13.
+- Every miss is the same task, whose check needs a flight number: each of those agents found the right flight but
+  left its number out.
 
-[![WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-firefox-mcp.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
+[![WebArena-Pro, 13 tasks, Claude Code. MCP servers, 2026-12-03: Kitsune 12/13, 86k input tokens and 8.1 tool calls per attempt; Playwright MCP 13/13, 239k, 16.4; mozilla/firefox-mcp 12/13, 411k, 32.8. Agentic browsers, the same 13 tasks from the 2026-11-20 run: Aside 12/13, 227k, 11.6; EgoLite 12/13, 176k, 7.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-grouped.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
 
-<sub>claude-opus-5-5 on a Claude subscription, one attempt per task, 2026-12-03. Kitsune is main `571ca21`, the code
-of the 0.9.0 release. All four ran headless Firefox on throwaway profiles. Input includes cache and is not billed
-cost. Kitsune's 5% more input than dh1011 is within run-to-run variation. These are tasks the tools already passed,
+<sub>claude-opus-5-5 on a Claude subscription, one attempt per task. MCP servers: 2026-12-03, Kitsune main `571ca21`
+(the code of the 0.9.0 release), headless Firefox on throwaway profiles. Aside and EgoLite: 2026-11-20, in their own
+apps on existing profiles. Both runs count calls and input the same way; an Aside or EgoLite call is one CLI command
+running a JavaScript snippet. Input includes cache and is not billed cost. These are tasks the tools already passed,
 so the set compares cost, not success. Grading has no LLM judge, so the scores are not comparable to the WebArena-Pro
-paper's. The earlier comparison with Aside and EgoLite (26 tasks, Claude Code and Codex) is on the <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/#webarena-pro-four-way-26-tasks-2026-11-20">benchmark page</a>.
+paper's. The full 2026-12-03 run (four MCP servers) and the 26-task comparison with Aside and EgoLite are on the <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">benchmark page</a>.
 <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">Results, methodology and limitations →</a></sub>
 
 ## Get started
