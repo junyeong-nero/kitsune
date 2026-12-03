@@ -1,5 +1,5 @@
 site_name: Kitsune
-site_description: Drive the Firefox-based browser you already have open from Python or an AI agent.
+site_description: Drive a recent Firefox-based browser you already have open from Python or an AI agent.
 # The landing page (landing/) is served at /kitsune/; the docs live under /kitsune/docs/.
 site_url: https://junyeong-nero.github.io/kitsune/docs/
 repo_url: https://github.com/junyeong-nero/kitsune

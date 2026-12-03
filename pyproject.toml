@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 [project]
 name = "kitsune-browser"
 version = "0.8.3"
-description = "Drive the Firefox-based browser you already have open from Python or an AI agent."
+description = "Drive a recent Firefox-based browser you already have open from Python or an AI agent."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"

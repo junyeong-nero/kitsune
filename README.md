@@ -15,7 +15,7 @@
 **Delegate browser tasks. Keep your browser yours.**
 
 Kitsune is an MCP server and browser extension that connects Claude Code, Codex, Pi and other
-MCP clients to the Firefox-based browser you already use. It's built for personal
+MCP clients to a recent Firefox-based browser you already use. It's built for personal
 browser tasks—researching products, comparing pages, and drafting forms—rather than
 cross-browser testing. Your agent opens its own background tabs while you keep working in yours.
 
@@ -57,7 +57,7 @@ rest are from 2026-11-20. <a href="https://junyeong-nero.github.io/kitsune/docs/
 ## Get started
 
 1. [Install the browser extension](https://junyeong-nero.github.io/kitsune/docs/installation/#1-install-the-browser-extension)
-    in Firefox or another Firefox-based browser.
+    in Firefox or another [supported Firefox-based browser](https://junyeong-nero.github.io/kitsune/docs/browsers/).
 2. Register the MCP server with your agents:
 
     <pre><code><a href="https://docs.astral.sh/uv/getting-started/installation/" title="Install uv (includes uvx)">uvx</a> kitsune-browser-mcp@latest setup</code></pre>
