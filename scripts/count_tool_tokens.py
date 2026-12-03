@@ -47,9 +47,15 @@ def definitions(scripting: str) -> dict:
 
 
 def surface_definitions(scripting: str) -> dict:
-    """definitions(scripting), in a new process."""
-    return json.loads(subprocess.run([sys.executable, __file__, "--definitions", scripting],
-                                     capture_output=True, text=True, check=True).stdout)
+    """definitions(scripting), in a new process without the caller's KITSUNE_* settings, which change
+    the instructions (KITSUNE_USER_TABS) or stop the server from importing (KITSUNE_CAPS)."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("KITSUNE_")}
+    try:
+        return json.loads(subprocess.run([sys.executable, __file__, "--definitions", scripting],
+                                         env={**env, "KITSUNE_SCRIPTING": scripting},
+                                         capture_output=True, text=True, check=True).stdout)
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"listing the KITSUNE_SCRIPTING={scripting} surface failed:\n{error.stderr}")
 
 
 def auth_headers() -> dict:
@@ -74,17 +80,19 @@ def counter(client, headers: dict):
 def measure(count, surfaces: dict) -> dict:
     base = count()
     preamble = count(tools=[EMPTY_TOOL]) - base
+    # By definition, not name: a name can have another definition on another surface (browser_tabs).
     per_tool = {}
     for defs in surfaces.values():
         for tool in defs["tools"] + defs["onDemand"]:
-            if tool["name"] not in per_tool:
-                per_tool[tool["name"]] = count(tools=[tool]) - base - preamble
+            key = json.dumps(tool, sort_keys=True)
+            if key not in per_tool:
+                per_tool[key] = count(tools=[tool]) - base - preamble
     rows = {}
     for label, defs in surfaces.items():
         tools = defs["tools"]
         instructions = count(system=defs["instructions"]) - base if defs["instructions"] else 0
         tool_tokens = count(tools=tools) - base
-        rows[label] = {"tools": {tool["name"]: per_tool[tool["name"]] for tool in tools},
+        rows[label] = {"tools": {tool["name"]: per_tool[json.dumps(tool, sort_keys=True)] for tool in tools},
                        "toolTokens": tool_tokens, "instructions": instructions, "total": tool_tokens + instructions}
     return {"model": MODEL, "preamble": preamble, "surfaces": rows}
 
