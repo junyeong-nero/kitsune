@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="998" viewBox="0 0 1200 998" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1020" viewBox="0 0 1200 1020" role="img" aria-labelledby="title desc">
 <title id="title">WebArena-Pro, 13 tasks: Kitsune, Playwright MCP and mozilla/firefox-mcp (2026-12-03); Aside and EgoLite (2026-11-20)</title>
 <desc id="desc">Kitsune: passed 12/13, mean input 86k tokens, mean tool calls 8.1; Playwright MCP: passed 13/13, mean input 239k tokens, mean tool calls 16.4; mozilla/firefox-mcp: passed 12/13, mean input 411k tokens, mean tool calls 32.8; Aside: passed 12/13, mean input 227k tokens, mean tool calls 11.6; EgoLite: passed 12/13, mean input 176k tokens, mean tool calls 7.8.</desc>
 <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#091f23"/><stop offset="1" stop-color="#10483f"/></linearGradient><linearGradient id="fox"><stop stop-color="#f58b42"/><stop offset="1" stop-color="#ffc36d"/></linearGradient></defs>
-<rect width="1200" height="998" rx="28" fill="url(#bg)"/>
+<rect width="1200" height="1020" rx="28" fill="url(#bg)"/>
 <g font-family="Arial, Helvetica, sans-serif">
 <rect x="48" y="38" width="404" height="32" rx="16" fill="#173c39" stroke="#46635a"/>
 <circle cx="66" cy="54" r="5" fill="#b8d89d"/>
@@ -141,5 +141,6 @@
 <text x="48" y="922" fill="#bfd1c3" font-size="14">that is one MCP call or one Aside/EgoLite CLI command running a JavaScript snippet. A Kitsune script or a CLI command can batch actions.</text>
 <text x="48" y="944" fill="#bfd1c3" font-size="14">One repeat per task. Kitsune main 571ca21 (0.9.0 code). Aside and EgoLite ran in their own apps on existing profiles.</text>
 <text x="48" y="966" fill="#bfd1c3" font-size="14">Kitsune 4e6d6fb also ran these 13 tasks on 2026-11-20: 13/13, with 100k input and 8.2 calls per attempt.</text>
+<text x="48" y="988" fill="#bfd1c3" font-size="14">The 13 come from earlier runs: 12 tasks every arm there always passed, plus wap-077. They compare cost, not success. No LLM judge: not comparable to the paper.</text>
 </g>
 </svg>
