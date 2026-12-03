@@ -29,6 +29,7 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
+      - run: uv run --frozen python -m unittest discover -s tests -p test_setup.py -q
       - run: uv run --frozen python -m unittest discover -s tests -p test_bridge_lifecycle.py -q
       - run: uv run --frozen python -m unittest discover -s tests -p test_bridge_security.py -q
       - run: uv run --frozen python -m unittest discover -s tests -p test_windows_lifecycle.py -q
@@ -36,3 +37,4 @@ jobs:
       - run: uv run --frozen python -m unittest discover -s tests -p test_build_extension.py -q
       - run: uv run --frozen python -m unittest discover -s tests -p test_tab_owners.py -q
       - run: node tests/tab_handoff_races.cjs
+      - run: node tests/chrome_compat.cjs

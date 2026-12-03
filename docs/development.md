@@ -22,6 +22,25 @@ In JSON or TOML configs, use `"command": "uv"` with
 uv run python scripts/build_extension.py signed   # then load build/extension-signed/manifest.json
 ```
 
+### Chrome build (proof of concept)
+
+The Chrome MV3 build (#589) connects to the bridge and reads tabs; screenshots, request
+interception and Firefox-only APIs do not work yet.
+
+```bash
+uv run python scripts/build_extension.py chrome   # then load build/extension-chrome unpacked
+```
+
+The bridge accepts it only from the extension IDs in `KITSUNE_CHROME_EXTENSION_IDS`
+(comma-separated, [Configuration](configuration.md)): any Chrome extension could otherwise connect
+and receive the browser commands. Copy the ID from `chrome://extensions` (an unpacked extension's
+ID follows its directory), set the variable in the MCP client's environment, and run
+`kitsune-bridge stop` so the next start picks it up.
+
+The bridge serves one extension connection, and the newest replaces the older one. The replaced
+extension, in Chrome or Firefox, stays disconnected until it restarts (reload it, restart the
+browser, or Chrome restarts its service worker), instead of taking the bridge back.
+
 To test the installed-package path, build both wheels and run from them:
 
 ```bash
@@ -45,9 +64,13 @@ the tool calls and expected versus actual behavior, on a minimal page with secre
 ### Tool definition budgets
 
 Tool definitions are resent with every model request, so their size is tracked.
-`uv run python scripts/tool_schema_size.py` reports each tool's compact JSON size; a test fails
-until `--update` records changes in `tests/tool_schema_sizes.json`, and when totals exceed the
-budgets in that script. Raise a budget only deliberately.
+`uv run python scripts/tool_schema_size.py` reports each tool's compact JSON size, for the legacy
+core tools and for the default code-first surface; a test fails until `--update` records changes in
+`tests/tool_schema_sizes.json` and `tests/tool_schema_sizes_code_first.json`, and when totals or the
+server instructions exceed the budgets in that script. Raise a budget only deliberately. On the
+code-first surface, `browser_run_python`'s description is a signature sheet (#691): a caveat goes in
+the method's docstring (`help(tab.x)`) and, when the runtime can detect the mistake, in the error
+it raises, rather than in the description.
 
 Conventions the tests enforce:
 

@@ -32,7 +32,7 @@ I wanted browser automation that worked alongside me, not in my way.
 - **Keep working while the agent works.** Agent-created tabs open in the background. Selecting a tab for the agent doesn't switch the tab you see.
 - **Your tabs stay yours.** By default, the agent can read your tabs but cannot type, navigate, scroll or close them. It must request a handoff before changing one; you approve and can take it back.
 - **Stay in Firefox, Zen or LibreWolf.** Reuse your existing sessions without opening a separate Chrome browser or installing WebDriver.
-- **A small tool surface.** Six tools: Python for browser actions, plus direct controls for user help and recovery.
+- **A small tool surface.** Three tools: Python for browser actions, tabs and screenshots, plus direct controls for handoff, user help and recovery.
 
 Kitsune is designed to reduce interruptions, not eliminate them: site-opened popups and
 OS-level trusted input can still move focus. See the
@@ -43,36 +43,34 @@ OS-level trusted input can still move focus. See the
 **On 26 realistic web tasks Kitsune passed as many as Playwright MCP under Claude Code and Codex, and used the least input of four browser tools.**
 Aside, EgoLite, Playwright MCP and Kitsune on 26 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks: 208
 attempts, graded by the sites' backend state and the agent's answer. How much less input depends on the agent: on
-the tasks every tool passed, Kitsune used 39% of Playwright MCP's input under Claude Code and 87% under Codex, with
+the tasks every tool passed, Kitsune used 40% of Playwright MCP's input under Claude Code and 87% under Codex, with
 about half its tool calls under both.
 
-[![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 283k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 14.0 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
+[![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 201k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 12.1 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
 
 <sub>claude-opus-5-5 and gpt-6.1-sol, one attempt per task (19 test, 7 dev). Input includes cache, not billed cost.
 Grading has no LLM judge, so it is stricter than the WebArena-Pro paper's and not comparable to its scores. Aside and
-EgoLite used the operator's browsers; Playwright MCP and Kitsune ran an isolated Firefox. EgoLite (under Claude Code)
-and Aside (under Codex) made slightly fewer tool calls than Kitsune. <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">Results, methodology and limitations →</a></sub>
+EgoLite used the operator's browsers; Playwright MCP and Kitsune ran an isolated Firefox. Aside (under Codex) made
+slightly fewer tool calls than Kitsune. Kitsune's Claude Code numbers are v0.8.3, run again alone on 2026-11-25; the
+rest are from 2026-11-20. <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">Results, methodology and limitations →</a></sub>
 
 ## Get started
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
-2. [Install the browser extension](https://junyeong-nero.github.io/kitsune/docs/installation/#2-install-the-browser-extension)
+1. [Install the browser extension](https://junyeong-nero.github.io/kitsune/docs/installation/#1-install-the-browser-extension)
     in Firefox, Zen or LibreWolf.
-3. Add Kitsune to your agent. For Claude Code:
+2. Register the MCP server with your agents:
 
-    ```bash
-    claude mcp add --scope user kitsune -- uvx --from kitsune-browser-mcp kitsune
-    ```
+    <pre><code><a href="https://docs.astral.sh/uv/getting-started/installation/" title="Install uv (includes uvx)">uvx</a> kitsune-browser-mcp@latest setup</code></pre>
 
-    Codex, Pi, OpenCode, Claude Desktop and Cursor are in
-    [Installation](https://junyeong-nero.github.io/kitsune/docs/installation/#1-register-the-mcp-server).
+    Setup checks the clients it finds. Use **Space** to change the selection and **Enter** to save it.
+    Restart those clients, or run `/reload` in Pi.
 
-4. Keep the browser open and ask in plain language:
+With the browser open, try asking:
 
-    > Research these three products in background tabs and compare them with links.
-    > Leave my current tab alone.
+> Research these three products in background tabs and compare them with links.
+> Leave my current tab alone.
 
-    > Fill in a draft of this form. Don't submit it.
+> Fill in a draft of this form. Don't submit it.
 
 **Trust note:** Python runs locally, not in a sandbox; set `KITSUNE_SCRIPTING=0` to disable it.
 Approvals do not prevent prompt injection. Use a separate profile for sensitive accounts and

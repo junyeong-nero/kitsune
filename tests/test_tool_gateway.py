@@ -263,12 +263,16 @@ class GatewayTests(unittest.TestCase):
 
 
 class ScriptingGatewayArgumentTests(unittest.TestCase):
-    """#619: browser_tools_call on the default surface, with Playwright MCP's argument names."""
+    """#619: the default surface's dispatcher (browser_recover's tool action, #698), with Playwright MCP's
+    argument names."""
 
     def test_ref_is_the_target_and_a_schema_failure_is_coded(self):
+        def recover(name, arguments):
+            return call("browser_recover", {"action": "tool", "name": name, "arguments": arguments})
+
         result = sessions(environment(KITSUNE_SCRIPTING="1", KITSUNE_USER_TABS="writable"), [
-            via("browser_click", {"element": "Delete button", "ref": "e758"}),
-            via("browser_click", {"element": "Delete button"}),
+            recover("browser_click", {"element": "Delete button", "ref": "e758"}),
+            recover("browser_click", {"element": "Delete button"}),
             call("browser_click", {"element": "Delete button", "ref": "e758"}),
         ])
         clicked, missing, direct = result["results"]
@@ -281,7 +285,7 @@ class ScriptingGatewayArgumentTests(unittest.TestCase):
                          ("browser_click: target is required", "invalid_argument", False))
         self.assertEqual(error["state"]["missing"], ["target"])
         self.assertIn("target", error["state"]["arguments"])
-        self.assertIn('browser_tools_call(name="browser_click") without arguments', error["hint"])
+        self.assertIn('browser_recover(action="tool", name="browser_click") without arguments', error["hint"])
         self.assertEqual(missing["requests"], [])
 
         # A direct call is not aliased (its schema says target), but its failure is coded and names ref.

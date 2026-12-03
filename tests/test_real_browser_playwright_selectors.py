@@ -90,6 +90,10 @@ EQUIVALENT = """<!doctype html><meta charset="utf-8"><title>equivalent</title>
 <a id="edit1" href="/edit/1">Edit</a> <a id="edit2" href="/edit/2">Edit</a>
 <a id="delete1" href="/account/delete">Delete account</a> <a id="delete2" href="/account/delete">Delete account</a>
 <input id="first-name"> <input id="last-name">
+<button id="jane"><div>Jane Smith</div><div>Jane Smith</div></button>
+<button id="flight"><div>Flight Search</div><div>agent1</div></button>
+<button id="ann1"><div>Ann Lee</div></button><button id="ann2"><div>Ann Lee</div></button>
+<div id="region" tabindex="-1"><p>Kim Park</p><p>Kim Park</p></div>
 <div id="posts"></div>
 <script>
   const posts = document.getElementById('posts');
@@ -177,7 +181,14 @@ class RealBrowserPlaywrightSelectorTests(harness.RealBrowserTestCase):
             self.assert_ok(self.call("/api/wait-for-element", {"tabId": tab, "selector": selector, "timeout": 100}))
         query = self.call("/api/query", {"tabId": tab, "selector": "#p2", "fields": ["id"]})
         self.assertEqual(query["items"], [{"tag": "button", "id": "p2"}])
-        self.assertEqual(self.call("/api/query", {"tabId": tab, "selector": ref})["items"], [])
+        # A ref is not a query handle; it is reported instead of matching nothing (#691).
+        for selector in (ref, f"[ref={ref}]"):
+            self.assert_error(self.call("/api/query", {"tabId": tab, "selector": selector}), "unsupported_selector", False)
+        # Nor is it an attribute, as snapshots print it (#691).
+        for selector in (f"[ref={ref}]", f"button[ref='{ref}']"):
+            rejected = self.call("/api/click", {"tabId": tab, "selector": selector, "includeSnapshot": False})
+            self.assert_error(rejected, "unsupported_selector", False)
+            self.assertIn(f"use the ref on its own, {ref}", rejected["error"])
         for path, method in (("/api/query", "tab.query"), ("/api/wait-for-element", "tab.wait_for")):
             for selector in [*extended, 'button:has-text("2")', "#p2 >> nth=0"]:
                 rejected = self.call(path, {"tabId": tab, "selector": selector, "timeout": 100})
@@ -225,10 +236,25 @@ class RealBrowserPlaywrightSelectorTests(harness.RealBrowserTestCase):
             single = self.assert_ok(self.call("/api/click", {"tabId": tab, **body, "includeSnapshot": False}))
             self.assertNotIn("matches", single)
 
+    def test_click_and_hover_take_matches_inside_one_control_as_that_control(self):
+        # #654: a list button whose title and subtitle both hold the text.
+        tab = self.open_tab(self.page.origin + "/equivalent")
+        clicked = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "text=Jane Smith",
+                                                          "includeSnapshot": False}))
+        self.assertEqual((clicked["matches"], clicked["same_control"], clicked["tag"]), (2, True, "button"), clicked)
+        hovered = self.assert_ok(self.call("/api/hover", {"tabId": tab, "selector": "text=Jane Smith"}))
+        self.assertEqual((hovered["matches"], hovered["same_control"]), (2, True), hovered)
+        state = self.equivalent_state(tab)
+        self.assertEqual((state["clicked"], state["hovered"][-1]), (["jane"], "jane"), state)
+        single = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "text=Flight Search",
+                                                         "includeSnapshot": False}))
+        self.assertNotIn("matches", single)
+
     def test_matches_that_only_look_alike_stay_ambiguous(self):
         tab = self.open_tab(self.page.origin + "/equivalent")
         # Same href, but one opens a tab or runs a handler; equally good text; different links.
-        for selector, matches in (('a[href="/blank"]', 2), ('a[href="/handler"]', 2), ("text=Edit", 2), ("h3 a", 60)):
+        for selector, matches in (('a[href="/blank"]', 2), ('a[href="/handler"]', 2), ("text=Edit", 2), ("h3 a", 60),
+                                  ("text=Ann Lee", 2), ("text=Kim Park", 2)):
             for endpoint in ("click", "hover"):
                 with self.subTest(endpoint=endpoint, selector=selector):
                     result = self.call(f"/api/{endpoint}", {"tabId": tab, "selector": selector})

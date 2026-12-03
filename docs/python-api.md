@@ -58,10 +58,20 @@ result = tab.snapshot()
 - `tab` is the MCP-selected tab at start, else the tab you are viewing. Scripts don't change the
   MCP selection. `browser.tabs()` returns dicts with real tab ids (not MCP list indexes); wrap one
   with `browser.tab(t["id"])`.
+- Scripts manage tabs on the default surface, where `browser_tabs` lists only the handoff request
+  (#698): `browser.tabs()` lists them, `browser.new_tab(url)` opens one in the background,
+  `browser.tab(id)` works in any tab without switching your view, and `tab.close()` closes one.
 - Each run has fresh variables and a temporary working directory; tabs persist. No top-level
-  `await`.
+  `await`. A `NameError` gets a hint to get the tab again with `browser.tab(id)` and define
+  values again. A `script_error` before any API call says no browser operation ran; one after
+  reads and navigations only says nothing was written, so the fixed script can run again (#680).
 - Return data with `print(...)` or a JSON-compatible `result`. Intermediate reads are not sent to
-  the model. Use `browser_take_screenshot` for images.
+  the model. To show the model an image, set `result` to PNG or JPEG bytes, such as
+  `result = browser.tab(tab_id).screenshot(preview=True)` for any tab, one the script opened
+  included (#698): the reply has that image and the usual JSON (`ok`, `output`, `operations`,
+  no `result`). `preview=True` downscales a capture over about 950,000 base64 characters to a
+  JPEG, as `browser_take_screenshot` does; a full-resolution capture can be too large for the
+  client. Other bytes are not JSON and fail as before.
 - A script that prints nothing and assigns no `result` (`result = None` is an assignment) returns
   what its last operation changed, when that was a successful `click`, `type`, `fill`,
   `select_option`, `check`, `press`, `hover`, `navigate` or a `submit_form` that loaded another
@@ -91,8 +101,11 @@ result = tab.snapshot()
   you or that policy refuses (`needs_user`, tab ownership, read-only mode), reads included. Printed
   output up to the stop is returned, `result` is not. Earlier writes stay applied: observe the
   page and run only the remaining work, never replay the script. An approval stop names a
-  `recovery_tool` for `browser_tools_call`. A tool [you require approval for](your-tabs.md#tools-that-need-your-approval)
+  `recovery_tool` for `browser_recover` (`action: "tool"`). A tool [you require approval for](your-tabs.md#tools-that-need-your-approval)
   pauses the script instead, without counting against the deadline.
+- A failure's `hint`, in `failed_operation` or a caught `KitsuneError`, names `tab.snapshot()`
+  and `tab.wait_for(target=...)` where a direct tool's names `browser_snapshot` and
+  `browser_wait_for` (#685).
 - A ref dies when an action loads another document, even a reload of the same URL. Links and
   fields are followed: when the tab is your client's own and its new page lists exactly one link
   with the same name and the same destination, or (#616) is back at the URL the ref's snapshot
@@ -161,22 +174,26 @@ Over 10 operations the list is summarized:
 | `Tab` method | Returns |
 | --- | --- |
 | `text()` | Visible text |
-| `snapshot(target=None, *, max_depth=None, text=False)` | Accessibility-style tree with refs ([Snapshots](api-reference.md#browser_snapshottab_idnone-selectornone-refnone-max_depthnone-textfalse)) |
-| `markdown(target=None)` | The page or a subtree as Markdown |
+| `snapshot(target=None, *, max_depth=None, text=False)` | Accessibility-style tree with refs ([Snapshots](api-reference.md#browser_snapshottab_idnone-selectornone-refnone-max_depthnone-textfalse)). Without `text=True` it has no text lines, but still lists an `<output>` and `role=status`/`alert`/`log` elements with their text (`status "…"`, #699) |
+| `markdown(target=None)` | The page or a subtree as Markdown; an input or textarea target reads as its exact value, line breaks included |
 | `html(target)` | One element's `outerHTML` (`"html"` for the page) |
-| `query(selector, fields=None, limit=50)` | Fields of matching elements (max 500 rows, 400-char snippets); warns when truncated. `href` and `src` are absolute URLs, even when the attribute is relative |
+| `query(selector, fields=None, *, limit=None)` | Fields of matching elements (50 rows unless `limit` is given, max 500; 400-char text, whole values). Warns when more matched than the default limit or 500 rows, not when an explicit `limit` cut them, and when nothing matches a tag that elements carry as their role (`article` for `role="article"`) or a snapshot's `action`/`testid` state read as an attribute (`button[action="/x"]`, named as `form[action="/x"] button`). A field other than `text`, `html` (inner markup), `href`, `value`, `src`, `alt`, `id`, `name`, `bounds` and `attrs` is read as an attribute, and one no row has (such as `outerHTML`) is named in a warning. `href` and `src` are absolute URLs, even when the attribute is relative |
 | `find(query)` | Elements matching a description like `"login button"`, best first |
-| `forms()` | Form fields with labels and values |
+| `forms()` | Form fields with labels and values; warns when a value was cut |
 | `links(internal_only=False)` | Links |
 | `info()` | URL, title, `readyState`, sizes, scroll, recent dialogs |
-| `screenshot(path=None, target=None, full_page=False, format="png")` | Image bytes, optionally written to `path` |
+| `screenshot(path=None, target=None, full_page=False, format="png", preview=False)` | Image bytes, optionally written to `path`; `preview=True` returns the downscaled image `browser_take_screenshot` shows a model |
 | `evaluate(function, target=None)` | A JS function's JSON result (developer build). Page globals via `window.wrappedJSObject` |
 | `dom(target=None, max_depth=None)` | Interactive elements as nested dicts |
 | `images()`, `iframes()`, `meta()`, `structured_data()`, `readability()` | Images, frames, meta tags, JSON-LD/Open Graph, main article |
 
 Sensitive values are redacted ([Sensitive-field redaction](api-reference.md#sensitive-field-redaction)).
 Reads cut at the bridge's caps warn with a `UserWarning`; pass a `target` to read less (`text()`
-has none: use `snapshot(target, text=True)` or `query`).
+has none: use `snapshot(target, text=True)` or `query`). `text()` reads up to 500,000 characters,
+not the direct tool's 20,000: a script's reads are not model-visible, only what it prints (#630).
+For the same reason `query(..., fields=["value"])` and `forms()` return values whole up to 100,000
+characters, not the direct tools' 400 and 100, so a script can read a value and write it back. A
+value still cut ends with `…`, its row has `valueClipped: True`, and both calls warn (#650).
 
 ### Selector contract by method
 
@@ -219,12 +236,12 @@ report `matches` ([Strict selectors](api-reference.md#strict-selectors)).
 
 | `Tab` method | Does |
 | --- | --- |
-| `navigate(url)`, `back()`, `forward()`, `reload(bypass_cache=False)` | Navigate. `url` may be relative to the tab's current URL (`"/deals/48"`); one that does not parse fails with `invalid_url` |
-| `click(target, button=None, modifiers=None, hold_ms=0)`, `double_click(target)` | Synthetic click; `hold_ms` for long presses |
+| `navigate(url)`, `back()`, `forward()`, `reload(bypass_cache=False)` | Navigate. `url` may be relative to the tab's current URL (`"/deals/48"`); one that does not parse fails with `invalid_url`. A page that still looks like it is rendering (no content, a `Loading...` line, `aria-busy`) warns with the `wait_for` to use; `new_tab` warns the same way. The warning comes at the tab's first read after the navigation (`text`, `snapshot`, `query`, `forms`, `find`, `markdown`, `html`), once, and not when a `wait_for` on the tab comes first (#651) or the page has rendered by that read (#683) |
+| `click(target, button=None, modifiers=None, hold_ms=0)`, `double_click(target)` | Synthetic click; `hold_ms` for long presses. A click or other action that leaves the page looking like it is still rendering has `rendering` in its result and warns at the next read as `navigate` does (#681) |
 | `hover(target, duration_ms=0, steps=None)` | Synthetic hover; `duration_ms`/`steps` for hover-intent controls |
 | `fill(target, value)` | Replace a value |
 | `type(target, text, clear=False)` | Append to input/textarea; insert at the caret in contenteditable |
-| `fill_form(fields)` | Fill several fields keyed by selector, name, label or placeholder |
+| `fill_form(fields)` | Fill several fields keyed by ref, selector, name, label or placeholder |
 | `press(key, target=None, modifiers=None, text=None)` | Key press, e.g. `"Enter"` with `{"ctrl": True}` |
 | `select_option(target, value, by_text=False)` | Choose an `<option>` |
 | `check(target, checked=True)`, `uncheck(target)` | Checkbox or radio; an element with role `checkbox`, `switch` or `radio` is clicked once when `aria-checked` differs ([details](api-reference.md#post-apicheck)) |
@@ -266,6 +283,7 @@ current focus. Check the result's `effect` and `prevented`, and read the page, r
 | `url=`, `title=` | URL or title matches a JS regex |
 | `js=` | An expression returns a non-empty result (developer build) |
 | `network_idle=True` | No new resource for 500 ms |
+| `content=True` | The page shows content: not empty, no line that is only a loading placeholder, no `aria-busy` element. Needs no text of the page; a navigate's or new tab's no-content warning names it (#652) |
 
 ## Batches, parallel tabs and workflows
 
@@ -275,6 +293,18 @@ request, `browser.parallel(sequences)` runs one sequence per tab, and
 Failures don't raise: see `results` and `progress`. An unfinished call returns `call` and
 `resume_token` for `browser.resume(...)` ([Checkpoint and resume](checkpoint-resume.md)).
 `browser.retry(command, max_attempts=3)` retries retryable failures.
+
+In `browser_run_python`, a script's browser calls run one at a time, also when the script
+starts threads: threads on four tabs take as long as one tab (#634). To work on several tabs at
+once, give `browser.parallel` one sequence per tab; in a local measurement, 12 navigations to
+a page answering in 1 s took 13 s with four threads and 3.2 s with `browser.parallel`.
+`help(browser.parallel)` shows a script that reads pages four tabs at a time. Its `results`
+hold one list per sequence, `r['results'][seq][step]`, where `browser.batch` would nest them
+in `results[0]`. A failed step has `error` and does not raise, and the rest of its sequence
+runs; a call refused before any step ran (`tab_required`, `tab_owned`) raises. Steps may name
+`text`, `info`, `back` and `forward` for `pageText`, `pageInfo`, `goBack` and `goForward`
+(#669). A script that only reads, navigates or runs batches and stops at its deadline or call
+limit is told to print or set `result` as it goes.
 
 `browser.keep_alive(tabs)` / `stop_keep_alive()` prevent tab unloading,
 `browser.broadcast(tabs, command)` runs a command in each tab, and

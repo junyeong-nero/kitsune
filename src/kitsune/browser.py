@@ -35,6 +35,9 @@ if TYPE_CHECKING:
 # resolver reads as CSS, a Playwright-style selector such as text= or role=, or an s1e0/r0 ref
 # (docs/api-reference.md#target-selectors). The core MCP tools send targets the same way.
 _REF = re.compile(r"e\d+")
+# tab.query rows without a limit, and the content script's ceiling (QUERY_LIMIT).
+_QUERY_DEFAULT_LIMIT = 50
+_QUERY_MAX_LIMIT = 500
 
 
 def _action_target(target: str) -> dict:
@@ -57,6 +60,16 @@ def _tab_ids(tabs) -> list[int]:
     return [_tab_id(tab) for tab in tabs]
 
 
+# Tab method names a parallel step may use for the batch action of the same read or move (#669).
+_PARALLEL_ACTION_ALIASES = {"text": "pageText", "info": "pageInfo", "back": "goBack", "forward": "goForward"}
+
+
+def _parallel_step(step):
+    if isinstance(step, dict) and step.get("action") in _PARALLEL_ACTION_ALIASES:
+        return {**step, "action": _PARALLEL_ACTION_ALIASES[step["action"]]}
+    return step
+
+
 def _with_confirm(body: dict, confirm: str | None) -> dict:
     """body with the confirm token of an approved action, if any."""
     return {**body, "confirmToken": confirm} if confirm is not None else body
@@ -72,6 +85,17 @@ def _cut(result: dict, what: str, instead: str = "read a part of the page with a
     if result.get("truncated"):
         warnings.warn(f"{what} was cut at the bridge's size cap; {instead}", stacklevel=3)
     return result
+
+
+def _rendering_warning(result: dict) -> str | None:
+    """The warning for a page that a read found still rendering after a navigate, new tab or action (#631, #683)."""
+    if not result.get("rendering"):
+        return None
+    placeholder = result.get("placeholder")
+    wait = f"tab.wait_for(text_gone={placeholder!r})" if placeholder else "tab.wait_for(content=True)"
+    shows = f"still shows {placeholder!r}" if placeholder else "shows no content yet or is marked busy"
+    return (f"The page {shows} and may still be rendering; wait with {wait} "
+            "before reading it, instead of a fixed sleep")
 
 
 def connect(*, user_tabs: str | None = None, confirm=None,
@@ -124,6 +148,15 @@ class Browser:
         self.pool = Pool(self)
         self.intercept = Intercept(self)
         self.policy = Policy(self)
+        # #651: the tabs whose last navigate, new tab or action (#681) left the page rendering; the
+        # tab's next read checks the page again and warns, unless a wait_for on the tab comes first.
+        self._rendering: set[int] = set()
+
+    def _note_rendering(self, tab_id: int, result: dict) -> None:
+        if result.get("rendering"):
+            self._rendering.add(tab_id)
+        else:
+            self._rendering.discard(tab_id)
 
     def request(self, route: str, body: dict | None = None, *, timeout: float = 15) -> dict:
         """Send a bridge request, GET without a body, else POST; return its result or raise KitsuneError.
@@ -172,14 +205,18 @@ class Browser:
 
         wait=True waits up to timeout ms for the load; a load that does not finish raises
         TimedOut and leaves the tab open, with its id in error.result["tabId"], unless the
-        page's DOM is parsed by then, so that it can be read and acted on.
+        page's DOM is parsed by then, so that it can be read and acted on. A page that looks like
+        it is still rendering warns at the tab's next read if it still is then, unless a
+        tab.wait_for comes first.
         """
         body = _with_confirm({"url": url}, confirm)
         if not wait:
             return Tab(self, self.request("/api/new-tab", body)["tabId"])
         if timeout <= 0:
             raise ValueError("timeout must be positive")
-        result = self.request("/api/new-tab", {**body, "wait": True, "timeout": timeout}, timeout=timeout / 1000 + 10)
+        result = self.request("/api/new-tab", {**body, "wait": True, "timeout": timeout},
+                              timeout=timeout / 1000 + 10)
+        self._note_rendering(result["tabId"], result)
         return Tab(self, result["tabId"])
 
     def batch(self, commands: list[dict], *, tab=None) -> dict:
@@ -194,10 +231,36 @@ class Browser:
         return self.request("/api/batch", body, timeout=container_request_seconds(batch_deadline_seconds(commands)))
 
     def parallel(self, sequences: list[list[dict]]) -> dict:
-        """Run command sequences concurrently, one per tab; every command that acts on a tab names its tabId."""
+        """Run command sequences concurrently, one per tab; every command that acts on a tab names its tabId.
+
+        Steps are batch commands (docs/api-reference.md#post-apibatch); text, info, back and
+        forward also name pageText, pageInfo, goBack and goForward. Read 24 pages, 4 at a time:
+
+            urls = [f'https://example.com/?page={n}' for n in range(24)]
+            tabs = [browser.new_tab() for _ in range(4)]
+            for i in range(0, len(urls), 4):
+                r = browser.parallel([[{'action': 'navigate', 'url': u, 'tabId': t.id},
+                                       {'action': 'text', 'tabId': t.id}]
+                                      for t, u in zip(tabs, urls[i:i + 4])])
+                for u, (nav, read) in zip(urls[i:], r['results']):
+                    print(u, nav.get('error') or read.get('error') or read['text'][:100])
+
+        Returns {'results', 'progress', 'status', 'summary'}: r['results'][seq][step] is a step's
+        result, such as {'text': ...} (20,000 characters; 'full': True reads up to 500,000). A
+        failed step does not raise: its result has 'error', mostly with 'code' and 'hint', and the
+        rest of its sequence still runs. status is 'ok' when every step was. A call refused before
+        any step ran (tab_required, tab_owned) or stopped at its deadline raises KitsuneError.
+        """
+        sequences = [[_parallel_step(step) for step in sequence] if isinstance(sequence, list) else sequence
+                     for sequence in sequences]
         command = {"action": "parallel", "sequences": sequences}
-        return self.request("/api/batch", {"commands": [command]},
-                            timeout=container_request_seconds(batch_deadline_seconds([command])))
+        reply = self.request("/api/batch", {"commands": [command]},
+                             timeout=container_request_seconds(batch_deadline_seconds([command])))
+        # The bridge's results hold the one parallel command's: a list per sequence once it ran.
+        ran = reply["results"][0] if reply.get("results") else []
+        if not isinstance(ran, list):
+            raise_for({**reply, **ran})
+        return {**reply, "results": ran}
 
     def workflows(self) -> list[str]:
         """The names of the workflows the bridge ships."""
@@ -548,6 +611,18 @@ class Tab:
     def _request(self, route: str, body: dict | None = None, *, timeout: float = 15) -> dict:
         return self.browser.request(route, {**(body or {}), "tabId": self.id}, timeout=timeout)
 
+    def _read(self, route: str, body: dict) -> dict:
+        """A read of the page. The first after a navigate, new tab or action left the page rendering,
+        with no wait_for since, warns (#651) when the page is still rendering as it is read (#683)."""
+        if self.id not in self.browser._rendering:
+            return self._request(route, body)
+        self.browser._rendering.discard(self.id)
+        result = self._request(route, {**body, "renderingCheck": True})
+        warning = _rendering_warning(result)
+        if warning:
+            warnings.warn(warning, stacklevel=3)
+        return result
+
     def _action(self, route: str, body: dict, *, wait: bool = False, timeout: int = 10000,
                 expect: dict | None = None, first: bool = False, confirm: str | None = None,
                 pointer_ms: int = 0, base_seconds: float = ACTION_REQUEST_SECONDS) -> dict:
@@ -561,8 +636,12 @@ class Tab:
             body = {**body, "first": True}
         if confirm is not None:
             body = {**body, "confirmToken": confirm}
-        return self._request(route, body,
-                             timeout=action_request_seconds(wait, timeout, expect, base_seconds) + pointer_ms / 1000)
+        result = self._request(route, body,
+                               timeout=action_request_seconds(wait, timeout, expect, base_seconds) + pointer_ms / 1000)
+        if result.get("rendering"):
+            # #681: an action that left the page loading warns at the next read, as a navigate does.
+            self.browser._rendering.add(self.id)
+        return result
 
     # -- Reading ---------------------------------------------------
 
@@ -571,28 +650,48 @@ class Tab:
         return self._request("/api/page-info")
 
     def text(self) -> str:
-        """The page's visible text; "" for an HTTP error the browser shows without a document."""
-        return _cut(self._request("/api/page-text"), "Page text",
-                    "read a part of the page with tab.snapshot(target=..., text=True) or tab.query(...)")["text"]
+        """The page's visible text; "" for an HTTP error the browser shows without a document.
+
+        Up to 500,000 characters, unlike the direct MCP tool's 20,000: a script's reads are not
+        model-visible, only what it prints.
+        """
+        result = _cut(self._read("/api/page-text", {"full": True}), "Page text",
+                      "read a part of the page with tab.snapshot(target=..., text=True) or tab.query(...)")
+        if result.get("_cached"):
+            warnings.warn("Page text came from the bridge's read cache and may be stale; "
+                          "browser.cache(\"ttl\", seconds=0) turns the cache off", stacklevel=2)
+        return result["text"]
 
     def snapshot(self, target: str | None = None, *, max_depth: int | None = None, text: bool = False) -> str:
         """The accessibility-style tree of the page, or of target's subtree, with refs for actions.
 
         max_depth limits it below the root; text=True adds visible text lines (capped at
-        12,000 characters). Refs survive later snapshots until the node is replaced or the tab
-        navigates. Unlike the direct MCP snapshot tool, Python uses max_depth, not depth,
-        and has no boxes/filename arguments. Use tab.bounds(target) for one element's box.
+        12,000 characters). Without it, only state is listed with its text: an <output>
+        (status "...") and role=status/alert/log elements. Refs survive later snapshots until
+        the node is replaced or the tab navigates. Unlike the direct MCP snapshot tool, Python
+        uses max_depth, not depth, and has no boxes/filename arguments. Use tab.bounds(target)
+        for one element's box.
         """
         if max_depth is not None and (type(max_depth) is not int or max_depth < 0):
             raise ValueError("max_depth must be a non-negative integer")
         body = {**_scope(target), "text": text}
         if max_depth is not None:
             body["maxDepth"] = max_depth
-        return _cut(self._request("/api/snapshot", body), "Snapshot")["snapshot"]
+        return _cut(self._read("/api/snapshot", body), "Snapshot")["snapshot"]
 
     def forms(self) -> list[dict]:
-        """Every form field with its label and value; sensitive values read redacted/hasValue instead."""
-        return self._request("/api/forms")["fields"]
+        """Every form field with its label and value; sensitive values read redacted/hasValue instead.
+
+        Values are whole up to 100,000 characters, unlike the direct MCP tool's 100: a script's
+        reads are not model-visible. A longer value ends with … and its row has valueClipped (warned).
+        """
+        fields = self._read("/api/forms", {"full": True})["fields"]
+        clipped = sum(1 for field in fields if field.get("valueClipped"))
+        if clipped:
+            warnings.warn(f"Form field values were cut ({clipped} field{'s' if clipped > 1 else ''}; a cut value "
+                          "ends with … and its row has valueClipped); read one in full with tab.markdown(target)",
+                          stacklevel=2)
+        return fields
 
     def find(self, query: str) -> list[dict]:
         """Elements matching a description such as "login button", best first, each with a ref.
@@ -602,53 +701,69 @@ class Tab:
         there are no text/regex arguments. Filter a scoped snapshot or bounded query in Python
         for those; matches only cover that returned subset, not the whole page.
         """
-        return self._request("/api/find", {"query": query})["results"]
+        return self._read("/api/find", {"query": query})["results"]
 
-    def query(self, selector: str, fields: list[str] | None = None, *, limit: int = 50) -> list[dict]:
+    def query(self, selector: str, fields: list[str] | None = None, *, limit: int | None = None) -> list[dict]:
         """Fields (text, href, value, src, alt, id, name by default) of elements matching native CSS.
 
         Current document only: no shadow/frame traversal, snapshot refs or Playwright forms
-        such as :has-text or text=. At most 500 rows; text/value fields are clipped to 400
-        characters. A warning reports a row limit and clipped fields. Filter locally,
-        but absence in returned snippets is not page-wide absence; scope a snapshot for detail.
+        such as :has-text or text=. 50 rows unless limit is given, at most 500; text is clipped to
+        400 characters and value to 100,000 (the direct MCP tool's 400), a cut value ending with …
+        and its row having valueClipped. Other field names are read as attributes. A warning
+        reports more matches than the default limit or 500 rows, clipped fields, and a field
+        no row has (the html field is the inner markup; tab.html(target) is the outerHTML).
+        Filter locally, but absence in returned snippets is not page-wide absence; scope a snapshot for detail.
         href and src are absolute URLs even when the attribute is relative ('/deals/48'), so
         pass them to navigate as they are.
         """
-        body = {"selector": selector, "limit": limit}
+        # #650: a script's reads are not model-visible, so values come whole.
+        body = {"selector": selector, "limit": _QUERY_DEFAULT_LIMIT if limit is None else limit, "full": True}
         if fields:
             body["fields"] = fields
-        result = self._request("/api/query", body)
-        if result.get("truncated"):
+        result = self._read("/api/query", body)
+        if not result["items"] and result.get("hint"):
+            warnings.warn(f"Query matched no elements: {result['hint']}", stacklevel=2)
+        # #633: an explicit limit below the ceiling chose its rows; the advice is noise there.
+        if result.get("truncated") and (limit is None or result.get("count", 0) >= _QUERY_MAX_LIMIT):
             warnings.warn("Query results were truncated; narrow the selector or increase limit",
                           stacklevel=2)
         if result.get("clipped"):
             fields = ", ".join(f"{name} in {count} rows" for name, count in result["clipped"].items())
             warnings.warn(f"Query fields were clipped ({fields}); read one element in full with "
                           "tab.markdown(target)", stacklevel=2)
+        if result.get("unknownFields"):
+            unknown = result["unknownFields"]
+            markup = any(name.lower() in ("outerhtml", "innerhtml") for name in unknown)
+            warnings.warn(f"Query fields {', '.join(unknown)}: no such field or attribute on any row"
+                          + ("; use html for the inner markup or tab.html(target) for one element's outerHTML"
+                             if markup else ""), stacklevel=2)
         return result["items"]
 
     def html(self, target: str) -> str:
         """The outerHTML of one element ("html" for the whole page), with sensitive values redacted."""
-        return _cut(self._request("/api/html", _action_target(target)), "HTML")["html"]
+        return _cut(self._read("/api/html", _action_target(target)), "HTML")["html"]
 
     def markdown(self, target: str | None = None) -> str:
-        """The page, or target's subtree, as Markdown."""
-        return _cut(self._request("/api/markdown", _scope(target)), "Markdown")["markdown"]
+        """The page, or target's subtree, as Markdown; an input or textarea target reads as its exact value."""
+        return _cut(self._read("/api/markdown", _scope(target)), "Markdown")["markdown"]
 
     def links(self, *, internal_only: bool = False) -> list[dict]:
         return self._request("/api/links", {"internalOnly": internal_only})["links"]
 
     def screenshot(self, path: str | Path | None = None, *, target: str | None = None, full_page: bool = False,
-                   format: str = "png") -> bytes:
+                   format: str = "png", preview: bool = False) -> bytes:
         """The viewport, one element (target) or the full page as PNG or JPEG bytes, also written to path.
 
+        preview=True returns the image as the browser_take_screenshot MCP tool shows it to a model: one
+        over about 950,000 base64 characters comes back as a smaller, downscaled JPEG. In browser_run_python,
+        result = tab.screenshot(preview=True) returns it to the model as an image (#698).
         No capture shows the tab or focuses a window.
         """
         if target is not None and full_page:
             raise ValueError("target and full_page cannot be combined")
         if format not in ("png", "jpeg"):
             raise ValueError("format must be png or jpeg")
-        body = {"imagePreview": False, **({"format": format} if format != "png" else {})}
+        body = {"imagePreview": preview, **({"format": format} if format != "png" else {})}
         if target is not None:
             route, seconds = "/api/element-screenshot", 45
             body.update(_action_target(target))
@@ -758,9 +873,13 @@ class Tab:
 
     def navigate(self, url: str, *, expect: dict | None = None, confirm: str | None = None) -> dict:
         """Load url: an absolute URL, or a relative one ('/deals/48') resolved against the tab's
-        current URL. One that does not parse fails with code invalid_url."""
-        return self._action("/api/navigate", {"url": url}, expect=expect, confirm=confirm,
-                            base_seconds=NAVIGATE_REQUEST_SECONDS)
+        current URL. One that does not parse fails with code invalid_url. A page that looks like it
+        is still rendering (no content, a "Loading..." line, aria-busy) warns with the wait to use at
+        the next read of the tab if it still is then, unless a tab.wait_for comes first."""
+        result = self._action("/api/navigate", {"url": url}, expect=expect, confirm=confirm,
+                              base_seconds=NAVIGATE_REQUEST_SECONDS)
+        self.browser._note_rendering(self.id, result)
+        return result
 
     def back(self, *, expect: dict | None = None, confirm: str | None = None) -> dict:
         return self._action("/api/back", {}, expect=expect, confirm=confirm)
@@ -827,7 +946,8 @@ class Tab:
               confirm: str | None = None, hold_ms: int = 0) -> dict:
         """Click an element with synthetic events; tabs the click opens come back in opened_tabs,
         and a menu, listbox or dialog it opens in opened_popup. hold_ms (0-10000) keeps the button
-        pressed that long, for long-press controls."""
+        pressed that long, for long-press controls. A click, like any action, that leaves the page
+        looking like it is still rendering has rendering in its result and warns as navigate does."""
         body = _action_target(target)
         if button is not None:
             body["button"] = button
@@ -874,8 +994,8 @@ class Tab:
 
     def fill_form(self, fields: dict, *, expect: dict | None = None, first: bool = False,
                   confirm: str | None = None) -> dict:
-        """Fill several fields, each key matched as a CSS selector, name, label or placeholder;
-        returns per-key results."""
+        """Fill several fields, each key a snapshot ref or matched as a CSS selector, name, label or
+        placeholder; returns per-key results."""
         return self._action("/api/form-fill", {"fields": fields}, expect=expect, first=first, confirm=confirm)
 
     def press(self, key: str, target: str | None = None, *, modifiers: dict | None = None, text: str | None = None,
@@ -1007,7 +1127,8 @@ class Tab:
 
     def wait_for(self, *, target: str | None = None, text: str | None = None, text_gone: str | None = None,
                  url: str | None = None, title: str | None = None, js: str | None = None,
-                 network_idle: bool = False, timeout: int = 10000, confirm: str | None = None) -> dict:
+                 network_idle: bool = False, content: bool = False, timeout: int = 10000,
+                 confirm: str | None = None) -> dict:
         """Wait up to timeout ms for exactly one condition, else raise TimedOut.
 
         target: a snapshot ref or native CSS for a visible element, not Playwright forms
@@ -1016,14 +1137,16 @@ class Tab:
         rendered page text (snapshot names from placeholders or aria-labels are not page text). url, title: a
         JavaScript regex on the tab, which survives navigation. js: an expression with a
         non-empty result (developer build only). network_idle: 500 ms without new resources.
+        content: the page shows content, needing no text of it: not empty, no line that is only a
+        loading placeholder, no aria-busy element (what a navigate's rendering warning checks).
 
         In a browser_run_python script, catch TimedOut (or TimeoutError) to go on after an unmet
         wait. A js wait is the exception: it runs JavaScript in the page, so when it fails the
         script stops even if it catches, as after a failed write.
         """
         conditions = (target, text, text_gone, url, title, js)
-        if sum(condition is not None for condition in conditions) + bool(network_idle) != 1:
-            raise ValueError("Pass exactly one of target, text, text_gone, url, title, js, network_idle")
+        if sum(condition is not None for condition in conditions) + bool(network_idle) + bool(content) != 1:
+            raise ValueError("Pass exactly one of target, text, text_gone, url, title, js, network_idle, content")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         body = {"timeout": timeout}
@@ -1035,6 +1158,9 @@ class Tab:
                 raise ValueError("text and text_gone must be non-empty")
             route = "/api/wait-for-text"
             body.update(text=text, text_gone=text_gone)
+        elif content:
+            route = "/api/wait-for-text"
+            body["content"] = True
         elif js is not None:
             route = "/api/wait-for-result"
             body = _with_confirm({**body, "code": js, "pollInterval": 500}, confirm)
@@ -1044,6 +1170,7 @@ class Tab:
         else:
             route = "/api/wait-for-network-idle"
             body["idleMs"] = 500
+        self.browser._rendering.discard(self.id)  # #651: the script waits before it reads
         try:
             return self._request(route, body, timeout=timeout / 1000 + 10)
         except KitsuneError as error:

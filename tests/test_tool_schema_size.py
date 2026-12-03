@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "tool_schema_size.py"
 SNAPSHOT = ROOT / "tests" / "tool_schema_sizes.json"
+CODE_FIRST_SNAPSHOT = ROOT / "tests" / "tool_schema_sizes_code_first.json"
 
 _spec = importlib.util.spec_from_file_location("tool_schema_size", SCRIPT)
 tool_schema_size = importlib.util.module_from_spec(_spec)
@@ -60,9 +61,48 @@ class ToolSchemaSizeTests(unittest.TestCase):
                                     for problem in grow_click(field, total_budget)), (view, label))
         self.assertEqual(set(tool_schema_size.FIRST_PARAGRAPH_BUDGETS), set(tool_schema_size.TOTAL_BUDGETS))
 
+    def test_code_first_sizes_match_snapshot(self):
+        # #691: the surface agents get by default is tracked like the legacy one.
+        if tool_schema_size.measure_code_first() == json.loads(CODE_FIRST_SNAPSHOT.read_text()):
+            return
+        self.fail("Code-first tool definition sizes changed (resent with each model request).\n"
+                  f"{run_script()}\nIf the change is intended, run `uv run python scripts/tool_schema_size.py "
+                  "--update` and commit tests/tool_schema_sizes_code_first.json.")
+
+    def test_code_first_lists_two_tools_and_browser_recover_on_demand_within_budget(self):
+        sizes = tool_schema_size.measure_code_first()
+        # #698: scripts take screenshots and manage tabs; browser_tabs lists only the handoff request.
+        self.assertEqual(set(sizes), {"browser_tabs", "browser_run_python", "browser_recover"})
+        # #698: browser_recover is listed once a session needs it.
+        self.assertEqual({name for name, tool in sizes.items() if tool.get("onDemand")}, {"browser_recover"})
+        self.assertEqual(tool_schema_size.code_first_over_budget(sizes), [],
+                         "The code-first tool definitions grew past their budget (#691). Trim them, or raise "
+                         "CODE_FIRST_TOTAL_BUDGET/CODE_FIRST_AFTER_STOP_BUDGET/CODE_FIRST_TOOL_BUDGET in "
+                         "scripts/tool_schema_size.py deliberately.")
+
+    def test_code_first_budget_catches_growth_and_stays_below_its_size_before_698(self):
+        sizes = json.loads(CODE_FIRST_SNAPSHOT.read_text())
+        total, tool = tool_schema_size.CODE_FIRST_TOTAL_BUDGET, tool_schema_size.CODE_FIRST_TOOL_BUDGET
+        after_stop = tool_schema_size.CODE_FIRST_AFTER_STOP_BUDGET
+        grown = {**sizes, "browser_run_python": {**sizes["browser_run_python"], "total": tool + 1}}
+        self.assertIn(f"code-first browser_run_python: {tool + 1} > per-tool budget {tool}",
+                      tool_schema_size.code_first_over_budget(grown))
+        padded = {**sizes, "extra": {**sizes["browser_tabs"], "total": total}}
+        self.assertTrue(any(problem.startswith("code-first: ")
+                            for problem in tool_schema_size.code_first_over_budget(padded)))
+        # An on-demand tool counts only towards the list after a stop.
+        later = {**sizes, "extra": {**sizes["browser_tabs"], "total": after_stop, "onDemand": True}}
+        self.assertEqual([problem.split(":")[0] for problem in tool_schema_size.code_first_over_budget(later)],
+                         ["code-first after a stop", "code-first extra"])
+        # 8,655 characters of definitions before #691, 6,019 before #698 merged the recovery tools,
+        # 5,433 before #698 listed browser_recover on demand, and 3,918 at session start (5,433 after a
+        # stop) before #698 moved screenshots and tab management into scripts.
+        self.assertLess(total, 3_918)
+        self.assertLess(after_stop, 5_433)
+
     def test_instructions_within_budget(self):
         sizes = tool_schema_size.measure_instructions()
-        self.assertEqual(set(sizes), {"legacy"})
+        self.assertEqual(set(sizes), {"legacy", "code-first"})
         self.assertEqual(tool_schema_size.instructions_over_budget(sizes), [],
                          "The server instructions grew past their budget (#386); they are resent with every model "
                          "request. Trim them, or raise INSTRUCTIONS_BUDGETS in scripts/tool_schema_size.py "
@@ -74,8 +114,11 @@ class ToolSchemaSizeTests(unittest.TestCase):
     def test_instructions_budget_catches_growth(self):
         budgets = tool_schema_size.INSTRUCTIONS_BUDGETS
         self.assertEqual(tool_schema_size.instructions_over_budget(budgets), [])
-        self.assertEqual(tool_schema_size.instructions_over_budget({**budgets, "legacy": budgets["legacy"] + 1}),
-                         [f"instructions (legacy): {budgets['legacy'] + 1} > budget {budgets['legacy']}"])
+        for mode in ("legacy", "code-first"):
+            self.assertEqual(tool_schema_size.instructions_over_budget({**budgets, mode: budgets[mode] + 1}),
+                             [f"instructions ({mode}): {budgets[mode] + 1} > budget {budgets[mode]}"])
+        # 843 characters of code-first instructions before #691, 627 before #698.
+        self.assertLess(budgets["code-first"], 627)
 
 
 if __name__ == "__main__":

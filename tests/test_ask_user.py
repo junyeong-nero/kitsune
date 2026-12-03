@@ -2,7 +2,8 @@
 elicitation, else by returning needs_user at once; Kitsune's own needs_user hints (sign_in, human_check,
 trusted_input) hold nothing, and browser_resume waits for one the agent asked about to go away.
 
-Uses the in-process MCP sessions and bridge of test_elicitation_approval.
+Uses the in-process MCP sessions and bridge of test_elicitation_approval, on the default code-first
+surface: both tools are called as browser_recover's ask and resume actions (#698).
 """
 import asyncio
 import json
@@ -56,12 +57,13 @@ class AskUserTestCase(ElicitationTestCase):
             self.addCleanup(patcher.stop)
 
     def ask(self, answer_with=None, client=None, **arguments):
-        return self.call("browser_ask_user", {"reason": "other", "message": "Which seat do you want?", **arguments},
+        return self.call("browser_recover", {"action": "ask", "reason": "other",
+                                             "message": "Which seat do you want?", **arguments},
                          answer_with, client=client)
 
     def resume(self, payload, answer_with=None, **arguments):
-        return self.call("browser_resume", {"call": payload["call"], "resume_token": payload["resume_token"],
-                                            **arguments}, answer_with)
+        return self.call("browser_recover", {"action": "resume", "call": payload["call"],
+                                             "resume_token": payload["resume_token"], **arguments}, answer_with)
 
     def asked(self):
         return [entry for entry in bridge._audit_log if entry["action"] == "askUser"]
@@ -171,8 +173,8 @@ class ElicitationTests(AskUserTestCase):
         self.assertEqual((payload["code"], payload["state"]["decision"]), ("needs_user", "cancelled"))
         self.assertEqual(payload["hint"], f'{server.REQUEST_HINTS["cancelled"]} {server.RESUME_HINTS["ask"]}')
         result, unasked = self.resume(payload, answer("Done"), wait=0)
-        self.assertEqual((unasked["code"], unasked["hint"].split(" browser_resume(")[0]),
-                         ("needs_user", server.UNASKED_REQUEST_HINT))
+        self.assertEqual((unasked["code"], unasked["hint"]),
+                         ("needs_user", f'{server.UNASKED_REQUEST_HINT} {server.RESUME_HINTS["ask"]}'))
         self.assertEqual(self.prompts, [])
         result, done = self.resume(unasked, answer("Done"))
         self.assertEqual((done["answer"], done["via"], done["reason"]), ("done", "elicitation", "sign_in"))
@@ -196,8 +198,11 @@ class NeedsUserHintTests(AskUserTestCase):
         result, payload = self.call("browser_snapshot", {})
         self.assertFalse(result.isError)
         self.assertEqual(payload["needs_user"], {"reason": "sign_in", "message": "Sign in on this page.",
-                                                 "evidence": {"field": "password"}, "hint": bridge.NEEDS_USER_HINT})
-        self.assertIn("browser_ask_user", bridge.NEEDS_USER_HINT)
+                                                 "evidence": {"field": "password"},
+                                                 "hint": server._surface_hint(bridge.NEEDS_USER_HINT)})
+        self.assertIn("browser_ask_user(reason, message)", bridge.NEEDS_USER_HINT)
+        # #698: the bridge words it for the legacy tool; the code-first server names its own call.
+        self.assertIn('browser_recover(action="ask", reason, message)', payload["needs_user"]["hint"])
 
     def test_messages_by_reason_and_evidence(self):
         for hint, message in (

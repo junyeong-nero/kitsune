@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from kitsune import script_runner, script_worker
+from kitsune import playwright_tools, script_runner, script_worker, tools
 
 
 def _exited(pid):
@@ -75,7 +75,30 @@ class ScriptWorkerStartTests(unittest.TestCase):
         self.assertEqual(loaded & {"kitsune.bridge_client", "kitsune.version", "httpx"}, set())
 
 
+class TabClient(Client):
+    """Replies with the text of the tab the request names, after a short delay."""
+
+    def request(self, method, route, **kwargs):
+        self.calls.append((method, route, kwargs))
+        time.sleep(0.005)
+        return {"text": str(kwargs["json"]["tabId"])}
+
+
 class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_threads_each_read_their_own_reply(self):
+        # #634: calls from a script's threads share one frame stream; each must get its own reply.
+        code = ("import threading\nwrong = []\n"
+                "def work(i):\n"
+                "    for _ in range(5):\n"
+                "        text = browser.tab(i).text()\n"
+                "        if text != str(i): wrong.append((i, text))\n"
+                "threads = [threading.Thread(target=work, args=(i,)) for i in range(1, 9)]\n"
+                "[t.start() for t in threads]; [t.join() for t in threads]\n"
+                "result = wrong")
+        result = await script_runner.run_python(code, TabClient())
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["result"], [])
+
     async def test_print_and_selected_structured_results(self):
         result = await script_runner.run_python("print('hello'); result = {'values': [n * 2 for n in range(3)]}", Client())
         self.assertTrue(result["ok"], result)
@@ -92,7 +115,7 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private intermediate", json.dumps(result))
         self.assertEqual([(method, route) for method, route, _ in client.calls],
                          [("GET", "/api/tabs"), ("POST", "/api/page-text")])
-        self.assertEqual(client.calls[1][2]["json"], {"tabId": 7})
+        self.assertEqual(client.calls[1][2]["json"], {"full": True, "tabId": 7})
         self.assertEqual([entry["status"] for entry in result["operations"]], ["ok", "ok"])
 
     async def test_selected_tab_uses_the_same_browser_without_an_extra_request(self):
@@ -130,6 +153,95 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["code"], "script_error")
                 self.assertIn(expected, result["output"])
                 self.assertFalse(result["retryable"])
+                self.assertEqual(result["operations"], [])
+                self.assertEqual(result["hint"], "No browser operation ran. Fix the script and run it again.")
+
+    async def test_name_error_hint_says_variables_do_not_carry_over(self):
+        # #668: a name from an earlier script got the hint that earlier operations may have taken effect.
+        variables = ("Variables do not carry over between scripts. Get a tab again with browser.tab(id), "
+                     "and define values again.")
+        result = await script_runner.run_python("print(t3.id)", Client())
+        self.assertEqual(result["code"], "script_error")
+        self.assertIn("NameError: name 't3' is not defined", result["output"])
+        self.assertEqual(result["operations"], [])
+        self.assertEqual(result["hint"], variables)
+        client = Client()
+        result = await script_runner.run_python("tab.fill('#draft', 'keep')\nt2.close()", client, tab_id=7)
+        self.assertEqual(result["code"], "script_error")
+        self.assertEqual([entry["status"] for entry in result["operations"]], ["ok"])
+        self.assertTrue(result["hint"].startswith(variables + " Earlier operations may have taken effect."))
+        self.assertIn("do not replay the whole script", result["hint"])
+        # A function's own local read before assignment is not a variable of an earlier script.
+        result = await script_runner.run_python("def f():\n    x += 1\nf()", Client())
+        self.assertIn("UnboundLocalError", result["output"])
+        self.assertNotIn("carry over", result["hint"])
+
+    async def test_a_script_error_after_reads_and_navigations_only_says_nothing_was_written(self):
+        # #680: wap-140 waited for text and read the page, then used a name from an earlier script.
+        variables = ("Variables do not carry over between scripts. Get a tab again with browser.tab(id), "
+                     "and define values again.")
+        nothing = "Nothing was written: every operation was a read or a navigation. Fix the script and run it again."
+        client = Client({"/api/page-text": {"text": "3 results"}})
+        code = "tab.wait_for(text='results'); print(len(tab.text())); print(u)"
+        result = await script_runner.run_python(code, client, tab_id=7)
+        self.assertIn("NameError: name 'u' is not defined", result["output"])
+        self.assertEqual([entry["route"] for entry in result["operations"]], ["/api/wait-for-text", "/api/page-text"])
+        self.assertEqual(result["hint"], f"{variables} {nothing}")
+        # Any other script error after reads and a navigation has nothing to inspect either.
+        code = "tab.navigate('https://example.com'); tab.snapshot(); 1 / 0"
+        result = await script_runner.run_python(code, Client({"/api/snapshot": {"snapshot": ""}}), tab_id=7)
+        self.assertIn("ZeroDivisionError", result["output"])
+        self.assertEqual(result["hint"], nothing)
+        # After a write, the page is still to be inspected.
+        result = await script_runner.run_python("tab.click('#save'); 1 / 0", Client(), tab_id=7)
+        self.assertIn("Earlier operations may have taken effect", result["hint"])
+        self.assertNotIn("Nothing was written", result["hint"])
+
+    async def test_a_stale_ref_says_which_refs_outlive_a_new_document_in_the_scripts_terms(self):
+        # #691: the description no longer explains it; the extension's hint names browser_snapshot
+        # and browser_tabs, which a script does not have.
+        other = {"error": "stale ref, call browser_snapshot again", "code": "stale_ref", "retryable": True,
+                 "hint": "The ref belongs to another document: the tab navigated or a different tab is targeted. "
+                         "Take a new browser_snapshot of the intended tab (select it with browser_tabs, or pass tab_id).",
+                 "state": {"reason": "other_document", "ref": "e3"}}
+        removed = {**other, "hint": "The element was removed from the page; take a new browser_snapshot and use "
+                                    "its refs.", "state": {"reason": "element_removed", "ref": "e3"}}
+        result = await script_runner.run_python("tab.click('e3')", Client({"/api/click": other}), tab_id=7)
+        hint = result["failed_operation"]["hint"]
+        self.assertEqual(hint, script_runner.OTHER_DOCUMENT_REF_HINT)
+        for guidance in ("Refs die when an action loads a new document", "a link's ref is followed",
+                         "a field's to the same field back at the same URL", "Use a selector",
+                         "r['snapshot']", "tab.snapshot()"):
+            self.assertIn(guidance, hint)
+        self.assertNotIn("browser_", hint)
+        result = await script_runner.run_python("tab.click('e3')", Client({"/api/click": removed}), tab_id=7)
+        self.assertEqual(result["failed_operation"]["hint"],
+                         "The element was removed from the page; take a new tab.snapshot() and use its refs.")
+        # A read delivers it to the script as its exception, with the same hint.
+        code = ("try:\n    tab.snapshot('e3')\nexcept KitsuneError as error:\n"
+                "    result = error.hint")
+        result = await script_runner.run_python(code, Client({"/api/snapshot": other}), tab_id=7)
+        self.assertEqual(result["result"], script_runner.OTHER_DOCUMENT_REF_HINT)
+
+    async def test_a_direct_navigate_left_rendering_warns_at_the_scripts_first_read_of_its_tab(self):
+        # #682: the rendering state of a direct browser_tabs new or browser_navigate reaches the script.
+        loading = {"text": "Loading...", "rendering": True, "placeholder": "Loading..."}
+        client = Client({"/api/page-text": loading})
+        result = await script_runner.run_python("tab.text(); tab.text()", client, tab_id=7, rendering_tabs=[7])
+        self.assertEqual(result["output"].count("UserWarning: The page still shows 'Loading...'"), 1, result)
+        self.assertEqual([call[2]["json"].get("renderingCheck") for call in client.calls], [True, None])
+        client = Client({"/api/page-text": loading})
+        result = await script_runner.run_python("tab.wait_for(text_gone='Loading...'); tab.text()", client,
+                                                tab_id=7, rendering_tabs=[7])
+        self.assertEqual(result["output"], "", result)
+        result = await script_runner.run_python("tab.text()", Client({"/api/page-text": loading}), tab_id=7)
+        self.assertEqual(result["output"], "", "no direct call left it rendering")
+        # The tabs are handed over when a script starts, not to one refused before it ran.
+        tabs = {7}
+        refused = await script_runner.run_python(" ", Client(), tab_id=7, rendering_tabs=tabs)
+        self.assertEqual((refused["code"], tabs), ("invalid_argument", {7}))
+        await script_runner.run_python("pass", Client(), tab_id=7, rendering_tabs=tabs)
+        self.assertEqual(tabs, set())
 
     async def test_direct_tool_keywords_explain_the_python_contract_without_replaying_writes(self):
         cases = [("tab.find(regex='.')", "Tab.find", "description", "query"),
@@ -424,7 +536,9 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 result = await script_runner.run_python("browser.tab(7).click('e334')", client)
                 self.assertEqual(result["code"], "script_operation_failed")
                 self.assertEqual(len(client.calls), 1)
-                self.assertEqual(result["failed_operation"], _stale("e334", same))
+                # Only the hint is the script's own (#691).
+                self.assertEqual(result["failed_operation"],
+                                 {**_stale("e334", same), "hint": script_runner.OTHER_DOCUMENT_REF_HINT})
                 self.assertEqual(result["operations"], [{"route": "/api/click", "status": "failed", "tab_id": 7}])
 
     async def test_followed_request_is_checked_like_any_other_and_never_followed_twice(self):
@@ -452,7 +566,8 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 result = await script_runner.run_python(code, client)
                 self.assertEqual(result["code"], "script_operation_failed")
                 self.assertEqual(len(client.calls), 1)
-                self.assertEqual(result["failed_operation"], _stale("e334", "e373"))
+                self.assertEqual(result["failed_operation"],
+                                 {**_stale("e334", "e373"), "hint": script_runner.OTHER_DOCUMENT_REF_HINT})
                 self.assertNotIn("remapped", result["operations"][0])
 
     async def test_ambiguous_target_hint_names_the_python_argument(self):
@@ -469,6 +584,72 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["failed_operation"]["code"], "ambiguous_target")
         self.assertIn("first=True acts on the first match.", result["failed_operation"]["hint"])
         self.assertNotIn("first: true", json.dumps(result))
+
+    async def test_failure_hints_name_the_tabs_methods_not_the_direct_tools(self):
+        # #685: wap-069's not_found named browser_snapshot and browser_wait_for, which the code-first
+        # surface does not publish, in failed_operation and in a KitsuneError caught by the script.
+        content = Path(__file__).parent.parent.joinpath("extension/content/content.js").read_text(encoding="utf-8")
+        missing = ("No element matches; take a new browser_snapshot, or browser_wait_for the element if the page "
+                   "is still updating.")
+        self.assertIn(missing, content, "the extension's not_found hint is the text the script host rewrites")
+        not_found = {"error": "Element not found", "code": "not_found", "retryable": True, "hint": missing}
+        scripted = "No element matches; take a new tab.snapshot(), or tab.wait_for(target=...) if the page is still updating."
+        result = await script_runner.run_python("tab.click('#book')", Client({"/api/click": not_found}), tab_id=7)
+        self.assertEqual(result["code"], "script_operation_failed")
+        self.assertEqual(result["failed_operation"]["hint"], scripted)
+        code = ("try:\n    tab.snapshot('#book')\nexcept KitsuneError as error:\n"
+                "    result = [error.code, error.hint, str(error)]")
+        result = await script_runner.run_python(code, Client({"/api/snapshot": not_found}), tab_id=7)
+        self.assertEqual(result["result"][:2], ["not_found", scripted])
+        self.assertNotIn("browser_", result["result"][2])
+        # The bridge's timeouts and the extension's ambiguous_target and navigating hints too.
+        tab_target = ("Use browser_tabs action=list, then action=select with an index from that list; then call "
+                      "browser_snapshot. Do not guess an index from this target. Python browser.tab(id) instead "
+                      "takes an actual ID from browser.tabs().")
+        self.assertIn(tab_target, content.replace("' +\n      '", ""))
+        cases = [("tab.wait_for(text='Booked', timeout=100)", "/api/wait-for-text",
+                  {"ok": False, "error": "Timed out after 100ms", "code": "timeout", "retryable": True,
+                   "hint": "The condition did not hold in time. Take a browser_snapshot to see what the page shows; "
+                           "wait again only for something the page is still loading."},
+                  "The condition did not hold in time. Take a tab.snapshot() to see what the page shows; "
+                  "wait again only for something the page is still loading."),
+                 ("tab.click('#book')", "/api/click",
+                  {"error": "Command timed out after 15s", "code": "timeout", "retryable": False,
+                   "hint": "No reply arrived in time, so the command's effect is unknown; check the page "
+                           "with browser_snapshot before repeating it."},
+                  "No reply arrived in time, so the command's effect is unknown; check the page "
+                  "with tab.snapshot() before repeating it."),
+                 ("tab.click('button')", "/api/click",
+                  {"error": "2 elements match the selector; nothing was dispatched", "code": "ambiguous_target",
+                   "retryable": False, "hint": "Act on one element: pass its ref from state.candidates or a new "
+                                              "browser_snapshot, or a more specific selector. first: true acts on the first match."},
+                  "Act on one element: pass its ref from state.candidates or a new tab.snapshot(), or a more "
+                  "specific selector. first=True acts on the first match."),
+                 ("tab.text()", "/api/page-text",
+                  {"error": "The tab is loading", "code": "navigating", "retryable": True,
+                   "hint": "The tab is loading a new document; wait for it with browser_wait_for, then take a new "
+                           "browser_snapshot."},
+                  "The tab is loading a new document; wait for it with tab.wait_for, then take a new tab.snapshot()."),
+                 # The bridge names the tab the action opened: a script reads it with browser.tab(id).
+                 ("tab.click('#book')", "/api/click",
+                  {"ok": False, "error": "Expected outcome not observed within 30ms", "code": "outcome_not_observed",
+                   "retryable": False, "opened_tabs": [{"tabId": 4, "url": "http://127.0.0.1:8000/ok2"}],
+                   "hint": "The command was dispatched and opened tab 4, where the outcome may have happened; "
+                           "inspect it with browser_snapshot tab_id=4 instead of repeating the action."},
+                  "The command was dispatched and opened tab 4, where the outcome may have happened; "
+                  "inspect it with browser.tab(4).snapshot() instead of repeating the action."),
+                 ("tab.click('tab 3')", "/api/click",
+                  {"error": "Unsupported selector: tab 3", "code": "unsupported_selector", "retryable": False,
+                   "hint": tab_target},
+                  "Use browser.tab(id).snapshot() with an ID from browser.tabs(); do not guess one from this target.")]
+        for call, route, failure, hint in cases:
+            with self.subTest(code=failure["code"], call=call):
+                result = await script_runner.run_python(call, Client({route: failure}), tab_id=7)
+                self.assertEqual(result["failed_operation"]["hint"], hint)
+        # A failure without a hint gets none.
+        result = await script_runner.run_python("tab.click('#book')", Client({"/api/click": {
+            "error": "No element matches: #book"}}), tab_id=7)
+        self.assertEqual(result["failed_operation"], {"error": "No element matches: #book"})
 
     async def test_script_cannot_supply_an_approval_token_through_the_provided_api(self):
         client = Client()
@@ -628,7 +809,7 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ValueError: boom", failed["error"])
         self.assertIs(failed["truncated"], True)
         self.assertEqual(failed["output"], "x" * 16000)
-        self.assertIn("do not replay", failed["hint"])
+        self.assertIn("No browser operation ran", failed["hint"], "#668: nothing was sent, nothing to replay")
         client = Client({"/api/click": {"error": "No element", "code": "not_found"}})
         stopped = await script_runner.run_python("print('x' * 20000)\ntab.click('#gone')", client, tab_id=7)
         self.assertEqual(stopped["code"], "script_operation_failed")
@@ -900,6 +1081,24 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result["code"], result["output"]), ("script_timeout", "True 0.0\n"), result)
         self.assertIn("Nothing was written", result["hint"])
 
+    async def test_a_parallel_read_loop_at_the_deadline_is_told_to_print_as_it_goes(self):
+        # #669: wap-247 read pages through browser.parallel, printed at the end and got the general hint.
+        client = Client({"/api/batch": {"results": [[[{"ok": True}, {"text": "p"}]]], "status": "ok"}})
+        result = await script_runner.run_python(
+            "rows = []\nwhile True:\n    r = browser.parallel([[{'action': 'navigate', 'url': '/p', 'tabId': 7},\n"
+            "                           {'action': 'text', 'tabId': 7}]])\n"
+            "    rows.append(r['results'][0][1]['text']); time.sleep(0.2)", client, timeout=0.5, tab_id=7)
+        self.assertEqual(result["code"], "script_timeout", result)
+        self.assertIn("print or set result as you go", result["hint"])
+        self.assertIn("do not replay the whole script", result["hint"])
+        self.assertNotIn("Nothing was written", result["hint"], "a batch step may have written")
+
+        mixed = await script_runner.run_python(
+            "tab.click('#a')\nwhile True:\n    browser.parallel([[{'action': 'text', 'tabId': 7}]]); time.sleep(0.2)",
+            client, timeout=0.5, tab_id=7)
+        self.assertEqual(mixed["code"], "script_timeout", mixed)
+        self.assertNotIn("as you go", mixed["hint"], "a direct write keeps the general hint")
+
     async def test_a_limit_after_a_write_keeps_the_replay_warning(self):
         with patch.object(script_runner, "OPERATION_LIMIT", 1):
             result = await script_runner.run_python("tab.click('#a')\ntab.click('#b')", Client(), tab_id=7)
@@ -953,6 +1152,36 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await script_runner.run_python(code, Client(), timeout=timeout))["code"],
                                      "invalid_argument")
         spawn.assert_not_called()
+
+
+class DirectRenderingTests(unittest.TestCase):
+    """#682: the MCP host notes which tabs a direct navigate or new tab left rendering."""
+
+    def setUp(self):
+        tools.rendering_tabs.clear()
+        self.addCleanup(tools.rendering_tabs.clear)
+
+    def test_navigate_and_new_tab_note_it_and_a_direct_wait_drops_it(self):
+        rendering = {"ok": True, "rendering": True, "placeholder": "Loading..."}
+        with patch.object(tools, "_post", return_value=rendering):
+            tools.browser_navigate("https://a.test/", tab_id=7)
+        self.assertEqual(tools.rendering_tabs, {7})
+        with patch.object(tools, "_post", return_value={"ok": True}):
+            tools.browser_navigate("https://a.test/", tab_id=7)
+        self.assertEqual(tools.rendering_tabs, set(), "a rendered page drops it")
+        with patch.object(tools, "_post", return_value={**rendering, "tabId": 9}), \
+             patch.object(tools, "_get", return_value={"tabs": []}), \
+             patch.object(playwright_tools, "_current_tab", None):
+            playwright_tools.browser_tabs("new", url="https://a.test/")
+            self.assertEqual(tools.rendering_tabs, {9})
+            tools.rendering_tabs.clear()
+            tools.browser_tabs("new", url="https://b.test/", wait=True)
+        self.assertEqual(tools.rendering_tabs, {9})
+        with patch.object(tools, "_post", return_value={"ok": True}):
+            tools.browser_wait_for(time=0, tab_id=9)
+            self.assertEqual(tools.rendering_tabs, {9}, "a sleep is not a wait for the page")
+            tools.browser_wait_for(content=True, tab_id=9)
+        self.assertEqual(tools.rendering_tabs, set())
 
 
 if __name__ == "__main__":

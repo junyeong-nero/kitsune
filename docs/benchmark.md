@@ -8,14 +8,23 @@ booking the cheapest weekend trip, registering for a course that fits a schedule
 Two agents, Claude Code (`claude-opus-5-5`) and Codex (`gpt-6.1-sol`), one attempt per task: 208 attempts with a
 600 s budget each. An attempt passes only with a full score from the task's backend-state and answer checks.
 
-![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 283k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 14.0 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)
+Kitsune's Claude Code row is v0.8.3: its 26 attempts were run again alone on 2026-11-25, on the same model, tasks,
+sites and grading, with an API key instead of a subscription. The other seven rows are from 2026-11-20, when Kitsune
+itself measured 13/26, 283k input and 14.0 tool calls per attempt under Claude Code. Kitsune's Codex row is that
+earlier build. The v0.8.3 run used commit `0a8ada9`; the release adds only the `kitsune setup` command on top, with
+no change to the server, tools or extension.
+
+![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 201k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 12.1 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)
 
 | Arm | Passed (Claude / Codex) | Mean score | Tool calls / attempt | Input / attempt, incl. cache | Median s |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **Kitsune** | 13/26 / 12/26 | 0.63 / 0.57 | 14.0 / 15.8 | **283k / 414k** | **59.9** / 70.3 |
+| **Kitsune** | 13/26 / 12/26 | 0.64 / 0.57 | **12.1** / 15.8 | **201k / 414k** | 45.5† / 70.3 |
 | Playwright MCP | 13/26 / 12/26 | 0.64 / 0.57 | 29.8 / 35.1 | 660k / 809k | **59.9** / 64.0 |
 | Aside (CLI REPL) | 12/26 / 12/26 | 0.61 / 0.57 | 16.1 / **15.6** | 463k / 512k | 67.7 / **58.6** |
-| EgoLite (CLI) | 12/26 / 12/26 | 0.61 / 0.59 | **12.8** / 17.5 | 360k / 622k | 63.9 / 68.5 |
+| EgoLite (CLI) | 12/26 / 12/26 | 0.61 / 0.59 | 12.8 / 17.5 | 360k / 622k | 63.9 / 68.5 |
+
+† Measured on another day and with API-key billing, so this time is not compared with the other arms'. On
+2026-11-20 Kitsune's median was 59.9 s.
 
 By split: of the 19 test tasks, Kitsune and Playwright MCP passed 7 under Claude Code and Aside and EgoLite 6; every
 arm passed 6 under Codex. Every arm passed 6 of the 7 dev tasks under both agents.
@@ -25,7 +34,7 @@ ratios of those totals to Playwright MCP's, not reductions:
 
 | Arm | Input, incl. cache (Claude / Codex) | vs Playwright MCP | Tool calls (Claude / Codex) |
 | --- | ---: | ---: | ---: |
-| **Kitsune** | **1.08M / 2.76M** | 39% / 87% | **91** / 135 |
+| **Kitsune** | **1.10M / 2.76M** | 40% / 87% | **90** / 135 |
 | Aside (CLI REPL) | 2.76M / 3.13M | 99% / 98% | 140 / **128** |
 | EgoLite (CLI) | 2.14M / 3.74M | 77% / 117% | 94 / 133 |
 | Playwright MCP | 2.78M / 3.19M | 100% / 100% | 201 / 258 |
@@ -34,12 +43,13 @@ ratios of those totals to Playwright MCP's, not reductions:
   Playwright MCP passed one more: its answer check needs the flight number, which their answers included and the
   Aside and EgoLite answers left out.
 - **Input:** Kitsune used the least under both agents, but by how much depends on the agent and on which attempts
-  count. Per attempt it used 43% of Playwright MCP's input under Claude Code and 51% under Codex. On the tasks every
-  arm passed, where a short failed attempt cannot look cheap, it used 39% and 87%.
-- **Tool calls:** about half of Playwright MCP's under both agents. Per attempt Kitsune did not make the fewest:
-  EgoLite did under Claude Code and Aside under Codex.
+  count. Per attempt it used 31% of Playwright MCP's input under Claude Code and 51% under Codex. On the tasks every
+  arm passed, where a short failed attempt cannot look cheap, it used 40% and 87%. From the 2026-11-20 build to
+  v0.8.3, Kitsune's input under Claude Code fell on the tasks it failed and stayed the same on the tasks it passed.
+- **Tool calls:** about half of Playwright MCP's under both agents. Per attempt Kitsune made the fewest under Claude
+  Code and Aside under Codex.
 - **Time:** no consistent difference. Under Codex, Kitsune had the highest median.
-- **Kitsune's problems:** navigation to image-heavy pages timed out 7 times under Claude Code and 3 times under
+- **Kitsune's problems on 2026-11-20:** navigation to image-heavy pages timed out 7 times under Claude Code and 3 times under
   Codex, which stopped the script that made it ([#561](https://github.com/junyeong-nero/kitsune/issues/561)). Under
   Codex, 9 scripts ran into the 16 KB output limit. In one Claude Code task the agent asked which posts to save
   instead of saving them.
@@ -47,6 +57,8 @@ ratios of those totals to Playwright MCP's, not reductions:
 Limits:
 
 - One attempt per task and agent; a one-task difference is within noise.
+- Kitsune's Claude Code row is from a later day and build than the rows it is compared with, and was billed through
+  an API key, not a subscription. The model, tasks, sites and grading are the same.
 - Grading has no LLM judge or UI evidence, so a rubric the backend check cannot prove fails. It is stricter than the
   paper's grading, and these scores are not comparable to its 62.3%. Of the tasks no arm passed, the failing rubric
   fell through to that judge in 11 of 13 under Claude Code and 12 of 14 under Codex.
@@ -59,7 +71,105 @@ Limits:
 
 Source: the [kitsune-benchmark report](https://github.com/junyeong-nero/kitsune-benchmark/blob/b9e1fa8/docs/results/2026-11-20-webarena-pro-four-way.md)
 and its [per-attempt CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/b9e1fa8/docs/results/2026-11-20-webarena-pro-four-way.csv),
-which has every attempt's status, score, time, tool calls, tool errors and token counts.
+which has every attempt's status, score, time, tool calls, tool errors and token counts. Kitsune's Claude Code row:
+the [v0.8.3 check](https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.md)
+and its [CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.csv).
+
+## Navigate throughput on one tab and on four (2026-12-01)
+
+In `wap-247` each TravelMap `navigate` in a script took about 3 s, and four `threading.Thread`s on
+four tabs were no faster than one tab
+([#634](https://github.com/junyeong-nero/kitsune/issues/634)). This measures where that time goes.
+
+**Method.** [`scripts/navigate_throughput.py`](https://github.com/junyeong-nero/kitsune/blob/main/scripts/navigate_throughput.py)
+starts the real-browser harness (headless Zen 1.25b on a temporary profile, its own bridge and
+ports) and times the same navigations as a plain HTTP client (`urllib`), as direct
+`/api/navigate` requests and as `browser_run_python` scripts, on one tab and on four, while it
+samples `/api/scheduler` and reads the bridge audit log. Two sites:
+
+- A local threaded fixture whose document answers after 0, 300 or 2000 ms and renders its content
+  client-side (a `fetch`, then a 50 ms timer), like a small SPA.
+- TravelMap from `webarena-pro` (commit as checked out locally), run with uvicorn on the same host,
+  12 `/?city=…` pages. Each page is about 300 KB with 63 full-size images from Airbnb's CDN.
+
+The tables are from main `059a16c` on an Apple-silicon Mac that other test runs shared, so
+single numbers vary; the fixture rows repeated within a few percent across two runs.
+
+```bash
+KITSUNE_E2E_BROWSER=/Applications/Zen.app/Contents/MacOS/zen uv run python scripts/navigate_throughput.py \
+    --pages 12 [--url URL ...] [--playwright-module DIR]
+```
+
+Fixture, 12 navigations, total seconds:
+
+| Case | 0 ms | 300 ms | 2000 ms |
+| --- | ---: | ---: | ---: |
+| HTTP client, one at a time | 0.03 | 3.70 | 24.11 |
+| HTTP client, 4 at a time | 0.01 | 0.92 | 6.04 |
+| `/api/navigate`, 1 tab | 1.10 | 4.69 | 25.14 |
+| `/api/navigate`, 4 tabs from 4 threads | 0.30 | 1.20 | 6.30 |
+| Script, loop on 1 tab | 0.59 | 4.61 | 25.02 |
+| Script, 4 tabs with `threading.Thread` | 0.65 | 4.66 | 25.05 |
+| Script, `browser.parallel` on 4 tabs | 0.19 | 1.18 | 6.28 |
+
+An earlier run of 24 navigations had the same shape (2000 ms: 51.1 s with threads, 13.2 s with
+`browser.parallel`), and Playwright's Firefox took 51.0 s on one page and 12.3 s on four.
+
+TravelMap, 12 navigations:
+
+| Case | Total s | s per page |
+| --- | ---: | ---: |
+| HTTP client, one at a time | 6.4 | 0.53 |
+| HTTP client, 4 at a time | 10.5 | 0.88 |
+| Script, loop on 1 tab | 23.8 | 1.98 |
+| Script, 4 tabs with `threading.Thread` | 24.3 | 2.03 |
+| Script, `browser.parallel` on 4 tabs | 24.0 | 2.00 |
+
+The HTTP rows were measured after that run, on a less busy host; at the start of the run the HTTP
+client had taken 4.3 s per page.
+
+One navigation on one tab, medians in ms. The page's timings are its Navigation Timing from the
+navigation's start; "navigate" is the call as the caller sees it:
+
+| Page | First byte | DOMContentLoaded | Load event | Navigate | Without the snapshot |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixture, 0 ms | 1 | 32 | 33 | 43 | 38 |
+| Fixture, 300 ms | 312 | 356 | 360 | 389 | 372 |
+| Fixture, 2000 ms | 2013 | 2059 | 2062 | 2087 | 2079 |
+| TravelMap | 570–590 | 630–640 | not yet, 17 of 20 | 2170–2290 | 1630–1640 |
+
+The bridge audit's time for each navigation was within 3 ms of the caller's.
+
+**Results.**
+
+- **Across tabs, only a script's threads are serialized.** Four direct `/api/navigate` requests on
+  four tabs ran together: `/api/scheduler` showed 4 tab scopes active at once and none queued, and
+  4 tabs took a quarter of the time of 1. In `browser_run_python` a script's browser calls run one
+  at a time (#647): with four threads each navigate call took about four times its bridge time
+  (8355 ms in the script, 2084 ms in the bridge at 2000 ms), and the navigations' summed bridge time
+  equalled the run's total. `browser.parallel` on four tabs ran as fast as direct requests.
+- **On TravelMap, the site is the bottleneck.** Its home page loads all 10,300 listings and filters
+  them in Python on every request, so concurrent requests share one interpreter and answer no
+  sooner: four at a time took longer than one at a time. `browser.parallel` on four tabs was no
+  faster than one tab there, while it was four times as fast on the fixture.
+- **Background tabs load at full speed, but their page timers are slowed.** Agent tabs are hidden
+  (`visibilityState` `hidden`); there a navigate ended 10–30 ms after the load event, and four of
+  them loaded in a quarter of one tab's time. The fixture's 50 ms render
+  timer fired 1000 ms after the load event in a hidden tab and 52 ms after it in the active tab
+  (Firefox's minimum timer delay in background tabs). A client-rendered page can thus need about a
+  second more before `tab.wait_for(text=...)` or `content=True` holds.
+- **Kitsune's fixed cost per navigate is 10–30 ms after the load event** on the fixture, of which
+  5–17 ms is the post-navigate snapshot. Over the HTTP client's time for the same document a
+  navigate adds 40–80 ms, which includes the browser parsing the page and running its script.
+- **What a script may not need: on TravelMap a navigate took 1.6 s more than the first byte.** The
+  page's load event waits for 63 large images; navigate stops waiting about 500 ms after the page's
+  DOM is parsed, with `load_pending` (#601), which with its 200 ms polling ended about 1 s after
+  DOMContentLoaded. The post-navigate snapshot of the 300 KB page took another 0.55–0.65 s. A
+  script that reads the page with `tab.text()` or `tab.query()` uses neither.
+
+Not reproduced: the Codespace and its SSH port forward, where the original ~3 s per page came
+from. The local TravelMap answered in 0.5 s per page and a navigate took about 2 s; a slower host
+would add to the server's part of that, not to Kitsune's.
 
 ## Earlier results
 

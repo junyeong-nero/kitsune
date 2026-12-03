@@ -124,8 +124,8 @@ def _tabless_step_write(step) -> str | None:
 def _no_current_tab_hint(name: str) -> str:
     """How the agent gets a tab for name without a current tab, with the tools it is published with (#448).
 
-    Kitsune's own tools take tab_id. The core tools' schemas, Playwright MCP's, list none: they act on
-    the current tab only.
+    Kitsune's own tools take tab_id. The schemas of the core tools that write, Playwright MCP's, list none:
+    they act on the current tab only.
     """
     if name in playwright_tools.SCHEMAS:
         return (f"Nothing was dispatched. {name} acts on the current tab: open a tab of your own with "
@@ -193,7 +193,7 @@ def _offering_own_tabs(refusal: dict) -> dict:
     failed lookup leaves the refusal as it was. It asks only a bridge that already runs: one it
     would start knows no tab's owner yet.
 
-    A core tool takes no tab_id, so its hint names tabs by their browser_tabs index, and also the
+    A core tool that writes publishes no tab_id, so its hint names tabs by their browser_tabs index, and also the
     tab the user is viewing when exactly one tab is active (#448): its refs came from a snapshot of
     that tab, which is read-only unless this client may write it.
     """
@@ -300,6 +300,21 @@ def _on_current_tab(function):
 
 # The bridge connection every tool sends through; the MCP server sets it to its own client.
 client: BridgeClient | None = None
+
+# #682: the tabs whose last direct navigate or new tab left the page looking like it is still
+# rendering. The MCP server hands them to the next browser_run_python script, whose first read of
+# one warns as after its own tab.navigate; a direct wait on the tab drops it.
+rendering_tabs: set[int] = set()
+
+
+def _noted_rendering(tab_id, result):
+    """result, after noting in rendering_tabs whether it left tab_id's page rendering (#682)."""
+    if type(tab_id) is int and isinstance(result, dict):
+        if result.get("rendering"):
+            rendering_tabs.add(tab_id)
+        else:
+            rendering_tabs.discard(tab_id)
+    return result
 
 
 def _get(endpoint: str) -> dict:
@@ -482,8 +497,8 @@ def browser_tabs(
             return _post("/api/new-tab", body)
         if timeout <= 0:
             return {"error": "timeout must be positive"}
-        return _post("/api/new-tab", {**body, "wait": True, "timeout": timeout},
-                     timeout=timeout / 1000 + 10)
+        result = _post("/api/new-tab", {**body, "wait": True, "timeout": timeout}, timeout=timeout / 1000 + 10)
+        return _noted_rendering(result.get("tabId"), result)
     if action in {"close", "select"}:
         if tab_id is None:
             return {"error": f"tab_id is required for action={action}"}
@@ -608,8 +623,9 @@ def browser_navigate(
     body = {"url": url}
     if raw:
         body["raw"] = True
-    return _post_action("/api/navigate", _request_body(body, tab_id, confirm_token=confirm_token), expect=expect,
-                        base_seconds=NAVIGATE_REQUEST_SECONDS)
+    result = _post_action("/api/navigate", _request_body(body, tab_id, confirm_token=confirm_token), expect=expect,
+                          base_seconds=NAVIGATE_REQUEST_SECONDS)
+    return _noted_rendering(tab_id, result)
 
 
 # -- Interaction --------------------------------------------------
@@ -1005,7 +1021,7 @@ def browser_wait_for(
     timeout: int = 10000, tab_id: TabId = None,
     ref: str | None = None, element: str | None = None,
     confirm_token: Annotated[str | None, Field(description="js waits; see browser_check.")] = None,
-    new_only: bool = False,
+    new_only: bool = False, content: bool = False,
 ) -> dict:
     """Wait for exactly one condition, or sleep for time seconds: selector/ref (a visible
     element, see browser_check; ref wins), text/text_gone (rendered page text, literal
@@ -1013,7 +1029,9 @@ def browser_wait_for(
     already shown reports already_present, and new_only waits for a new occurrence), js
     (a non-empty result, including false/0; developer extension build only),
     url/title (JavaScript regex on tab metadata, so it survives navigation) or network_idle
-    (500 ms without new resources). timeout is the maximum wait in ms; it does not limit time.
+    (500 ms without new resources), or content (the page is no longer empty, placeholder-only or
+    busy: a navigate's rendering check, needing no text of the page). timeout is the maximum wait
+    in ms; it does not limit time.
     A met text/text_gone wait and a time sleep return what changed since the page was last seen.
 
     Other conditions run in the current document and should be started after navigation.
@@ -1022,8 +1040,9 @@ def browser_wait_for(
     """
     element_condition = selector is not None or ref is not None
     conditions = [text, text_gone, js, url, title, time]
-    if element_condition + sum(value is not None for value in conditions) + bool(network_idle) != 1:
-        return {"error": "Provide exactly one of selector/ref, text, text_gone, js, url, title, network_idle, time"}
+    if element_condition + sum(value is not None for value in conditions) + bool(network_idle) + bool(content) != 1:
+        return {"error": "Provide exactly one of selector/ref, text, text_gone, js, url, title, network_idle, "
+                         "content, time"}
     if new_only and text is None:
         return {"error": "new_only applies only to text"}
     if timeout <= 0:
@@ -1033,6 +1052,7 @@ def browser_wait_for(
             return {"error": "time must be a finite non-negative number of seconds"}
         _sleep(time)
         return {"ok": True, "slept": time, **_changes_since_observation(tab_id)}
+    rendering_tabs.discard(tab_id)  # #682: the agent waited before a script reads
     body = {"timeout": timeout}
     if element_condition:
         endpoint = "/api/wait-for-element"
@@ -1048,6 +1068,9 @@ def browser_wait_for(
         # What changed while waiting, as after a time sleep (#403): a toast that shows up as the
         # text resolves can be gone by the agent's next snapshot.
         return result if _failed(result) else {**result, **_changes_since_observation(tab_id)}
+    elif content:
+        endpoint = "/api/wait-for-text"
+        body["content"] = True
     elif js is not None:
         endpoint = "/api/wait-for-result"
         body.update(code=js, pollInterval=500)
@@ -1204,7 +1227,8 @@ def browser_query(
     Much faster and cheaper than calling browser_evaluate per element. The default
     fields cover the common ones (text, href, value, src, alt, id, name);
     pass `fields=["text","data-foo","bounds","attrs"]` to get arbitrary
-    attributes or `bounds`/`attrs`/`html` extras.
+    attributes or `bounds`/`attrs`/`html` extras. `unknownFields` lists requested
+    attributes no returned row has, such as `outerHTML` (`html` is the inner markup).
     """
     body = {"selector": selector, "limit": limit}
     if fields: body["fields"] = fields
@@ -1467,8 +1491,8 @@ def browser_form_fill(
     """Fill many fields via fuzzy matching; ambiguous keys fail unless first=True.
     ok=true means dispatched; verify with expect (see browser_check).
 
-    Each key in `fields` is matched as: CSS selector → name attribute →
-    label text (case-insensitive contains) → placeholder. Each value is
+    Each key in `fields` is a snapshot ref, or is matched as: CSS selector →
+    name attribute → label text (case-insensitive contains) → placeholder. Each value is
     applied via the appropriate setter (.value for inputs/textareas, .checked
     for checkboxes/radios, value for selects). Returns per-key results.
     A select value must match an option value; otherwise that key returns an

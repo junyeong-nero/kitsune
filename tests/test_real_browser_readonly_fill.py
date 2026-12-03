@@ -94,9 +94,9 @@ class RealBrowserReadonlyFillTests(harness.RealBrowserTestCase):
                         ('browser_run_python', {'code': f'tab.fill({selector!r}, "wrong")'}),
                         ('browser_run_python', {'code': f'tab.type({selector!r}, "wrong")'}),
                         ('browser_run_python', {'code': f'tab.fill_form({{{selector!r}: "wrong"}})'}),
-                        ('browser_tools_call', {'name': 'browser_type',
-                                               'arguments': {'target': selector, 'text': 'wrong'}}),
-                        ('browser_tools_call', {'name': 'browser_fill_form', 'arguments': {'fields': [
+                        ('browser_recover', {'action': 'tool', 'name': 'browser_type',
+                                             'arguments': {'target': selector, 'text': 'wrong'}}),
+                        ('browser_recover', {'action': 'tool', 'name': 'browser_fill_form', 'arguments': {'fields': [
                             {'name': 'restricted', 'type': 'textbox', 'target': selector, 'value': 'wrong'}]}}),
                     ]
                     for name, arguments in calls:
@@ -120,7 +120,8 @@ class RealBrowserReadonlyFillTests(harness.RealBrowserTestCase):
                 self.assertEqual(next(item['value'] for item in after['fields'] if item['id'] == 'editable'), 'keep')
                 self.assertEqual(after['events'], [{'text': 'editable:input;editable:change;'}])
 
-                error, stopped = await call('browser_tools_call', {'name': 'browser_fill_form', 'arguments': {
+                error, stopped = await call('browser_recover', {
+                    'action': 'tool', 'name': 'browser_fill_form', 'arguments': {
                     'fields': [{'name': 'draft', 'type': 'textbox', 'target': '#editable', 'value': 'direct'},
                                {'name': 'date', 'type': 'textbox', 'target': '#date', 'value': 'wrong'}]}})
                 self.assertTrue(error, stopped)
