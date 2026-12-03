@@ -22,6 +22,16 @@ It does not protect against:
   but detection is heuristic and `browser_evaluate` can read anything the page can.
 - **Typed values outside the bridge.** The audit log redacts typed text and stored secrets
   ([Audit log](api-reference.md#audit-log)), but the page and the client's transcript see them.
+- **Sign-ins, beyond keeping them out of the chat.** [`kitsune login`](api-reference.md#terminal-sign-in)
+  takes your ID and password in a terminal and fills them only on the origin you confirmed there, so
+  they are not in the agent's results, the client's transcript, the audit log or the bridge log.
+  It does not hide them from:
+    - the page, or a site that looks like the one you meant. A page can talk an agent into asking
+      for a sign-in; the site name the terminal shows is the check, and it is yours to make;
+    - an agent that runs JavaScript in that page (`browser_evaluate` on the developer build);
+    - screenshots and the site itself, for the ID: the password is masked on screen, the ID is not,
+      and a site may show it again after a failed sign-in;
+    - a local program with the bridge token, which can send the same fill, also to your own tabs.
 - **Cookies, storage, sessions and the clipboard.** These tools need your approval by default;
   lift it only for agents you trust with your accounts.
 - **History and bookmarks.** Off until you allow it in Kitsune's options. Lookups are scoped

@@ -329,9 +329,32 @@ function handoffError(decision = 'cancelled') {
   return { error: 'The tab was not handed off', code: 'needs_user', retryable: false,
     state: { reason: 'approval', detail: 'tab_handoff', decision }, hint: handoffHint };
 }
+// ── Terminal sign-ins (#717) ──
+// The sign-ins a user can type into `kitsune login <code>`, as the bridge lists them for the toolbar
+// popup: [{ code, origin, client, tabId, expires }], expires in ms since the epoch. The popup shows
+// each with its command and can decline it. Nothing the user types in the terminal comes here.
+let signInRequests = [];
+let signInExpiry = null;
+const pendingSignIns = () => signInRequests.filter(request => request.expires > Date.now());
+function setSignInRequests(requests) {
+  signInRequests = Array.isArray(requests) ? requests : [];
+  clearTimeout(signInExpiry);
+  // The bridge sends no message when a request expires: count again then.
+  const next = Math.min(...pendingSignIns().map(request => request.expires));
+  signInExpiry = Number.isFinite(next)
+    ? setTimeout(() => setSignInRequests(pendingSignIns()), next - Date.now() + 50) : null;
+  handoffBadge();
+}
+function declineSignIn(code) {
+  if (!pendingSignIns().some(request => request.code === code)) return { ok: false };
+  setSignInRequests(signInRequests.filter(request => request.code !== code));
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'signInDecline', code }));
+  return { ok: true };
+}
+
 function handoffBadge() {
   const count = [...handoffRequests.values()].filter(popupAsks).length +
-    [...toolApprovalRequests.values()].filter(toolPopupAsks).length;
+    [...toolApprovalRequests.values()].filter(toolPopupAsks).length + pendingSignIns().length;
   browser.browserAction?.setBadgeText({ text: count ? String(count) : '' });
 }
 function finishHandoff(request, result, keep = false) {
@@ -885,6 +908,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     if (msg.action === 'takeBackHandoff') return Promise.resolve(takeBackHandoff(msg.tabId));
     if (msg.action === 'toolApprovals') return Promise.resolve(toolApprovalPopup());
     if (msg.action === 'toolApprovalDecision') return Promise.resolve(toolApprovalDecision(msg.id, msg.decision));
+    if (msg.action === 'signIns') return Promise.resolve(pendingSignIns());
+    if (msg.action === 'signInDecline') return Promise.resolve(declineSignIn(msg.code));
   }
   if (fromPopup && msg.action === 'agentTabCount') return agentTabCount();
   if (fromPopup && msg.action === 'closeAgentTabs') return closeAgentTabs();
@@ -977,7 +1002,7 @@ function connect() {
       const [sourceHash, manifestHash] = await Promise.all([SOURCE_HASH, MANIFEST_HASH]);
       if (ws !== socket) return; // replaced while the fingerprints were computed
       ws.send(JSON.stringify({ type: 'hello', version: browser.runtime.getManifest().version, build: KITSUNE_BUILD,
-        sourceHash, manifestHash, popupUsage: true }));
+        sourceHash, manifestHash, popupUsage: true, signIns: true }));
       sendBrowserState();
       sendApprovalTools().catch(() => {});
       sendBrowserInfo(socket);
@@ -991,6 +1016,10 @@ function connect() {
         const command = JSON.parse(event.data);
         if (command.type === 'usage') {
           if (ws === socket) popupUsage = { calls: command.calls, lastActivity: command.lastActivity };
+          return;
+        }
+        if (command.type === 'signIns') {
+          if (ws === socket) setSignInRequests(command.requests);
           return;
         }
         cmdId = command.id;
@@ -1066,6 +1095,7 @@ for (const event of [browser.windows?.onCreated, browser.windows?.onRemoved,
 
 function cleanup() {
   popupUsage = { calls: null, lastActivity: null };
+  setSignInRequests([]);
   clearHandoffs();
   clearToolApprovals();
   stopHeartbeat();
@@ -1195,7 +1225,7 @@ const OPENER_ACTIONS = new Set([
 // Writes and navigations that back off from a tab the user is using (see userActivity): the page
 // actions above and these. Element and full-page captures scroll the page.
 const USER_GUARDED_ACTIONS = new Set([
-  ...OPENER_ACTIONS, 'media', 'executeJS', 'waitForResult', 'uploadCommit',
+  ...OPENER_ACTIONS, 'media', 'executeJS', 'waitForResult', 'uploadCommit', 'fillCredentials',
   'closeTab', 'closeWindow', 'switchTab', 'focusWindow', 'elementScreenshot', 'fullPageScreenshot',
   'pinTab', 'muteTab', 'setZoom', 'resizeWindow', 'moveTab', 'detachTab', 'wakeTab',
   'highlight', 'clearHighlight', 'handleDialog', 'neuterUnload', 'focusState',
@@ -1380,10 +1410,12 @@ async function handleCommand(command) {
   // A submit's snapshot is full, but it settles like a click: it waits for the page the submit
   // loads and reports navigated, or snapshots the page that held the form once it is quiet (#586).
   const settleOnly = withSnapshot && params.action === 'submitForm';
+  // A terminal sign-in (#717) submits too. It has no snapshot: its result goes to the user's terminal.
+  const signIn = params.action === 'fillCredentials';
   if (deltaSnapshot) {
     if (params.keepBaseline) params.settleWatch = true;
     else params.deltaBaseline = true;
-  } else if (settleOnly) params.settleWatch = true;
+  } else if (settleOnly || signIn) params.settleWatch = true;
   // Text snapshots report which tab they read.
   const textSnapshot = params.action === 'getSnapshot' && !!params.text;
   const tracksOpenedTabs = OPENER_ACTIONS.has(params.action);
@@ -1411,7 +1443,8 @@ async function handleCommand(command) {
   const touched = touches ? params.tabId : null;
   if (touched != null) touchStart(touched);
   try {
-    const result = await runCommand(params, { withSnapshot, deltaSnapshot, settleOnly, textSnapshot, tracksOpenedTabs, pageText });
+    const result = await runCommand(params, { withSnapshot, deltaSnapshot, settleOnly: settleOnly || signIn, textSnapshot,
+      tracksOpenedTabs, pageText });
     if (['screenPoint', 'agentInput', 'focusState'].includes(params.action)) return tabAdmissionError(params) || result;
     return repeatSnapshot && params.tabId != null ? await unchangedSince(params.tabId, actionCaller(params), result) : result;
   } catch (e) {
@@ -2016,6 +2049,8 @@ async function dispatchCommand(command) {
     case 'doubleClick':
     case 'submitForm':
     case 'formFill':
+    case 'credentialFields':
+    case 'fillCredentials':
     case 'media':
     case 'drag':
     case 'waitForNetworkIdle':

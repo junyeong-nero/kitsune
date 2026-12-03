@@ -700,7 +700,7 @@ On the default tool list the hint ends `browser_recover(action="ask", reason, me
 | `reason` | When | `evidence` |
 |---|---|---|
 | `human_check` | A shown frame of a known CAPTCHA or verification widget, by origin and path: reCAPTCHA (`www.google.com` or `www.recaptcha.net`, `/recaptcha/api2/` or `/recaptcha/enterprise/` `anchor` or `bframe`), hCaptcha (`*.hcaptcha.com/captcha/…`) or Cloudflare Turnstile (`challenges.cloudflare.com/cdn-cgi/challenge-platform/…`), also in a shadow root. Not an invisible widget (`size=invisible`), a challenge frame still hidden, or `http`. Gone once every response field of these widgets on the page (`g-recaptcha-response`, `h-captcha-response`, `cf-turnstile-response`) holds a token, the widget solved | `widget` (`recaptcha`, `hcaptcha`, `turnstile`), `frame` (its origin and path) |
-| `sign_in` | A shown password field, or a shown field whose `autocomplete` is `current-password`, `username` or `webauthn`, unless a shown field sets a new password (`autocomplete="new-password"`: a sign-up or a password change). A shown CAPTCHA comes first | `field` (`password`, `username`, `webauthn`) |
+| `sign_in` | A shown password field, a shown field whose `autocomplete` is `current-password`, `username` or `webauthn`, or a shown verification code field (as a [terminal sign-in](#terminal-sign-in) finds it, #717), unless a shown field sets a new password (`autocomplete="new-password"`: a sign-up or a password change). A shown CAPTCHA comes first. A code field's `message` is "Enter the verification code this page asks for." | `field` (`password`, `username`, `webauthn`, `one-time-code`) |
 | `sign_in` | A click whose OAuth or OpenID Connect request (`client_id` with `response_type` or `redirect_uri`), SAML request (`SAMLRequest`) or Firebase sign-in handler (`/__/auth/handler`) popup the popup blocker refused (see [Script-opened popups](#script-opened-popups)) | `popup` (its origin and path) |
 | `trusted_input` | A click on a link whose tab the popup blocker dropped and Kitsune could not open (see [Popup-blocked links](#popup-blocked-links)), or a click whose `expect` was not met while its target is still shown (see [Action outcomes](#action-outcomes)) | `popup_blocked: "link"`, or `target_visible: true` |
 
@@ -2222,6 +2222,8 @@ field. A field is sensitive if it is:
   `-webkit-text-security`;
 - an input the browser or password manager has autofilled (`:autofill`), until
   the autofill state is cleared;
+- an input a [terminal sign-in](#terminal-sign-in) filled, the ID included, while
+  it stays in the page;
 - a custom element (e.g. a web-component text field) or other element with a
   `value` property that either has `type="password"` or a sensitive
   `autocomplete`, or whose shadow root contains a sensitive field. Closed shadow roots are
@@ -2341,6 +2343,10 @@ typed text or stored secrets. These values are replaced with
 - `value` of `cookies` (`browser_cookies`);
 - `value` of `storageOp` (`browser_storage` set and restore);
 - `text` of `clipboard` (`browser_clipboard` write).
+
+A [terminal sign-in](#terminal-sign-in) is recorded as `fillCredentials` with its `tabId`, `origin`
+and `fields` (the kinds of field filled, and `trusted` for those the OS keyboard typed). What was
+typed is never passed to the audit log.
 
 The action, `selector`/`ref`/`element`, `tabId`, other options (`op`, `name`,
 `url`, `domain`, `kind`, other `key`s, `modifiers`, `clear`, …), duration
@@ -3513,6 +3519,11 @@ request (`askUser`, without the message).
     returns `{ "ok": true, "answer": "done", "via": "page", … }`. Otherwise there is nothing
     to wait for, and no `resume_token`. See [Direct calls](checkpoint-resume.md#direct-calls).
 
+- **A sign-in the user can type in a terminal** (#717). When `reason` is `sign_in` and the tab
+  shows sign-in fields Kitsune can fill, `state.credential` is `{ code, origin, expiresInSeconds }`,
+  and the hint and the client's prompt name the command: `kitsune login <code>`. See
+  [Terminal sign-in](#terminal-sign-in).
+
 #### Example: needs_user end to end
 
 An agent needs the user to sign in to a shop (#376).
@@ -3533,6 +3544,111 @@ An agent needs the user to sign in to a shop (#376).
    `browser_resume(call, resume_token)`, which waits up to 120 s for the sign-in form to be
    gone from the tab: `{ "ok": true, "answer": "done", "via": "page", "reason": "sign_in", "tabId": 12, … }`.
 4. The agent checks the page with `browser_snapshot` and goes on.
+
+### Terminal sign-in
+
+For a sign-in when you are away from the browser, or will not give an agent your password
+(#717). You type the ID and password into a terminal on the machine the browser runs on, for
+example over SSH. They go from that terminal to the page. The agent learns only how it ended.
+
+```text
+$ kitsune login abcd-efgh          # without an install: uvx kitsune-browser-mcp login abcd-efgh
+Kitsune sign-in request
+  Site    https://shop.example
+  Page    Sign in
+  Tab     12, a tab the agent works in
+  Client  claude-4821
+Go on only if you asked an agent to sign in to this site. Check the site's name letter by letter.
+Sign in to shop.example? [y/N] y
+Press Enter alone to leave a field as it is.
+ID: fox@shop.example
+Password:
+Filling the page and waiting for its answer...
+Submitted. The page shows no sign-in form now. The agent checks the page and goes on.
+```
+
+1. **The agent asks.** `browser_ask_user(reason="sign_in", …)` on a tab that shows sign-in fields
+   returns `state.credential`: `{ "code": "abcd-efgh", "origin": "https://shop.example",
+   "expiresInSeconds": 300 }`. The code names the request for 5 minutes and is not a secret: the
+   bridge token authorizes the command, as it does every local request. Asking again for the same
+   tab and site returns the same code, for another 5 minutes. A page that asks for a verification
+   code alone gets one too. No code is issued when the tab shows no field to fill (a passkey-only
+   sign-in, a sign-up or password change, a sign-in inside a frame) or the extension predates this.
+2. **You run the command.** It needs a terminal: with a pipe or a file for input or output it
+   exits with status 2 and sends nothing. It shows the site's origin, the page title, whose tab it
+   is and the client that asked (its owner id, or its name once it opened a handoff session), then
+   asks `Sign in to <host>? [y/N]`. Anything but `y` or `yes` declines: nothing reaches the page,
+   and the agent's call returns `needs_user` with `state.decision: "declined"`. Ctrl-C at any
+   prompt declines too.
+3. **You type.** The ID is echoed. The password and a verification code are not. Nothing you type
+   is written to an argument, the environment or a file, and nothing is saved for a later sign-in.
+4. **The page is filled and submitted.** The extension checks that the page's origin is still the
+   one the code was issued for, sets the fields with `input` and `change` events, and submits
+   their form as a user's submit would (its submit control, else `requestSubmit`). If the same
+   site then shows another sign-in field (a password page after an ID page, a verification code,
+   the same form again after a wrong password), the command asks for it and goes on, up to 6 fills
+   per code. Each such step gives the code another 5 minutes, so the prompt can wait for a text
+   message to arrive. A single-page sign-in may show a spinner first, so a submitted page that shows no sign-in
+   field is read again for up to 5 seconds. A finished sign-in shows none, so its last step takes
+   those 5 seconds, unless the tab went on to another site. A page that takes longer to show its
+   next step ends the code; the agent then asks again.
+5. **The agent goes on.** `browser_resume` of the agent's stop returns
+   `{ "ok": true, "answer": "done", "via": "credentials", "reason": "sign_in", "tabId": 12, … }`.
+   On a client with elicitation the open prompt closes with that result. `submitted: false` is
+   added when the fields were filled but the page had no form to submit, or its submit control
+   was disabled: the agent then presses the page's sign-in button.
+
+The fields are found in the top document and its open and closed shadow roots, among the shown,
+editable inputs:
+
+| Field | Found by |
+| --- | --- |
+| Password | `type=password` or `autocomplete=current-password` |
+| ID | `autocomplete=username`; else the `text`, `email` or `tel` input before the password in its form |
+| Verification code (from an authenticator app, a text message or an email) | `autocomplete=one-time-code`, or a name, id, placeholder or `aria-label` such as `otp`, `totp`, `2fa`, `verification code`; or 4 to 8 single-character inputs (`maxlength=1`) of one form, which take the code a character a box |
+
+A field the command filled, the ID included, reads as a
+[sensitive field](#sensitive-field-redaction) for as long as it stays in the page.
+
+A code typed a character a box has to have as many characters as the page has boxes. When the
+page submits the code itself at its last character and takes the boxes away, the command does not
+submit it again. A sign-in the site confirms on another device (a push to your phone) shows no field: the
+command ends after the password, and the agent reads the page once you have confirmed.
+
+**The toolbar popup** lists each pending request with its site, the client that asked and its
+command, and counts them on the toolbar badge. **Decline** there answers as `N` in the terminal
+does: the agent's call returns `state.decision: "declined"` and the code is no longer valid. A
+request leaves the list when it ends or expires. Nothing typed in the terminal reaches the popup.
+
+**Your own tabs.** The command also fills a tab the agent cannot write, without a
+[handoff](#requesting-and-returning-a-tab): your `y` in the terminal is your consent to that one
+fill and submit. The terminal says `YOUR tab`. The agent's own writes there stay refused with
+`user_tab_read_only`, before and after.
+
+**Pages that ignore a filled value.** When a field does not keep the value (a page that accepts
+only trusted input clears it), the bridge types it with the OS keyboard, as `browser_trusted_type`
+does, checks that the page holds it, and submits. That needs what `browser_trusted_type` needs:
+macOS, pyobjc (`kitsune-browser-mcp[macos]`), Accessibility permission and the browser's window
+on screen. It shows the tab and moves the pointer for a moment. Without it nothing is submitted
+and the command says so (`credential_not_filled`). A page that keeps the value in the field but
+ignores it when it submits is not detected.
+
+The command's errors (`code`), each with nothing filled:
+
+| Code | Meaning |
+| --- | --- |
+| `credential_code_invalid` | The code is unknown, expired, declined, already used for a finished sign-in, or used up. One error for all of them |
+| `credential_origin_changed` | The tab shows another site than the one the code was issued for (`state.origin`, `state.expected`). The code stays valid for the first site |
+| `credential_field_missing` | The page no longer shows a field that was typed for |
+| `credential_not_filled` | The page ignored the filled value and the OS keyboard could not type it (`state.field`, `state.reason`); the code typed has another length than the page's boxes (`state.reason: "code_length"`, `state.boxes`); or the boxes ignored a filled code, which the OS keyboard does not type (`"code_boxes"`) |
+
+Other results end the code after a submit: a CAPTCHA the page shows next (`human_check: true`),
+or a sign-in form on another site the tab went on to (`moved`, its origin), such as an identity
+provider. The agent then sees that page and asks again if it needs to.
+
+Not covered: sign-in fields inside a frame, passkeys, CAPTCHAs, a site's "send the code again"
+button, and pages without a `<form>` beyond filling their fields. `browser_set_policy(readonly=True)` refuses the fill. What this
+does and does not protect is under [Security](security.md).
 
 ### WordPress workflow
 
@@ -4176,7 +4292,31 @@ The [`needs_user` hint](#needs_user-hints) a tab shows now, which `browser_resum
 { "tabId": 12 }
 ```
 Returns `{ "ok": true, "tabId": 12, "needs_user": { "reason": "sign_in", … } }`, with `needs_user: null`
-when the tab shows none.
+when the tab shows none. With `credential`, the code of a [terminal sign-in](#terminal-sign-in), the
+result adds `credential: { "status": "pending" | "started" | "done" | "declined", "submitted": bool }`,
+also when the tab is closed; an unknown code adds nothing. `started` is a pending sign-in with a fill
+under way or its next page being typed: `browser_resume` then waits for it to end, whatever the page
+shows in between.
+
+### POST /api/credentials
+What `kitsune login` calls (#717, [Terminal sign-in](#terminal-sign-in)). `op` is `describe`, `fill`
+or `decline`; `code` is accepted in any case, with or without its dash.
+```json
+{ "op": "describe", "code": "abcd-efgh" }
+{ "op": "fill", "code": "abcd-efgh", "values": { "username": "…", "password": "…" } }
+```
+- `describe` returns `{ ok, tabId, origin, title, fields, userTab, client, expiresInSeconds }`:
+  `fields` are the kinds of field the page shows now (`username`, `password`, `otp`), `userTab`
+  whether the client that asked cannot write the tab.
+- `fill` takes text for at least one of `username`, `password` and `otp` (at most 1,000 characters
+  each) and returns `{ ok, submitted }`, with `next` (the fields the site shows now, for another
+  `fill`), `trusted` (the fields the OS keyboard typed), `human_check` or `moved` when they apply.
+  Without `next` the code is finished. `focus: false` leaves bringing the browser to the front for
+  the OS keyboard to the caller, as `/api/trusted-type`'s `focus` does; the command never sends it.
+- `decline` answers that the user will not, and finishes the code.
+
+No result has a value or its length. The route is not a tool's: no MCP tool, script API or
+container step sends it. Like every route it accepts any request with the bridge token.
 
 ## Workflows
 

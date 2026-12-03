@@ -45,6 +45,14 @@ clients without elicitation. For a sign-in or CAPTCHA, `browser_resume` waits un
 ([details](api-reference.md#browser_ask_userreason-message-tab_idnone)). On the default tool list
 both are actions of `browser_recover` (`ask`, `resume`).
 
+For a sign-in you can also type the ID, the password and a verification code into a terminal on
+the browser's machine, for example over SSH when you are away from it: the agent passes on a code,
+and `kitsune login <code>` (`uvx kitsune-browser-mcp login <code>` without an install) shows the
+site, asks you to confirm it, and fills and submits the form. The agent never sees what you typed.
+The toolbar popup lists the request with its command, and **Decline** there ends it. This is the one write that
+reaches a tab of yours without a handoff: your `y` in the terminal allows that fill and submit, and
+nothing else. See [Terminal sign-in](api-reference.md#terminal-sign-in).
+
 ## Tools that need your approval
 
 In about:addons → Kitsune → Options, check the tools that should wait for your OK. `storage` and

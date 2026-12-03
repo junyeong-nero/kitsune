@@ -44,7 +44,7 @@ try:
 except ImportError:
     sys.exit("websockets is not installed. Reinstall kitsune with its dependencies.")
 
-from . import bridge_control, browser_diagnostics, file_lock, private_files
+from . import bridge_control, browser_diagnostics, file_lock, login, private_files
 from . import tool_approvals
 from .task_modes import (
     APPROVAL_HEADER, APPROVER_HEADER, CALL_HEADER, CLIENT_HEADER, CLIENT_ID_PATTERN, GATEWAY_TOOL_HEADER,
@@ -1799,7 +1799,7 @@ WRITE_ACTIONS = {
     "navigate", "newTab", "closeTab", "switchTab", "executeJS", "trustedClick", "trustedType", "trustedPressKey",
     "trustedDrag",
     "selectOption", "checkBox", "keypress", "doubleClick", "submitForm",
-    "formFill", "drag", "cookies", "clipboard", "downloads",
+    "formFill", "fillCredentials", "drag", "cookies", "clipboard", "downloads",
     "clearBrowsingData", "intercept", "clickAndWaitNavigation",
     "pinTab", "muteTab", "duplicateTab", "reloadTabBrowser", "goBack", "goForward",
     "setZoom", "createWindow", "closeWindow", "resizeWindow", "moveTab", "detachTab",
@@ -2124,6 +2124,8 @@ def _needs_user_message(reason, evidence):
         host = urlsplit(str(evidence["popup"])).hostname or "a sign-in page"
         return (f"Sign in: the browser blocked the sign-in window ({host}) the agent's click opened. "
                 "Click the sign-in button yourself.")
+    if reason == "sign_in" and evidence.get("field") == "one-time-code":
+        return "Enter the verification code this page asks for."
     if reason == "sign_in":
         return "Sign in on this page."
     if reason == "human_check":
@@ -2178,23 +2180,262 @@ async def _agent_request(body):
             seen = info.get("needs_user")
             if isinstance(seen, dict) and seen.get("reason") == reason and isinstance(seen.get("evidence"), dict):
                 state["evidence"] = seen["evidence"]
+                if reason == "sign_in" and (credential := await _offer_credentials(tab_id)):
+                    state["credential"] = credential
     call = _hold_call()  # before the audit entry, which records it
     _audit("askUser", {"reason": reason, **({"tabId": tab_id} if tab_id is not None else {})},
            False, "needs_user", 0)
+    hint = "Nothing was done. Ask the user in your reply (state.message) and wait for their answer."
+    if "credential" in state:
+        hint += " " + login.AGENT_HINT.format(code=state["credential"]["code"])
     return {"ok": False, "error": "The agent needs the user", "code": "needs_user", "retryable": False,
-            "state": state, **({"call": call} if call is not None else {}),
-            "hint": "Nothing was done. Ask the user in your reply (state.message) and wait for their answer."}
+            "state": state, **({"call": call} if call is not None else {}), "hint": hint}
 
 
 async def _tab_needs_user(body):
-    """{tabId, needs_user} of the hint a tab shows now (needs_user null without one), for browser_resume."""
+    """{tabId, needs_user} of the hint a tab shows now (needs_user null without one), for browser_resume.
+    With credential, the code of a terminal sign-in, also how that stands (_credential_status)."""
     tab_id = _coerce_tab_id(body.get("tabId"))
     if tab_id is None:
         return {"error": "tabId is required", "code": "invalid_argument", "retryable": False}
+    credential = _credential_status(body.get("credential"))
     info = await send_to_extension("getPageInfo", {"tabId": tab_id}, timeout=10)
     if not isinstance(info, dict) or info.get("error"):
-        return info
-    return {"ok": True, "tabId": tab_id, "needs_user": info.get("needs_user")}
+        # A sign-in can close its tab; how the terminal sign-in ended is still known.
+        return {**info, "credential": credential} if isinstance(info, dict) and credential else info
+    return {"ok": True, "tabId": tab_id, "needs_user": info.get("needs_user"),
+            **({"credential": credential} if credential else {})}
+
+
+# ── Terminal sign-in (docs/api-reference.md#terminal-sign-in, #717) ──
+# browser_ask_user(sign_in) on a tab that shows sign-in fields also issues a short code. The user runs
+# `kitsune login <code>` in a terminal on this machine, confirms the site there, and types the ID,
+# password or verification code; POST /api/credentials sends them to the extension, which fills and
+# submits the form. The values go from that request to the page and nowhere else: not into a result an
+# agent reads, the request's record, the audit log or the bridge log. The code is no secret: it names
+# the request, and the bearer token authorizes the fill as it does every request.
+CREDENTIAL_TTL = 300
+# One code covers the steps of one sign-in (ID, then password, then a verification code) and a retry or two.
+CREDENTIAL_MAX_FILLS = 6
+CREDENTIAL_MAX_REQUESTS = 50
+# How long a submitted page may take to show the sign-in's next field: a single-page sign-in shows a
+# spinner while it asks its server. A finished sign-in shows none, so its last step waits this long.
+CREDENTIAL_NEXT_SECONDS = 5
+CREDENTIAL_NEXT_POLL_SECONDS = 0.3
+CREDENTIAL_FIELDS = ("username", "password", "otp")
+CREDENTIAL_VALUE_CHARS = 1000
+_CREDENTIAL_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # read aloud or typed on a phone: no 0/o or 1/l/i
+# code -> {"tabId", "origin", "owner", "client", "userTab", "expires", "status", "fills", "typing",
+# "submitted"}; status is pending, done or declined, and typing whether a fill is under way or the
+# command asks for the sign-in's next page. Never a value the user typed.
+_credential_requests = {}
+
+
+async def _offer_credentials(tab_id):
+    """state.credential of a sign-in the user can type in a terminal: {code, origin, expiresInSeconds}.
+    None when the tab shows no field to fill, or its extension is too old to. Asked again for the same
+    tab and site, the client gets the same code, for longer."""
+    page = await send_to_extension("credentialFields", {"tabId": tab_id}, timeout=10)
+    if not isinstance(page, dict) or page.get("error") or not page.get("fields"):
+        return None
+    origin = page.get("origin")
+    if not isinstance(origin, str) or not origin.startswith(("http://", "https://")):
+        return None
+    now_s = time.monotonic()
+    for code in [code for code, entry in _credential_requests.items() if entry["expires"] < now_s]:
+        del _credential_requests[code]
+    owner = _owner_id.get()
+    code = next((code for code, entry in _credential_requests.items() if entry["status"] == "pending"
+                 and (entry["tabId"], entry["origin"], entry["owner"]) == (tab_id, origin, owner)), None)
+    if code is None:
+        # The agent's own write is refused on a tab that is the user's: the terminal says whose it is.
+        writable = await send_to_extension("checkTabWrite", {"tabId": tab_id, "writeAction": "fill"}, timeout=10)
+        identity = _handoff_identity.get()
+        while len(_credential_requests) >= CREDENTIAL_MAX_REQUESTS:
+            del _credential_requests[next(iter(_credential_requests))]
+        letters = "".join(secrets.choice(_CREDENTIAL_ALPHABET) for _ in range(8))
+        code = f"{letters[:4]}-{letters[4:]}"
+        _credential_requests[code] = {
+            # The client's name where it opened a handoff session, else its owner id, such as claude-4821.
+            "tabId": tab_id, "origin": origin, "owner": owner,
+            "client": identity["clientName"] if identity else owner,
+            "userTab": not (isinstance(writable, dict) and writable.get("ok") is True),
+            "status": "pending", "fills": 0, "typing": False, "submitted": False}
+    _credential_requests[code]["expires"] = now_s + CREDENTIAL_TTL
+    await _publish_sign_ins()
+    return {"code": code, "origin": origin, "expiresInSeconds": CREDENTIAL_TTL}
+
+
+async def _publish_sign_ins():
+    """Send the pending requests to an extension whose toolbar popup lists them: the code, the site, the
+    tab, the client and when the code expires (ms since the epoch). The popup can decline one."""
+    socket = extension_ws
+    if socket is None or not extension_info.get("signIns"):
+        return
+    now_s, wall = time.monotonic(), time.time()
+    requests = [{"code": code, "origin": entry["origin"], "tabId": entry["tabId"], "client": entry["client"],
+                 "expires": int((wall + entry["expires"] - now_s) * 1000)}
+                for code, entry in _credential_requests.items() if _credential_usable(entry)]
+    try:
+        async with _get_ws_send_lock():
+            if socket is extension_ws:
+                await socket.send(json.dumps({"type": "signIns", "requests": requests}))
+    except websockets.exceptions.ConnectionClosed:
+        pass
+
+
+def _credential_usable(entry):
+    """Whether a request can still be described, filled or declined."""
+    return (entry is not None and entry["status"] == "pending" and entry["expires"] >= time.monotonic()
+            and entry["fills"] < CREDENTIAL_MAX_FILLS)
+
+
+async def _decline_credentials(entry):
+    """The user will not sign in: in the terminal, or in the toolbar popup."""
+    entry["status"] = "declined"
+    _audit("fillCredentials", {"tabId": entry["tabId"], "origin": entry["origin"]}, False, "declined", 0)
+    await _publish_sign_ins()
+
+
+def _credential_code(code):
+    """A code as issued, however the user typed it: any case, with or without the dash."""
+    letters = _re.sub(r"[^a-z0-9]", "", code.lower()) if isinstance(code, str) else ""
+    return f"{letters[:4]}-{letters[4:]}"
+
+
+def _credential_status(code):
+    """{status, submitted} of the request an issued code names, for the MCP server that asked; else None.
+    status is pending, done or declined, or started: pending while a fill is under way or the user types
+    the sign-in's next page, when a page without a sign-in field in between does not mean it is done."""
+    entry = _credential_requests.get(_credential_code(code))
+    if entry is None:
+        return None
+    started = entry["status"] == "pending" and entry["typing"] and entry["expires"] >= time.monotonic()
+    return {"status": "started" if started else entry["status"], "submitted": entry["submitted"]}
+
+
+def _credential_error(message, code, hint, **state):
+    return _action_error(message, code, retryable=False, hint=hint, **state)
+
+
+async def _credential_page(entry):
+    """{origin, title, fields, needs_user} of the request's tab now, or the error: also when the tab
+    shows another site than the one the request was made on."""
+    page = await send_to_extension("credentialFields", {"tabId": entry["tabId"]}, timeout=10)
+    if not isinstance(page, dict) or page.get("error"):
+        return page if isinstance(page, dict) else {"error": "invalid extension reply"}
+    if page.get("origin") != entry["origin"]:
+        return _credential_error(
+            "The tab shows another site than the one this sign-in was requested on; nothing was filled",
+            "credential_origin_changed", "Ask the agent for a new sign-in on the page the tab shows now.",
+            origin=page.get("origin"), expected=entry["origin"])
+    return page
+
+
+async def _credentials(body):
+    """POST /api/credentials, for `kitsune login`: op describe says what a code would sign in to, fill
+    sends values ({username, password, otp}) to the page and submits, decline answers that the user
+    will not. An unknown, expired, answered or used-up code gets one error, whichever it is."""
+    op = body.get("op")
+    if op not in ("describe", "fill", "decline"):
+        return {"error": "op must be describe, fill or decline", "code": "invalid_argument", "retryable": False}
+    entry = _credential_requests.get(_credential_code(body.get("code")))
+    if not _credential_usable(entry):
+        return _credential_error("This sign-in code is not valid: it is unknown, expired or already used",
+                                 "credential_code_invalid", "Ask the agent for a new sign-in code.")
+    request = {"tabId": entry["tabId"], "origin": entry["origin"]}
+    if op == "decline":
+        await _decline_credentials(entry)
+        return {"ok": True}
+    if op == "describe":
+        page = await _credential_page(entry)
+        if page.get("error"):
+            return page
+        return {"ok": True, **request, "title": page.get("title") or "", "fields": page["fields"],
+                "userTab": entry["userTab"], "client": entry["client"],
+                "expiresInSeconds": int(entry["expires"] - time.monotonic())}
+    values = body.get("values")
+    if (not isinstance(values, dict) or not values or set(values) - set(CREDENTIAL_FIELDS)
+            or any(not isinstance(value, str) or not 0 < len(value) <= CREDENTIAL_VALUE_CHARS
+                   for value in values.values())):
+        return {"error": f"values must give text for at least one of {', '.join(CREDENTIAL_FIELDS)}",
+                "code": "invalid_argument", "retryable": False}
+    if refused := _check_policy("fillCredentials", request):
+        return refused
+    t0 = time.time()
+    # The user's confirmation in the terminal is their consent to this one fill and submit, also on a
+    # tab of their own: the agent's other writes there stay refused.
+    writable = _user_tabs_writable.set(True)
+    entry["typing"], result = True, {}
+    try:
+        result = await _fill_credentials(entry, values, body.get("focus") is not False)
+    finally:
+        _user_tabs_writable.reset(writable)
+        entry["typing"] = "next" in result
+    _invalidate_cache_for_action("fillCredentials")
+    await _publish_sign_ins()
+    _audit("fillCredentials", {**request, "fields": sorted(values), **({"trusted": result["trusted"]}
+                                                                      if result.get("trusted") else {})},
+           not result.get("error"), result.get("error"), (time.time() - t0) * 1000)
+    return result
+
+
+async def _fill_credentials(entry, values, focus=True):
+    """One step of a terminal sign-in: fill, submit, and what the page asks for next. focus false leaves
+    bringing the browser to the front for the OS keyboard to the caller, as trusted_type's does.
+
+    {ok, submitted}, with trusted (the fields the OS keyboard typed, where the page ignored a synthetic
+    value), next (the fields the same site shows now, for the same code), moved (the other site the
+    tab went to) and human_check. Without next the request is done. An error leaves it pending."""
+    command = {"tabId": entry["tabId"], "origin": entry["origin"], "values": values, "submit": True}
+    entry["fills"] += 1
+    filled = await send_to_extension("fillCredentials", command, timeout=30)
+    if not isinstance(filled, dict) or filled.get("error"):
+        return filled if isinstance(filled, dict) else {"error": "invalid extension reply"}
+    trusted = [item["field"] for item in filled.get("rejected") or []]
+    for item in filled.get("rejected") or []:
+        if "target" not in item:  # a code's boxes: the keyboard's focus would have to follow the page's
+            return _credential_error(
+                f"The page ignored the {item['field']} Kitsune filled into its boxes; nothing was submitted",
+                "credential_not_filled", "Sign in on the page yourself.", field=item["field"], reason="code_boxes")
+        typed = await trusted_type({"tabId": entry["tabId"], "selector": item["target"], "clear": True,
+                                    "text": values[item["field"]], **({} if focus else {"focus": False})})
+        if typed.get("error"):
+            return _credential_error(
+                f"The page ignored the {item['field']} Kitsune filled, and typing it with the OS keyboard failed: "
+                f"{typed['error']}", "credential_not_filled", "Sign in on the page yourself.",
+                field=item["field"], **({"reason": typed["code"]} if typed.get("code") else {}))
+    if trusted:
+        filled = await send_to_extension("fillCredentials", {**command, "write": False}, timeout=30)
+        if not isinstance(filled, dict) or filled.get("error"):
+            return filled if isinstance(filled, dict) else {"error": "invalid extension reply"}
+        if filled.get("rejected"):
+            return _credential_error("The page did not keep what the OS keyboard typed; nothing was submitted",
+                                     "credential_not_filled", "Sign in on the page yourself.")
+    result = {"ok": True, "submitted": filled.get("submitted") is True, **({"trusted": trusted} if trusted else {})}
+    deadline = time.monotonic() + (CREDENTIAL_NEXT_SECONDS if result["submitted"] else 0)
+    while True:
+        page = await send_to_extension("credentialFields", {"tabId": entry["tabId"]}, timeout=15)
+        read = isinstance(page, dict) and not page.get("error")
+        # A field or a CAPTCHA is what comes next; another site means this one's sign-in is over.
+        if (read and (page.get("fields") or page.get("needs_user") or page.get("origin") != entry["origin"])
+                or time.monotonic() >= deadline):
+            break
+        await asyncio.sleep(CREDENTIAL_NEXT_POLL_SECONDS)
+    if isinstance(page, dict) and not page.get("error"):
+        if (page.get("needs_user") or {}).get("reason") == "human_check":
+            result["human_check"] = True
+        elif page.get("origin") != entry["origin"]:
+            if page.get("fields"):
+                result["moved"] = page.get("origin")
+        elif page.get("fields") and result["submitted"] and entry["fills"] < CREDENTIAL_MAX_FILLS:
+            result["next"] = page["fields"]
+    if "next" in result:
+        # The next page may ask for a code that is still on its way to the user's phone.
+        entry["expires"] = time.monotonic() + CREDENTIAL_TTL
+    elif entry["status"] == "pending":  # not declined in the toolbar popup meanwhile
+        entry.update(status="done", submitted=result["submitted"])
+    return result
 
 
 # ── Ask-before-act (docs/api-reference.md#ask-before-act) ──
@@ -3001,6 +3242,14 @@ async def ws_handler(websocket):
                     if data.get("popupUsage") is True:
                         extension_info["popupUsage"] = True
                         await _publish_popup_usage()
+                    if data.get("signIns") is True:
+                        extension_info["signIns"] = True
+                        await _publish_sign_ins()
+                continue
+            if data.get("type") == "signInDecline":  # the toolbar popup's Decline on a terminal sign-in (#717)
+                entry = _credential_requests.get(_credential_code(data.get("code")))
+                if extension_ws is websocket and _credential_usable(entry):
+                    await _decline_credentials(entry)
                 continue
             if data.get("type") == "state":
                 if extension_ws is websocket:
@@ -5194,6 +5443,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
             "/api/resume": self.handle_resume,
             "/api/ask-user": lambda: self.send_json(200, self.run_async(_agent_request(self.read_body()))),
             "/api/needs-user": lambda: self.send_json(200, self.run_async(_tab_needs_user(self.read_body()))),
+            # A fill waits for the page its submit loads, and for the OS keyboard where the page needs it.
+            "/api/credentials": lambda: self.send_json(
+                200, self.run_async(_credentials(self.read_body()), timeout=150)),
             # GET endpoints also accepted as POST so callers can supply
             # a tabId in the body to target a non-active tab.
             "/api/page-info": self.handle_page_info,

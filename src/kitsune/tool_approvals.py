@@ -69,7 +69,7 @@ ROUTE_TOOLS = {
 # Routes no approval applies to: status, the bridge's own lifecycle, approvals and handoffs themselves.
 UNCHECKED_ROUTES = frozenset({"/", "/view", "/api/version", "/api/mcp-activity", "/api/shutdown",
                               "/api/handoff-session", "/api/request-tab", "/api/needs-user", "/api/tab-write-check",
-                              "/api/tool-approval"})
+                              "/api/tool-approval", "/api/credentials"})
 
 # The tool of each container step's action (bridge.CONTAINER_ACTIONS); None for control flow, whose
 # container tool was approved already, and for actions no tool runs alone.
