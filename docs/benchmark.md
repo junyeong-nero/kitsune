@@ -171,6 +171,49 @@ Not reproduced: the Codespace and its SSH port forward, where the original ~3 s 
 from. The local TravelMap answered in 0.5 s per page and a navigate took about 2 s; a slower host
 would add to the server's part of that, not to Kitsune's.
 
+## Fixed cost in tokens (2026-12-03)
+
+`tools/list` and the `initialize` instructions are resent with every request. In the 2026-12-02
+local-fixture run Kitsune `71e7cd0` and `dh1011/firefox-mcp` both passed 12/12, and Kitsune used 47%
+more input, most of it this fixed cost
+([#698](https://github.com/junyeong-nero/kitsune/issues/698)).
+
+**Method.** [`scripts/count_tool_tokens.py`](https://github.com/junyeong-nero/kitsune/blob/main/scripts/count_tool_tokens.py)
+imports the server once per surface and counts with Anthropic's `count_tokens` API, model
+`claude-opus-5-5`: a one-word request with the definitions minus the same request without them,
+the tools as `tools`, the instructions as system text (the method of kitsune-benchmark's
+`scripts/mcp_tools_cost.py`). Totals include the 314-token tool-use preamble that one empty tool
+adds; per-tool figures are net of it, so they do not add up to the total exactly. The 71e7cd0
+column reproduces #698's figures.
+
+```bash
+ANTHROPIC_API_KEY=... uv run python scripts/count_tool_tokens.py   # or ANTHROPIC_AUTH_TOKEN (OAuth)
+```
+
+| Code-first part | `71e7cd0` | `e23efea` (#704) | `28fc2e6` (#709) | `223b7ba` (#710) |
+| --- | ---: | ---: | ---: | ---: |
+| `browser_run_python` | 857 | 871 | 871 | 873 |
+| `browser_take_screenshot` | 247 | 275 | 275 | — |
+| `browser_tabs` | 217 | 225 | 225 | 150 |
+| `browser_resume` | 228 | — | — | — |
+| `browser_tools_call` | 188 | — | — | — |
+| `browser_ask_user` | 185 | — | — | — |
+| `browser_recover` | — | 511 | 511, on demand | 511, on demand |
+| `initialize` instructions | 201 | 142 | 142 | 135 |
+| **Total at session start** | **2,577** | **2,422** | **1,883** | **1,500** |
+| Total after a `needs_user` stop | 2,577 | 2,422 | 2,422 | 2,039 |
+| Legacy surface (`KITSUNE_SCRIPTING=0`) | 8,187 | 8,211 | 8,211 | 8,211 |
+
+- #704 made `browser_resume`, `browser_tools_call` and `browser_ask_user` (601 tokens) the actions
+  of one tool, `browser_recover` (511). `browser_take_screenshot` and `browser_tabs` had grown by
+  36 with `tab_id` (#700) and what `browser_tabs new` returns (#701).
+- #709 lists `browser_recover` only once a session needs it: −539 at session start.
+- #710 moved screenshots and tab management into scripts: `browser_take_screenshot` left the list
+  and `browser_tabs` lists only the handoff request.
+- At session start the fixed cost is 1,500 tokens, 42% less than at `71e7cd0`; `dh1011/firefox-mcp`
+  costs 904. Task cost (passes, calls and input on the local fixtures and WebArena-Pro) has not
+  been measured again since these changes.
+
 ## Earlier results
 
 ### Four-way, 12 tasks (2026-11-19)
