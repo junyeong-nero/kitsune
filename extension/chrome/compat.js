@@ -69,6 +69,40 @@
     };
   }
 
+  // Chrome has no tabs.captureTab, which renders a tab whether or not it is shown. captureVisibleTab
+  // captures the tab shown in a window, so a tab that is not shown fails with code background_tab
+  // instead of capturing another tab: showing it would break "no capture shows the tab".
+  // screenshotFailure in background.js reports the error's screenshotResult. The tab is checked
+  // again after the capture, in case it was hidden meanwhile. captureVisibleTab has no scale option:
+  // it captures at the display's pixel ratio, and element screenshots scale that.
+  // Chrome allows two captures a second (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND), so captures
+  // queue at least CAPTURE_INTERVAL_MS apart, with a margin for the browser's clock.
+  const CAPTURE_INTERVAL_MS = 600;
+  if (api.tabs?.captureVisibleTab && !api.tabs.captureTab) {
+    const notShown = tab => Object.assign(new Error(`Chrome captures only the tab shown in its window; tab ${tab.id} is in the background`), {
+      screenshotResult: { code: 'background_tab', retryable: false,
+        state: { windowId: tab.windowId },
+        hint: 'Nothing was shown or captured. Move the tab into a window of its own (browser_detach_tab, or ' +
+          'tab.detach() in a script), where it is shown, and capture it there. Firefox captures background tabs.' },
+    });
+    let queue = Promise.resolve(), lastCapture = 0;
+    api.tabs.captureTab = (tabId, { format, quality } = {}) => {
+      const capture = queue.then(async () => {
+        const wait = lastCapture + CAPTURE_INTERVAL_MS - Date.now();
+        if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+        const tab = await api.tabs.get(tabId);
+        if (!tab.active) throw notShown(tab);
+        lastCapture = Date.now();
+        const dataUrl = await api.tabs.captureVisibleTab(tab.windowId, { format, quality });
+        const [shown] = await api.tabs.query({ active: true, windowId: tab.windowId });
+        if (shown?.id !== tabId) throw notShown(tab);
+        return dataUrl;
+      });
+      queue = capture.catch(() => {});
+      return capture;
+    };
+  }
+
   // MV3 has no tabs.executeScript; Firefox's file form maps to scripting.executeScript. The compat
   // shim goes first so the injected script finds `browser`. content.js also goes into the page's
   // main world, as the manifest has it (as page-world.js, its main-world copy in the build).

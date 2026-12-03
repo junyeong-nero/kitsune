@@ -1827,7 +1827,7 @@ _REPEAT_UNSAFE_ACTIONS = WRITE_ACTIONS | {"uploadCommit", "focusElement", "blurE
 _PERSISTENT_FAILURE_CODES = {"error_page", "ambiguous_target", "unsupported_selector", "needs_user", "user_tab",
                              "user_tab_read_only", "invalid_tab_id", "invalid_window_id", "window_unavailable",
                              "invalid_coordinates", "permission_required", "unknown_action", "invalid_url",
-                             "wrong_element_type", "no_such_option"}
+                             "wrong_element_type", "no_such_option", "background_tab"}
 
 
 def _url_matches(pattern, url, flags=0):
