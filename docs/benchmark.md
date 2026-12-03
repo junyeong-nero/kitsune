@@ -1,79 +1,65 @@
 # Benchmark and comparison
 
-## WebArena-Pro four-way, 26 tasks (2026-11-20)
+## WebArena-Pro, four Firefox MCP servers, 13 tasks (2026-12-03)
 
-Aside, EgoLite, Playwright MCP and Kitsune on 26 tasks (19 test, 7 dev) from
-[WebArena-Pro](https://arxiv.org/abs/2611.17955) (NeurIPS 2026 E&D): multi-step work on 8 self-hosted apps, such as
-booking the cheapest weekend trip, registering for a course that fits a schedule or replying to every unread email.
-Two agents, Claude Code (`claude-opus-5-5`) and Codex (`gpt-6.1-sol`), one attempt per task: 208 attempts with a
-600 s budget each. An attempt passes only with a full score from the task's backend-state and answer checks.
+Kitsune, [`dh1011/firefox-mcp`](https://github.com/dh1011/firefox-mcp),
+[Playwright MCP](https://github.com/microsoft/playwright-mcp) and
+[`mozilla/firefox-mcp`](https://github.com/mozilla/firefox-mcp) ran 13 tasks from
+[WebArena-Pro](https://arxiv.org/abs/2611.17955) (NeurIPS 2026 E&D). The tasks are multi-step work on self-hosted
+apps, such as registering for a course that fits a schedule or replying to email. Each server got one attempt per
+task under Claude Code (`claude-opus-5-5`, subscription): 52 attempts with a 600 s budget each. An attempt passes
+only with a full score from the task's backend-state and answer checks.
 
-Kitsune's Claude Code row is v0.8.3: its 26 attempts were run again alone on 2026-11-25, on the same model, tasks,
-sites and grading, with an API key instead of a subscription. The other seven rows are from 2026-11-20, when Kitsune
-itself measured 13/26, 283k input and 14.0 tool calls per attempt under Claude Code. Kitsune's Codex row is that
-earlier build. The v0.8.3 run used commit `0a8ada9`; the release adds only the `kitsune setup` command on top, with
-no change to the server, tools or extension.
+Kitsune is main `571ca21`, the code of the 0.9.0 release: the release commit changes only version numbers. All four
+servers ran Playwright's Firefox, headless, on throwaway profiles, signed in before the timer started.
 
-![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 201k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 12.1 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)
+![WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-firefox-mcp.svg)
 
-| Arm | Passed (Claude / Codex) | Mean score | Tool calls / attempt | Input / attempt, incl. cache | Median s |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **Kitsune** | 13/26 / 12/26 | 0.64 / 0.57 | **12.1** / 15.8 | **201k / 414k** | 45.5† / 70.3 |
-| Playwright MCP | 13/26 / 12/26 | 0.64 / 0.57 | 29.8 / 35.1 | 660k / 809k | **59.9** / 64.0 |
-| Aside (CLI REPL) | 12/26 / 12/26 | 0.61 / 0.57 | 16.1 / **15.6** | 463k / 512k | 67.7 / **58.6** |
-| EgoLite (CLI) | 12/26 / 12/26 | 0.61 / 0.59 | 12.8 / 17.5 | 360k / 622k | 63.9 / 68.5 |
+| Server | Fixed tokens | Passed | Tool calls | Tool errors | Input, incl. cache | Median s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dh1011/firefox-mcp` `64212a5` | **904** | 13/13 | **90** | 8 | **1,061k** | **29.3** |
+| **Kitsune** `571ca21` | 1,500 | 12/13 | 105 | **4** | 1,113k | 32.6 |
+| Playwright MCP 0.0.83 | 6,796 | 13/13 | 213 | 7 | 3,112k | 30.9 |
+| `mozilla/firefox-mcp` `a8e26ab` | 7,978 | 12/13 | 426 | 22 | 5,338k | 45.5 |
 
-† Measured on another day and with API-key billing, so this time is not compared with the other arms'. On
-2026-11-20 Kitsune's median was 59.9 s.
+Fixed tokens are the `tools/list` definitions plus the `initialize` instructions, which are sent with every request
+(see [below](#fixed-cost-in-tokens-2026-12-03)). Calls, errors and input are totals over the 13 tasks.
 
-By split: of the 19 test tasks, Kitsune and Playwright MCP passed 7 under Claude Code and Aside and EgoLite 6; every
-arm passed 6 under Codex. Every arm passed 6 of the 7 dev tasks under both agents.
-
-Totals on the 12 tasks every arm passed under each agent. They are not the same 12 under both. The percentages are
-ratios of those totals to Playwright MCP's, not reductions:
-
-| Arm | Input, incl. cache (Claude / Codex) | vs Playwright MCP | Tool calls (Claude / Codex) |
-| --- | ---: | ---: | ---: |
-| **Kitsune** | **1.10M / 2.76M** | 40% / 87% | **90** / 135 |
-| Aside (CLI REPL) | 2.76M / 3.13M | 99% / 98% | 140 / **128** |
-| EgoLite (CLI) | 2.14M / 3.74M | 77% / 117% | 94 / 133 |
-| Playwright MCP | 2.78M / 3.19M | 100% / 100% | 201 / 258 |
-
-- **Success was tied.** Under each agent all four arms passed the same 12 tasks. Under Claude Code, Kitsune and
-  Playwright MCP passed one more: its answer check needs the flight number, which their answers included and the
-  Aside and EgoLite answers left out.
-- **Input:** Kitsune used the least under both agents, but by how much depends on the agent and on which attempts
-  count. Per attempt it used 31% of Playwright MCP's input under Claude Code and 51% under Codex. On the tasks every
-  arm passed, where a short failed attempt cannot look cheap, it used 40% and 87%. From the 2026-11-20 build to
-  v0.8.3, Kitsune's input under Claude Code fell on the tasks it failed and stayed the same on the tasks it passed.
-- **Tool calls:** about half of Playwright MCP's under both agents. Per attempt Kitsune made the fewest under Claude
-  Code and Aside under Codex.
-- **Time:** no consistent difference. Under Codex, Kitsune had the highest median.
-- **Kitsune's problems on 2026-11-20:** navigation to image-heavy pages timed out 7 times under Claude Code and 3 times under
-  Codex, which stopped the script that made it ([#561](https://github.com/junyeong-nero/kitsune/issues/561)). Under
-  Codex, 9 scripts ran into the 16 KB output limit. In one Claude Code task the agent asked which posts to save
-  instead of saving them.
+- **Pass rate did not separate the servers.** Both misses are the same task. Its answer check needs a flight
+  number. All four agents reported the same flight, and the Kitsune and mozilla answers left the number out. On
+  2026-12-02 all four failed this task the same way.
+- **Kitsune and dh1011 cost about the same.**
+  - Kitsune used 5% more input in total, and 13% more on the 12 tasks all four passed (1,025k vs 911k).
+  - dh1011 was cheaper on 9 tasks and Kitsune on 4.
+  - dh1011's own total moved 5% between this run and 2026-12-02, with no change to the server, so the gap is within
+    run-to-run variation.
+- **Playwright MCP used 2.8× Kitsune's input and mozilla 4.8×.** They took 16 and 33 calls per task against 7–8 for
+  the two small-surface servers, and each call returns a snapshot.
+- **Kitsune since 2026-12-02 (`71e7cd0`):**
+  - Its fixed cost fell from 2,577 to 1,500 tokens per request.
+  - Its total input fell only 4% (1,158k → 1,113k), because it made 105 calls instead of 96.
+  - The other three servers, unchanged, moved by 1–8%.
+- **Kitsune's tool errors:** four scripts stopped, each costing one extra call:
+  - a selector that matched two elements;
+  - a ref passed to `tab.query`;
+  - a stale ref;
+  - an element not found.
 
 Limits:
 
-- One attempt per task and agent; a one-task difference is within noise.
-- Kitsune's Claude Code row is from a later day and build than the rows it is compared with, and was billed through
-  an API key, not a subscription. The model, tasks, sites and grading are the same.
-- Grading has no LLM judge or UI evidence, so a rubric the backend check cannot prove fails. It is stricter than the
-  paper's grading, and these scores are not comparable to its 62.3%. Of the tasks no arm passed, the failing rubric
-  fell through to that judge in 11 of 13 under Claude Code and 12 of 14 under Codex.
-- Browser environments differ: Aside and EgoLite drove the operator's profiles; Playwright MCP and Kitsune ran an
-  isolated headless Firefox.
-- The sites ran in a GitHub codespace over forwarded ports.
-- For CLI arms one tool call is one script that can batch actions. Input counts are usage counters, not billed cost.
-- Four Claude Code attempts, one task that timed out in every arm, have no usage receipt. Their token use is unknown,
-  not zero, so Claude Code's input means and totals cover 25 attempts per arm.
+- One attempt per task; one-task pass differences and the Kitsune–dh1011 order are within noise.
+- In earlier runs every tool passed 12 of the 13 tasks, and the 13th changed only with the answer's wording. The
+  set therefore compares cost, not success. After this run the benchmark replaced it with 33 new tasks
+  ([kitsune-benchmark#164](https://github.com/junyeong-nero/kitsune-benchmark/pull/164)).
+- One mozilla attempt was rerun: the site answered "Internal Server Error" on every page after the agent submitted
+  the correct form. Counting it instead, mozilla is 11/13.
+- Grading has no LLM judge, so these scores are not comparable to the WebArena-Pro paper's. Input counts are usage
+  counters, not billed cost. The sites ran in a GitHub codespace over forwarded ports.
 
-Source: the [kitsune-benchmark report](https://github.com/junyeong-nero/kitsune-benchmark/blob/b9e1fa8/docs/results/2026-11-20-webarena-pro-four-way.md)
-and its [per-attempt CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/b9e1fa8/docs/results/2026-11-20-webarena-pro-four-way.csv),
-which has every attempt's status, score, time, tool calls, tool errors and token counts. Kitsune's Claude Code row:
-the [v0.8.3 check](https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.md)
-and its [CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.csv).
+Source: the [kitsune-benchmark report](https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-03-webarena-pro-four-arm-claude.md)
+and its [per-attempt CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-03-webarena-pro-four-arm-claude.csv). The earlier four-way comparison with
+Aside and EgoLite, on 26 tasks under Claude Code and Codex, is under
+[Earlier results](#webarena-pro-four-way-26-tasks-2026-11-20).
 
 ## Navigate throughput on one tab and on four (2026-12-01)
 
@@ -211,10 +197,86 @@ ANTHROPIC_API_KEY=... uv run python scripts/count_tool_tokens.py   # or ANTHROPI
 - #710 moved screenshots and tab management into scripts: `browser_take_screenshot` left the list
   and `browser_tabs` lists only the handoff request.
 - At session start the fixed cost is 1,500 tokens, 42% less than at `71e7cd0`; `dh1011/firefox-mcp`
-  costs 904. Task cost (passes, calls and input on the local fixtures and WebArena-Pro) has not
-  been measured again since these changes.
+  costs 904. On WebArena-Pro, total input at `571ca21` fell only 4% from `71e7cd0`
+  ([above](#webarena-pro-four-firefox-mcp-servers-13-tasks-2026-12-03)), because calls rose from
+  96 to 105.
 
 ## Earlier results
+
+### WebArena-Pro four-way, 26 tasks (2026-11-20)
+
+Aside, EgoLite, Playwright MCP and Kitsune on 26 tasks (19 test, 7 dev) from
+[WebArena-Pro](https://arxiv.org/abs/2611.17955) (NeurIPS 2026 E&D): multi-step work on 8 self-hosted apps, such as
+booking the cheapest weekend trip, registering for a course that fits a schedule or replying to every unread email.
+Two agents, Claude Code (`claude-opus-5-5`) and Codex (`gpt-6.1-sol`), one attempt per task: 208 attempts with a
+600 s budget each. An attempt passes only with a full score from the task's backend-state and answer checks.
+
+Kitsune's Claude Code row is v0.8.3: its 26 attempts were run again alone on 2026-11-25, on the same model, tasks,
+sites and grading, with an API key instead of a subscription. The other seven rows are from 2026-11-20, when Kitsune
+itself measured 13/26, 283k input and 14.0 tool calls per attempt under Claude Code. Kitsune's Codex row is that
+earlier build. The v0.8.3 run used commit `0a8ada9`; the release adds only the `kitsune setup` command on top, with
+no change to the server, tools or extension.
+
+![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 201k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 12.1 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)
+
+| Arm | Passed (Claude / Codex) | Mean score | Tool calls / attempt | Input / attempt, incl. cache | Median s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Kitsune** | 13/26 / 12/26 | 0.64 / 0.57 | **12.1** / 15.8 | **201k / 414k** | 45.5† / 70.3 |
+| Playwright MCP | 13/26 / 12/26 | 0.64 / 0.57 | 29.8 / 35.1 | 660k / 809k | **59.9** / 64.0 |
+| Aside (CLI REPL) | 12/26 / 12/26 | 0.61 / 0.57 | 16.1 / **15.6** | 463k / 512k | 67.7 / **58.6** |
+| EgoLite (CLI) | 12/26 / 12/26 | 0.61 / 0.59 | 12.8 / 17.5 | 360k / 622k | 63.9 / 68.5 |
+
+† Measured on another day and with API-key billing, so this time is not compared with the other arms'. On
+2026-11-20 Kitsune's median was 59.9 s.
+
+By split: of the 19 test tasks, Kitsune and Playwright MCP passed 7 under Claude Code and Aside and EgoLite 6; every
+arm passed 6 under Codex. Every arm passed 6 of the 7 dev tasks under both agents.
+
+Totals on the 12 tasks every arm passed under each agent. They are not the same 12 under both. The percentages are
+ratios of those totals to Playwright MCP's, not reductions:
+
+| Arm | Input, incl. cache (Claude / Codex) | vs Playwright MCP | Tool calls (Claude / Codex) |
+| --- | ---: | ---: | ---: |
+| **Kitsune** | **1.10M / 2.76M** | 40% / 87% | **90** / 135 |
+| Aside (CLI REPL) | 2.76M / 3.13M | 99% / 98% | 140 / **128** |
+| EgoLite (CLI) | 2.14M / 3.74M | 77% / 117% | 94 / 133 |
+| Playwright MCP | 2.78M / 3.19M | 100% / 100% | 201 / 258 |
+
+- **Success was tied.** Under each agent all four arms passed the same 12 tasks. Under Claude Code, Kitsune and
+  Playwright MCP passed one more: its answer check needs the flight number, which their answers included and the
+  Aside and EgoLite answers left out.
+- **Input:** Kitsune used the least under both agents, but by how much depends on the agent and on which attempts
+  count. Per attempt it used 31% of Playwright MCP's input under Claude Code and 51% under Codex. On the tasks every
+  arm passed, where a short failed attempt cannot look cheap, it used 40% and 87%. From the 2026-11-20 build to
+  v0.8.3, Kitsune's input under Claude Code fell on the tasks it failed and stayed the same on the tasks it passed.
+- **Tool calls:** about half of Playwright MCP's under both agents. Per attempt Kitsune made the fewest under Claude
+  Code and Aside under Codex.
+- **Time:** no consistent difference. Under Codex, Kitsune had the highest median.
+- **Kitsune's problems on 2026-11-20:** navigation to image-heavy pages timed out 7 times under Claude Code and 3 times under
+  Codex, which stopped the script that made it ([#561](https://github.com/junyeong-nero/kitsune/issues/561)). Under
+  Codex, 9 scripts ran into the 16 KB output limit. In one Claude Code task the agent asked which posts to save
+  instead of saving them.
+
+Limits:
+
+- One attempt per task and agent; a one-task difference is within noise.
+- Kitsune's Claude Code row is from a later day and build than the rows it is compared with, and was billed through
+  an API key, not a subscription. The model, tasks, sites and grading are the same.
+- Grading has no LLM judge or UI evidence, so a rubric the backend check cannot prove fails. It is stricter than the
+  paper's grading, and these scores are not comparable to its 62.3%. Of the tasks no arm passed, the failing rubric
+  fell through to that judge in 11 of 13 under Claude Code and 12 of 14 under Codex.
+- Browser environments differ: Aside and EgoLite drove the operator's profiles; Playwright MCP and Kitsune ran an
+  isolated headless Firefox.
+- The sites ran in a GitHub codespace over forwarded ports.
+- For CLI arms one tool call is one script that can batch actions. Input counts are usage counters, not billed cost.
+- Four Claude Code attempts, one task that timed out in every arm, have no usage receipt. Their token use is unknown,
+  not zero, so Claude Code's input means and totals cover 25 attempts per arm.
+
+Source: the [kitsune-benchmark report](https://github.com/junyeong-nero/kitsune-benchmark/blob/b9e1fa8/docs/results/2026-11-20-webarena-pro-four-way.md)
+and its [per-attempt CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/b9e1fa8/docs/results/2026-11-20-webarena-pro-four-way.csv),
+which has every attempt's status, score, time, tool calls, tool errors and token counts. Kitsune's Claude Code row:
+the [v0.8.3 check](https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.md)
+and its [CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.csv).
 
 ### Four-way, 12 tasks (2026-11-19)
 

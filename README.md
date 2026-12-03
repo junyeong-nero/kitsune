@@ -38,21 +38,27 @@ Kitsune is designed to reduce interruptions, not eliminate them: site-opened pop
 OS-level trusted input can still move focus. See the
 [shared-browser limits](https://junyeong-nero.github.io/kitsune/docs/api-reference/#shared-browser).
 
-## Tied on success. Least input.
+## Benchmark: four Firefox MCP servers
 
-**On 26 realistic web tasks Kitsune passed as many as Playwright MCP under Claude Code and Codex, and used the least input of four browser tools.**
-Aside, EgoLite, Playwright MCP and Kitsune on 26 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks: 208
-attempts, graded by the sites' backend state and the agent's answer. How much less input depends on the agent: on
-the tasks every tool passed, Kitsune used 40% of Playwright MCP's input under Claude Code and 87% under Codex, with
-about half its tool calls under both.
+**On 13 realistic web tasks, pass rate did not separate Kitsune from three other Firefox MCP servers; cost did.**
+Kitsune used 36% of Playwright MCP's input and 21% of mozilla/firefox-mcp's. It used about the same as
+dh1011/firefox-mcp.
 
-[![Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 201k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 12.1 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
+The run gave the four servers 13 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks under Claude Code: 52
+attempts, graded by the sites' backend state and the agent's answer.
 
-<sub>claude-opus-5-5 and gpt-6.1-sol, one attempt per task (19 test, 7 dev). Input includes cache, not billed cost.
-Grading has no LLM judge, so it is stricter than the WebArena-Pro paper's and not comparable to its scores. Aside and
-EgoLite used the operator's browsers; Playwright MCP and Kitsune ran an isolated Firefox. Aside (under Codex) made
-slightly fewer tool calls than Kitsune. Kitsune's Claude Code numbers are v0.8.3, run again alone on 2026-11-25; the
-rest are from 2026-11-20. <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">Results, methodology and limitations →</a></sub>
+- dh1011 and Playwright MCP passed 13/13; Kitsune and mozilla passed 12/13.
+- The misses are one task, whose check needs a flight number. All four agents found the same flight, and two of
+  them left the number out.
+
+[![WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-firefox-mcp.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
+
+<sub>claude-opus-5-5 on a Claude subscription, one attempt per task, 2026-12-03. Kitsune is main `571ca21`, the code
+of the 0.9.0 release. All four ran headless Firefox on throwaway profiles. Input includes cache and is not billed
+cost. Kitsune's 5% more input than dh1011 is within run-to-run variation. These are tasks the tools already passed,
+so the set compares cost, not success. Grading has no LLM judge, so the scores are not comparable to the WebArena-Pro
+paper's. The earlier comparison with Aside and EgoLite (26 tasks, Claude Code and Codex) is on the <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/#webarena-pro-four-way-26-tasks-2026-11-20">benchmark page</a>.
+<a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">Results, methodology and limitations →</a></sub>
 
 ## Get started
 
