@@ -159,7 +159,57 @@ async function showToolApprovals() {
     root.append(section);
   }
 }
+// Sign-ins the user can type into a terminal (#717): each with its site, the client that asked and
+// the command to run. Declining tells the agent the user will not. Site and client names are text only.
+let signInState = '';
+let signInBusy = 0;
+async function showSignIns() {
+  const requests = await browser.runtime.sendMessage({ action: 'signIns' });
+  const serialized = JSON.stringify(requests);
+  if (signInBusy || serialized === signInState) return;
+  signInState = serialized;
+  const root = document.getElementById('sign-ins');
+  root.replaceChildren();
+  for (const record of requests) {
+    const section = document.createElement('section');
+    section.className = 'handoff';
+    for (const [tag, className, text] of [
+      ['p', 'handoff-label', 'Sign-in request'],
+      ['p', 'handoff-client', record.client || ''],
+      ['h3', '', record.origin],
+      ['p', 'handoff-reason', 'Type the sign-in in a terminal on this computer, not in the chat:'],
+      ['code', 'sign-in-command', `kitsune login ${record.code}`],
+    ]) {
+      const line = document.createElement(tag);
+      line.className = className;
+      line.textContent = text;
+      section.append(line);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const button = document.createElement('button');
+    button.className = 'button button-text';
+    button.textContent = 'Decline';
+    button.addEventListener('click', async () => {
+      signInBusy += 1;
+      button.disabled = true;
+      try {
+        await browser.runtime.sendMessage({ action: 'signInDecline', code: record.code });
+      } catch {
+        resultLine.hidden = false;
+        resultLine.textContent = 'Could not decline the sign-in. Try again.';
+      } finally {
+        signInBusy -= 1;
+      }
+      await showSignIns();
+    });
+    actions.append(button);
+    section.append(actions);
+    root.append(section);
+  }
+}
 showToolApprovals();
+showSignIns();
 showHandoffs();
 showUsage();
-setInterval(() => { showToolApprovals(); showHandoffs(); showUsage(); showCount(); }, 1000);
+setInterval(() => { showToolApprovals(); showSignIns(); showHandoffs(); showUsage(); showCount(); }, 1000);

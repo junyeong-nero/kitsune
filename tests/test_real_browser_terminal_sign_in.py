@@ -30,14 +30,15 @@ from mcp.client.stdio import stdio_client
 import real_browser_harness as harness
 import test_real_browser_user_tab_reads as reads
 from test_bridge_security import _request
+from test_real_browser_handoff import BADGE, POPUP, POPUP_CLOSES
 
 USER, PASSWORD, OTP = "fox@shop.example", "c0rrect-horse-battery", "731904"
 SECRETS = (USER, PASSWORD, OTP)
-CONFIRM, ID, PASS, CODE = "[y/N] ", "ID: ", "Password: ", "One-time code: "
+CONFIRM, ID, PASS, CODE = "[y/N] ", "ID: ", "Password: ", "Verification code: "
 AGENT = {"X-Kitsune-Owner": "e2e-sign-in-agent", "X-Kitsune-Client": "e2e-sign-in-agent-1"}
 # A form's POST answers with a redirect to the page after it.
 NEXT = {"/login": "/home", "/steps": "/steps/password", "/steps/password": "/steps/code", "/steps/code": "/home",
-        "/strict": "/home"}
+        "/strict": "/home", "/digits": "/home"}
 PAGES = {
     # No autocomplete hints, as on many sign-in forms: the ID is the text field before the password.
     "/login": ("<form method=post><input name=id placeholder=ID><input type=password name=pw>"
@@ -61,10 +62,32 @@ PAGES = {
     "/fields": ("<form method=post><input name=q type=search><input name=user><input type=password name=pw>"
                 "<input name=totpPin><input name=hidden_user autocomplete=username style=display:none>"
                 "<button disabled>Sign in</button></form>"),
-    # A box per digit is not a field the command fills.
-    "/digits": ("<form method=post><input type=password name=pw>"
-                + "<input autocomplete=one-time-code maxlength=1 size=1>" * 6 + "<button>Verify</button></form>"),
+    # A code typed a digit a box: only the first box says what it is, and the page joins them when it submits.
+    "/digits": ("<form method=post><input type=password name=pw><input autocomplete=one-time-code maxlength=1 size=1>"
+                + "<input maxlength=1 size=1>" * 5 + "<input type=hidden name=code><button>Verify</button></form>"
+                "<script>document.forms[0].addEventListener('submit', () => { document.forms[0].code.value = "
+                "[...document.querySelectorAll('[maxlength]')].map(box => box.value).join(''); })</script>"),
 }
+
+
+# Reads the toolbar popup's sign-in cards and optionally clicks the button of the one with a command.
+SIGN_IN_FRAME = r"""(name, click) => {
+  const doc = content.document;
+  const cards = [...doc.querySelectorAll('#sign-ins .handoff')];
+  const text = (card, selector) => card.querySelector(selector)?.textContent ?? null;
+  let clicked = false;
+  if (click) {
+    const card = cards.find(c => text(c, '.sign-in-command') === click.command);
+    const button = card && [...card.querySelectorAll('button')].find(b => b.textContent === click.button && !b.disabled);
+    if (button) {
+      button.click();
+      clicked = true;
+    }
+  }
+  sendAsyncMessage(name, {ready: doc.readyState === 'complete', clicked,
+    cards: cards.map(card => ({site: text(card, 'h3'), client: text(card, '.handoff-client'),
+      command: text(card, '.sign-in-command'), buttons: [...card.querySelectorAll('button')].map(b => b.textContent)}))});
+}"""
 
 
 def _site():
@@ -249,7 +272,7 @@ class RealBrowserTerminalSignInTests(harness.RealBrowserTestCase):
         self.assertEqual(self.posts(self.site), [("/steps", {"email": USER}), ("/steps/password", {"pw": PASSWORD}),
                                                  ("/steps/code", {"otp": OTP})])
         self.assertIn("The page now asks for: Password.", shown)
-        self.assertIn("The page now asks for: One-time code.", shown)
+        self.assertIn("The page now asks for: Verification code.", shown)
         self.assertIn("The page shows no sign-in form now.", shown)
         self.assertNotIn(PASSWORD, shown)
         self.assertNotIn(OTP, shown)
@@ -313,8 +336,19 @@ class RealBrowserTerminalSignInTests(harness.RealBrowserTestCase):
         asked = self.call("/api/ask-user", {"reason": "sign_in", "message": "Sign in, please.", "tabId": signup})
         self.assertEqual(asked["code"], "needs_user")
         self.assertNotIn("credential", asked["state"])
-        asked, code = self.ask(self.open_tab(self.site.origin + "/digits"))
-        self.assertEqual(self.call("/api/credentials", {"op": "describe", "code": code})["fields"], ["password"])
+        # A code's boxes are one field: a code of another length is refused, and the right one fills each box.
+        digits = self.site.origin + "/digits"
+        asked, code = self.ask(self.open_tab(digits))
+        self.assertEqual(self.call("/api/credentials", {"op": "describe", "code": code})["fields"], ["password", "otp"])
+        short = self.call("/api/credentials", {"op": "fill", "code": code, "values": {"password": PASSWORD, "otp": "7319"}})
+        self.assert_error(short, "credential_not_filled", False)
+        self.assertEqual([short["state"][key] for key in ("field", "reason", "boxes")], ["otp", "code_length", 6])
+        self.assertEqual(self.page_values(digits, "[name=pw]", "[maxlength]"), ["", ""])
+        self.assertEqual(self.call("/api/credentials", {"op": "fill", "code": code,
+                                                        "values": {"password": PASSWORD, "otp": OTP}}),
+                         {"ok": True, "submitted": True})
+        self.assertEqual(self.posts(self.site), [("/digits", {"pw": PASSWORD, "code": OTP})])
+        self.posts(self.site).clear()
         url = self.site.origin + "/fields"
         asked, code = self.ask(self.open_tab(url))
         described = self.call("/api/credentials", {"op": "describe", "code": code})
@@ -359,6 +393,63 @@ class RealBrowserTerminalSignInTests(harness.RealBrowserTestCase):
         self.assertEqual(self.call("/api/credentials", {"op": "fill", "code": code,
                                                         "values": {"password": PASSWORD}})["code"],
                          "credential_code_invalid")
+
+    def parent(self, script):
+        debugger = harness.RemoteDebugger(self.browser.rdp_port)
+        try:
+            return debugger.evaluate_in_parent(script)
+        finally:
+            debugger.close()
+
+    def popup(self, click=None):
+        return self.parent(POPUP % {"extension": json.dumps(harness.EXTENSION_ID),
+                                    "frame": json.dumps(SIGN_IN_FRAME), "click": json.dumps(click)})
+
+    def popup_cards(self, wanted, timeout=20):
+        """The popup's sign-in cards once wanted(cards) holds: popup.js polls every second."""
+        deadline = time.monotonic() + timeout
+        while True:
+            cards = self.popup()["cards"]
+            if wanted(cards):
+                return cards
+            self.assertLess(time.monotonic(), deadline, cards)
+            time.sleep(0.3)
+
+    def test_the_toolbar_popup_shows_a_request_and_declines_it(self):
+        self.addCleanup(self.parent, POPUP_CLOSES % json.dumps(harness.EXTENSION_ID))
+        url = self.site.origin + "/login?popup"
+        tab = self.open_tab(url)
+        asked, code = self.ask(tab, self.as_agent)
+        command = f"kitsune login {code}"
+
+        def shows(command):
+            return lambda cards: any(card["command"] == command for card in cards)
+
+        def badge():
+            return self.parent(BADGE % json.dumps(harness.EXTENSION_ID))["text"]
+
+        # Other tests of this class may have left requests pending: the popup lists every one.
+        cards = self.popup_cards(shows(command))
+        (card,) = [card for card in cards if card["command"] == command]
+        self.assertEqual(card, {"site": self.site.origin, "client": AGENT["X-Kitsune-Owner"], "command": command,
+                                "buttons": ["Decline"]})
+        self.assertEqual(badge(), str(len(cards)))
+        # Declined here, the request is over for the agent and for the terminal.
+        self.assertTrue(self.popup({"command": command, "button": "Decline"})["clicked"])
+        left = self.popup_cards(lambda cards: not shows(command)(cards))
+        self.assertEqual(len(left), len(cards) - 1)
+        self.assertEqual(badge(), str(len(left)) if left else "")
+        self.assertEqual(self.sign_in_state(tab, code)["status"], "declined")
+        status, shown = self.login(code, (CONFIRM, "y"))
+        self.assertEqual(status, 1, shown)
+        self.assertIn("This sign-in code is not valid", shown)
+        self.assertEqual(self.page_values(url, "[name=id]", "[name=pw]"), ["", ""])
+        # A request that ends in the terminal leaves the popup by itself.
+        asked, code = self.ask(tab, self.as_agent)
+        self.popup_cards(shows(f"kitsune login {code}"))
+        status, shown = self.login(code, (CONFIRM, "y"), (ID, USER), (PASS, PASSWORD))
+        self.assertEqual(status, 0, shown)
+        self.popup_cards(lambda cards: not shows(f"kitsune login {code}")(cards))
 
     def test_without_a_terminal_the_command_asks_the_bridge_nothing(self):
         tab = self.open_tab(self.site.origin + "/login?pipe")

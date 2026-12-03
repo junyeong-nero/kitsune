@@ -54,8 +54,8 @@ h2, h3 { font-size: 14px; font-weight: 600; }
 .metric-time { font-size: 18px; }
 .usage .note { grid-column: 1 / -1; }
 .note { color: var(--muted); font-size: 11px; line-height: 1.5; }
-#handoffs:empty { display: none; }
-#handoffs { display: grid; gap: 12px; margin-top: 16px; }
+#handoffs:empty, #sign-ins:empty { display: none; }
+#handoffs, #sign-ins { display: grid; gap: 12px; margin-top: 16px; }
 .handoff {
   min-width: 0;
   padding: 16px;
@@ -67,6 +67,7 @@ h2, h3 { font-size: 14px; font-weight: 600; }
 .handoff-client { margin-bottom: 12px; color: var(--muted); font-size: 11px; }
 .handoff-url { margin-top: 4px; color: var(--muted); font-size: 11px; }
 .handoff-reason { margin: 12px 0 16px; font-size: 12px; }
+.sign-in-command { display: block; margin: -8px 0 16px; font: 12px ui-monospace, monospace; user-select: all; }
 .actions { justify-content: flex-end; gap: 8px; }
 .tab-controls { margin-top: 16px; }
 .section-heading { margin-bottom: 12px; }

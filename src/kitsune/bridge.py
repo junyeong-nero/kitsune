@@ -2124,6 +2124,8 @@ def _needs_user_message(reason, evidence):
         host = urlsplit(str(evidence["popup"])).hostname or "a sign-in page"
         return (f"Sign in: the browser blocked the sign-in window ({host}) the agent's click opened. "
                 "Click the sign-in button yourself.")
+    if reason == "sign_in" and evidence.get("field") == "one-time-code":
+        return "Enter the verification code this page asks for."
     if reason == "sign_in":
         return "Sign in on this page."
     if reason == "human_check":
@@ -2208,12 +2210,12 @@ async def _tab_needs_user(body):
 # ── Terminal sign-in (docs/api-reference.md#terminal-sign-in, #717) ──
 # browser_ask_user(sign_in) on a tab that shows sign-in fields also issues a short code. The user runs
 # `kitsune login <code>` in a terminal on this machine, confirms the site there, and types the ID,
-# password or one-time code; POST /api/credentials sends them to the extension, which fills and
+# password or verification code; POST /api/credentials sends them to the extension, which fills and
 # submits the form. The values go from that request to the page and nowhere else: not into a result an
 # agent reads, the request's record, the audit log or the bridge log. The code is no secret: it names
 # the request, and the bearer token authorizes the fill as it does every request.
 CREDENTIAL_TTL = 300
-# One code covers the steps of one sign-in (ID, then password, then a one-time code) and a retry or two.
+# One code covers the steps of one sign-in (ID, then password, then a verification code) and a retry or two.
 CREDENTIAL_MAX_FILLS = 6
 CREDENTIAL_MAX_REQUESTS = 50
 # How long a submitted page may take to show the sign-in's next field: a single-page sign-in shows a
@@ -2260,7 +2262,39 @@ async def _offer_credentials(tab_id):
             "userTab": not (isinstance(writable, dict) and writable.get("ok") is True),
             "status": "pending", "fills": 0, "typing": False, "submitted": False}
     _credential_requests[code]["expires"] = now_s + CREDENTIAL_TTL
+    await _publish_sign_ins()
     return {"code": code, "origin": origin, "expiresInSeconds": CREDENTIAL_TTL}
+
+
+async def _publish_sign_ins():
+    """Send the pending requests to an extension whose toolbar popup lists them: the code, the site, the
+    tab, the client and when the code expires (ms since the epoch). The popup can decline one."""
+    socket = extension_ws
+    if socket is None or not extension_info.get("signIns"):
+        return
+    now_s, wall = time.monotonic(), time.time()
+    requests = [{"code": code, "origin": entry["origin"], "tabId": entry["tabId"], "client": entry["client"],
+                 "expires": int((wall + entry["expires"] - now_s) * 1000)}
+                for code, entry in _credential_requests.items() if _credential_usable(entry)]
+    try:
+        async with _get_ws_send_lock():
+            if socket is extension_ws:
+                await socket.send(json.dumps({"type": "signIns", "requests": requests}))
+    except websockets.exceptions.ConnectionClosed:
+        pass
+
+
+def _credential_usable(entry):
+    """Whether a request can still be described, filled or declined."""
+    return (entry is not None and entry["status"] == "pending" and entry["expires"] >= time.monotonic()
+            and entry["fills"] < CREDENTIAL_MAX_FILLS)
+
+
+async def _decline_credentials(entry):
+    """The user will not sign in: in the terminal, or in the toolbar popup."""
+    entry["status"] = "declined"
+    _audit("fillCredentials", {"tabId": entry["tabId"], "origin": entry["origin"]}, False, "declined", 0)
+    await _publish_sign_ins()
 
 
 def _credential_code(code):
@@ -2306,14 +2340,12 @@ async def _credentials(body):
     if op not in ("describe", "fill", "decline"):
         return {"error": "op must be describe, fill or decline", "code": "invalid_argument", "retryable": False}
     entry = _credential_requests.get(_credential_code(body.get("code")))
-    if (entry is None or entry["status"] != "pending" or entry["expires"] < time.monotonic()
-            or entry["fills"] >= CREDENTIAL_MAX_FILLS):
+    if not _credential_usable(entry):
         return _credential_error("This sign-in code is not valid: it is unknown, expired or already used",
                                  "credential_code_invalid", "Ask the agent for a new sign-in code.")
     request = {"tabId": entry["tabId"], "origin": entry["origin"]}
     if op == "decline":
-        entry["status"] = "declined"
-        _audit("fillCredentials", request, False, "declined", 0)
+        await _decline_credentials(entry)
         return {"ok": True}
     if op == "describe":
         page = await _credential_page(entry)
@@ -2341,6 +2373,7 @@ async def _credentials(body):
         _user_tabs_writable.reset(writable)
         entry["typing"] = "next" in result
     _invalidate_cache_for_action("fillCredentials")
+    await _publish_sign_ins()
     _audit("fillCredentials", {**request, "fields": sorted(values), **({"trusted": result["trusted"]}
                                                                       if result.get("trusted") else {})},
            not result.get("error"), result.get("error"), (time.time() - t0) * 1000)
@@ -2361,6 +2394,10 @@ async def _fill_credentials(entry, values, focus=True):
         return filled if isinstance(filled, dict) else {"error": "invalid extension reply"}
     trusted = [item["field"] for item in filled.get("rejected") or []]
     for item in filled.get("rejected") or []:
+        if "target" not in item:  # a code's boxes: the keyboard's focus would have to follow the page's
+            return _credential_error(
+                f"The page ignored the {item['field']} Kitsune filled into its boxes; nothing was submitted",
+                "credential_not_filled", "Sign in on the page yourself.", field=item["field"], reason="code_boxes")
         typed = await trusted_type({"tabId": entry["tabId"], "selector": item["target"], "clear": True,
                                     "text": values[item["field"]], **({} if focus else {"focus": False})})
         if typed.get("error"):
@@ -2393,7 +2430,10 @@ async def _fill_credentials(entry, values, focus=True):
                 result["moved"] = page.get("origin")
         elif page.get("fields") and result["submitted"] and entry["fills"] < CREDENTIAL_MAX_FILLS:
             result["next"] = page["fields"]
-    if "next" not in result:
+    if "next" in result:
+        # The next page may ask for a code that is still on its way to the user's phone.
+        entry["expires"] = time.monotonic() + CREDENTIAL_TTL
+    elif entry["status"] == "pending":  # not declined in the toolbar popup meanwhile
         entry.update(status="done", submitted=result["submitted"])
     return result
 
@@ -3202,6 +3242,14 @@ async def ws_handler(websocket):
                     if data.get("popupUsage") is True:
                         extension_info["popupUsage"] = True
                         await _publish_popup_usage()
+                    if data.get("signIns") is True:
+                        extension_info["signIns"] = True
+                        await _publish_sign_ins()
+                continue
+            if data.get("type") == "signInDecline":  # the toolbar popup's Decline on a terminal sign-in (#717)
+                entry = _credential_requests.get(_credential_code(data.get("code")))
+                if extension_ws is websocket and _credential_usable(entry):
+                    await _decline_credentials(entry)
                 continue
             if data.get("type") == "state":
                 if extension_ws is websocket:

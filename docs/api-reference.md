@@ -700,7 +700,7 @@ On the default tool list the hint ends `browser_recover(action="ask", reason, me
 | `reason` | When | `evidence` |
 |---|---|---|
 | `human_check` | A shown frame of a known CAPTCHA or verification widget, by origin and path: reCAPTCHA (`www.google.com` or `www.recaptcha.net`, `/recaptcha/api2/` or `/recaptcha/enterprise/` `anchor` or `bframe`), hCaptcha (`*.hcaptcha.com/captcha/…`) or Cloudflare Turnstile (`challenges.cloudflare.com/cdn-cgi/challenge-platform/…`), also in a shadow root. Not an invisible widget (`size=invisible`), a challenge frame still hidden, or `http`. Gone once every response field of these widgets on the page (`g-recaptcha-response`, `h-captcha-response`, `cf-turnstile-response`) holds a token, the widget solved | `widget` (`recaptcha`, `hcaptcha`, `turnstile`), `frame` (its origin and path) |
-| `sign_in` | A shown password field, or a shown field whose `autocomplete` is `current-password`, `username` or `webauthn`, unless a shown field sets a new password (`autocomplete="new-password"`: a sign-up or a password change). A shown CAPTCHA comes first | `field` (`password`, `username`, `webauthn`) |
+| `sign_in` | A shown password field, a shown field whose `autocomplete` is `current-password`, `username` or `webauthn`, or a shown verification code field (as a [terminal sign-in](#terminal-sign-in) finds it, #717), unless a shown field sets a new password (`autocomplete="new-password"`: a sign-up or a password change). A shown CAPTCHA comes first. A code field's `message` is "Enter the verification code this page asks for." | `field` (`password`, `username`, `webauthn`, `one-time-code`) |
 | `sign_in` | A click whose OAuth or OpenID Connect request (`client_id` with `response_type` or `redirect_uri`), SAML request (`SAMLRequest`) or Firebase sign-in handler (`/__/auth/handler`) popup the popup blocker refused (see [Script-opened popups](#script-opened-popups)) | `popup` (its origin and path) |
 | `trusted_input` | A click on a link whose tab the popup blocker dropped and Kitsune could not open (see [Popup-blocked links](#popup-blocked-links)), or a click whose `expect` was not met while its target is still shown (see [Action outcomes](#action-outcomes)) | `popup_blocked: "link"`, or `target_visible: true` |
 
@@ -3571,22 +3571,24 @@ Submitted. The page shows no sign-in form now. The agent checks the page and goe
    returns `state.credential`: `{ "code": "abcd-efgh", "origin": "https://shop.example",
    "expiresInSeconds": 300 }`. The code names the request for 5 minutes and is not a secret: the
    bridge token authorizes the command, as it does every local request. Asking again for the same
-   tab and site returns the same code, for another 5 minutes. No code is issued when the tab shows
-   no field to fill (a passkey-only sign-in, a sign-up or password change, a sign-in inside a
-   frame) or the extension predates this.
+   tab and site returns the same code, for another 5 minutes. A page that asks for a verification
+   code alone gets one too. No code is issued when the tab shows no field to fill (a passkey-only
+   sign-in, a sign-up or password change, a sign-in inside a frame) or the extension predates this.
 2. **You run the command.** It needs a terminal: with a pipe or a file for input or output it
    exits with status 2 and sends nothing. It shows the site's origin, the page title, whose tab it
-   is and the client that asked (its owner id, or its name once it opened a handoff session), then asks `Sign in to <host>? [y/N]`. Anything but `y` or `yes`
-   declines: nothing reaches the page, and the agent's call returns `needs_user` with
-   `state.decision: "declined"`. Ctrl-C at any prompt declines too.
-3. **You type.** The ID is echoed. The password and a one-time code are not. Nothing you type is
-   written to an argument, the environment or a file, and nothing is saved for a later sign-in.
+   is and the client that asked (its owner id, or its name once it opened a handoff session), then
+   asks `Sign in to <host>? [y/N]`. Anything but `y` or `yes` declines: nothing reaches the page,
+   and the agent's call returns `needs_user` with `state.decision: "declined"`. Ctrl-C at any
+   prompt declines too.
+3. **You type.** The ID is echoed. The password and a verification code are not. Nothing you type
+   is written to an argument, the environment or a file, and nothing is saved for a later sign-in.
 4. **The page is filled and submitted.** The extension checks that the page's origin is still the
    one the code was issued for, sets the fields with `input` and `change` events, and submits
    their form as a user's submit would (its submit control, else `requestSubmit`). If the same
-   site then shows another sign-in field (a password page after an ID page, a one-time code, the
-   same form again after a wrong password), the command asks for it and goes on, up to 6 fills per
-   code. A single-page sign-in may show a spinner first, so a submitted page that shows no sign-in
+   site then shows another sign-in field (a password page after an ID page, a verification code,
+   the same form again after a wrong password), the command asks for it and goes on, up to 6 fills
+   per code. Each such step gives the code another 5 minutes, so the prompt can wait for a text
+   message to arrive. A single-page sign-in may show a spinner first, so a submitted page that shows no sign-in
    field is read again for up to 5 seconds. A finished sign-in shows none, so its last step takes
    those 5 seconds, unless the tab went on to another site. A page that takes longer to show its
    next step ends the code; the agent then asks again.
@@ -3603,10 +3605,20 @@ editable inputs:
 | --- | --- |
 | Password | `type=password` or `autocomplete=current-password` |
 | ID | `autocomplete=username`; else the `text`, `email` or `tel` input before the password in its form |
-| One-time code | `autocomplete=one-time-code`, or a name, id, placeholder or `aria-label` such as `otp`, `totp`, `2fa`, `verification code`. A box per digit (`maxlength=1`) is not filled |
+| Verification code (from an authenticator app, a text message or an email) | `autocomplete=one-time-code`, or a name, id, placeholder or `aria-label` such as `otp`, `totp`, `2fa`, `verification code`; or 4 to 8 single-character inputs (`maxlength=1`) of one form, which take the code a character a box |
 
 A field the command filled, the ID included, reads as a
 [sensitive field](#sensitive-field-redaction) for as long as it stays in the page.
+
+A code typed a character a box has to have as many characters as the page has boxes. When the
+page submits the code itself at its last character and takes the boxes away, the command does not
+submit it again. A sign-in the site confirms on another device (a push to your phone) shows no field: the
+command ends after the password, and the agent reads the page once you have confirmed.
+
+**The toolbar popup** lists each pending request with its site, the client that asked and its
+command, and counts them on the toolbar badge. **Decline** there answers as `N` in the terminal
+does: the agent's call returns `state.decision: "declined"` and the code is no longer valid. A
+request leaves the list when it ends or expires. Nothing typed in the terminal reaches the popup.
 
 **Your own tabs.** The command also fills a tab the agent cannot write, without a
 [handoff](#requesting-and-returning-a-tab): your `y` in the terminal is your consent to that one
@@ -3628,14 +3640,14 @@ The command's errors (`code`), each with nothing filled:
 | `credential_code_invalid` | The code is unknown, expired, declined, already used for a finished sign-in, or used up. One error for all of them |
 | `credential_origin_changed` | The tab shows another site than the one the code was issued for (`state.origin`, `state.expected`). The code stays valid for the first site |
 | `credential_field_missing` | The page no longer shows a field that was typed for |
-| `credential_not_filled` | The page ignored the filled value and the OS keyboard could not type it (`state.field`, `state.reason`) |
+| `credential_not_filled` | The page ignored the filled value and the OS keyboard could not type it (`state.field`, `state.reason`); the code typed has another length than the page's boxes (`state.reason: "code_length"`, `state.boxes`); or the boxes ignored a filled code, which the OS keyboard does not type (`"code_boxes"`) |
 
 Other results end the code after a submit: a CAPTCHA the page shows next (`human_check: true`),
 or a sign-in form on another site the tab went on to (`moved`, its origin), such as an identity
 provider. The agent then sees that page and asks again if it needs to.
 
-Not covered: sign-in fields inside a frame, passkeys, CAPTCHAs, and pages without a `<form>`
-beyond filling their fields. `browser_set_policy(readonly=True)` refuses the fill. What this
+Not covered: sign-in fields inside a frame, passkeys, CAPTCHAs, a site's "send the code again"
+button, and pages without a `<form>` beyond filling their fields. `browser_set_policy(readonly=True)` refuses the fill. What this
 does and does not protect is under [Security](security.md).
 
 ### WordPress workflow

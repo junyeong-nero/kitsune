@@ -6,17 +6,22 @@ in-process MCP sessions and bridge of test_elicitation_approval with a faked ext
 bridge's results, records and audit log are the real ones; tests/test_real_browser_terminal_sign_in.py
 fills real pages.
 """
+import asyncio
 import contextlib
 import io
 import json
 import re
+import tempfile
 import time
 import unittest
 from unittest.mock import AsyncMock, patch
 
 import anyio
 from mcp import types
+from websockets.asyncio.client import connect
+
 from test_ask_user import AskUserTestCase, PageExtension, SIGN_IN, answer
+from test_bridge_security import Bridge, _request
 from test_elicitation_approval import AGENT_TAB
 
 from kitsune import bridge, cli, login, server
@@ -337,6 +342,144 @@ class FillTests(TerminalSignInTestCase):
         self.assertEqual(self.credentials("fill", code, values={"password": PASSWORD})["code"], INVALID)
 
 
+class VerificationCodeTests(TerminalSignInTestCase):
+    """A code from an authenticator app, a text message or an email is typed in the terminal too."""
+
+    def test_a_page_that_asks_for_a_code_alone_gets_a_code_for_the_terminal(self):
+        self.extension.hint = {"reason": "sign_in", "evidence": {"field": "one-time-code"}}
+        self.extension.steps = [["otp"]]
+        result, asked = self.ask_sign_in()
+        code = asked["state"]["credential"]["code"]
+        self.assertIn("verification code", asked["hint"])
+        self.assertEqual(self.credentials("describe", code)["fields"], ["otp"])
+        self.assertEqual(self.credentials("fill", code, values={"otp": OTP}), {"ok": True, "submitted": True})
+        self.assertEqual(self.resume(asked)[1]["via"], "credentials")
+        self.assertEqual(bridge._needs_user_message("sign_in", {"field": "one-time-code"}),
+                         "Enter the verification code this page asks for.")
+        self.assertSecretsStayedOnThePage()
+
+    def test_each_page_of_the_sign_in_gives_the_code_its_time_again(self):
+        # The password is typed near the end of the code's five minutes; the text message takes a while.
+        self.extension.steps = [["username", "password"], ["otp"]]
+        code = self.ask_sign_in()[1]["state"]["credential"]["code"]
+        issued = time.monotonic()
+        with patch.object(bridge.time, "monotonic", return_value=issued + bridge.CREDENTIAL_TTL - 20):
+            self.assertEqual(self.credentials("fill", code, values={"username": USER, "password": PASSWORD})["next"],
+                             ["otp"])
+        with patch.object(bridge.time, "monotonic", return_value=issued + bridge.CREDENTIAL_TTL + 200):
+            self.assertEqual(self.credentials("fill", code, values={"otp": OTP}), {"ok": True, "submitted": True})
+        self.assertEqual(self.extension.typed["otp"], OTP)
+
+    def test_boxes_that_ignore_a_filled_code_are_not_typed_into_with_the_os_keyboard(self):
+        self.extension.steps = [["otp"]]
+        code = self.ask_sign_in()[1]["state"]["credential"]["code"]
+
+        async def boxes(action, params=None, timeout=30, real=self.extension.__call__):
+            if action == "fillCredentials":  # a code's boxes come back without a ref to type into
+                return {"ok": True, "filled": [], "submitted": False, "rejected": [{"field": "otp"}]}
+            return await real(action, params, timeout)
+
+        typed = AsyncMock()
+        with patch.object(bridge, "_send_to_extension_raw", new=boxes), patch.object(bridge, "trusted_type", new=typed):
+            failed = self.credentials("fill", code, values={"otp": OTP})
+        self.assertEqual((failed["code"], failed["state"]), ("credential_not_filled", {"field": "otp", "reason": "code_boxes"}))
+        typed.assert_not_awaited()
+
+
+class PopupTests(TerminalSignInTestCase):
+    def test_a_decline_in_the_popup_during_a_fill_stays_the_answer(self):
+        result, asked = self.ask_sign_in()
+        code = asked["state"]["credential"]["code"]
+
+        async def declined_meanwhile(action, params=None, timeout=30, real=self.extension.__call__):
+            if action == "fillCredentials":
+                await bridge._decline_credentials(bridge._credential_requests[code])
+            return await real(action, params, timeout)
+
+        with patch.object(bridge, "_send_to_extension_raw", new=declined_meanwhile):
+            self.credentials("fill", code, values={"username": USER, "password": PASSWORD})
+        self.assertEqual(bridge._credential_status(code)["status"], "declined")
+        self.assertEqual(self.resume(asked)[1]["state"]["decision"], "declined")
+
+
+class PopupWireTests(unittest.IsolatedAsyncioTestCase):
+    """The pending sign-ins a real bridge lists for the toolbar popup, over the extension's WebSocket."""
+
+    async def asyncSetUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        self.bridge = Bridge(self.home.name)
+        await asyncio.to_thread(self.bridge.start)
+        self.addAsyncCleanup(asyncio.to_thread, self.bridge.stop)
+        self.pushes = []
+
+    def socket(self):
+        return connect(f"ws://127.0.0.1:{self.bridge.ws_port}", origin="moz-extension://sign-in-popup-test")
+
+    async def extension(self, socket):
+        """Answer the bridge as an extension whose tab 9 shows a sign-in, and keep what it lists."""
+        page = {"ok": True, "origin": ORIGIN, "title": "Sign in", "fields": ["username", "password"],
+                "url": ORIGIN + "/login", "needs_user": SIGN_IN}
+        async for raw in socket:
+            message = json.loads(raw)
+            if message.get("type") == "signIns":
+                self.pushes.append(message["requests"])
+            elif "action" in message:
+                result = page if message["action"] in ("getPageInfo", "credentialFields") else {"ok": True}
+                await socket.send(json.dumps({"id": message["id"], "result": result}))
+
+    async def post(self, path, body):
+        headers = {**self.bridge.auth(), "Content-Type": "application/json"}
+        status, _, text = await asyncio.to_thread(_request, self.bridge.http_port, "POST", path, headers,
+                                                  self.bridge.host, json.dumps(body), 30)
+        self.assertEqual(status, 200, text)
+        return json.loads(text)
+
+    async def listed(self, count):
+        """The requests of the count-th list the bridge sent."""
+        deadline = time.monotonic() + 5
+        while len(self.pushes) < count:
+            self.assertLess(time.monotonic(), deadline, self.pushes)
+            await asyncio.sleep(0.02)
+        return self.pushes[count - 1]
+
+    async def test_the_bridge_lists_a_request_until_it_ends_and_takes_the_popups_decline(self):
+        async with self.socket() as socket:
+            answering = asyncio.create_task(self.extension(socket))
+            self.addCleanup(answering.cancel)
+            await socket.send(json.dumps({"type": "hello", "version": "test", "build": "dev", "signIns": True}))
+            self.assertEqual(await self.listed(1), [])
+            asked = await self.post("/api/ask-user", {"reason": "sign_in", "message": "Sign in, please.", "tabId": 9})
+            code = asked["state"]["credential"]["code"]
+            (request,) = await self.listed(2)
+            self.assertEqual({key: request[key] for key in ("code", "origin", "tabId", "client")},
+                             {"code": code, "origin": ORIGIN, "tabId": 9, "client": None})
+            self.assertAlmostEqual(request["expires"] / 1000, time.time() + bridge.CREDENTIAL_TTL, delta=5)
+            # Declined in the popup: the list is empty again, the agent's poll sees the answer, the code is dead.
+            await socket.send(json.dumps({"type": "signInDecline", "code": code}))
+            self.assertEqual(await self.listed(3), [])
+            state = await self.post("/api/needs-user", {"tabId": 9, "credential": code})
+            self.assertEqual(state["credential"]["status"], "declined")
+            dead = await self.post("/api/credentials", {"op": "describe", "code": code})
+            self.assertEqual(dead["code"], INVALID)
+            # A request that ends in the terminal leaves the list too.
+            asked = await self.post("/api/ask-user", {"reason": "sign_in", "message": "Sign in, please.", "tabId": 9})
+            self.assertEqual(len(await self.listed(4)), 1)
+            await self.post("/api/credentials", {"op": "decline", "code": asked["state"]["credential"]["code"]})
+            self.assertEqual(await self.listed(5), [])
+            self.assertNotIn("typed", json.dumps(self.pushes))
+
+    async def test_an_extension_from_before_the_popup_list_is_sent_nothing(self):
+        async with self.socket() as socket:
+            answering = asyncio.create_task(self.extension(socket))
+            self.addCleanup(answering.cancel)
+            await socket.send(json.dumps({"type": "hello", "version": "old", "build": "dev"}))
+            asked = await self.post("/api/ask-user", {"reason": "sign_in", "message": "Sign in, please.", "tabId": 9})
+            self.assertIn("credential", asked["state"])
+            await asyncio.sleep(0.2)
+            self.assertEqual(self.pushes, [])
+
+
 class SpinnerTests(TerminalSignInTestCase):
     """A single-page sign-in shows no field while it asks its server for the next step."""
 
@@ -475,10 +618,10 @@ class CommandTests(TerminalSignInTestCase):
         result, asked = self.ask_sign_in()
         status, out, prompts = self.login(asked["state"]["credential"]["code"], [USER, PASSWORD, OTP])
         self.assertEqual(status, 0, out)
-        self.assertEqual(prompts, ["Sign in to shop.example? [y/N] ", "ID: ", "Password: ", "One-time code: "])
+        self.assertEqual(prompts, ["Sign in to shop.example? [y/N] ", "ID: ", "Password: ", "Verification code: "])
         self.assertIn(f"  Site    {ORIGIN}\n  Page    Sign in\n  Tab     {AGENT_TAB}, a tab the agent works in\n"
                       f"  Client  {server._client.owner_id}\n", out)
-        self.assertIn("The page now asks for: One-time code.", out)
+        self.assertIn("The page now asks for: Verification code.", out)
         self.assertIn("The page shows no sign-in form now.", out)
         self.assertEqual(self.extension.typed, {"username": USER, "password": PASSWORD, "otp": OTP})
         self.assertEqual(self.resume(asked)[1]["via"], "credentials")

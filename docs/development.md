@@ -125,7 +125,8 @@ clock), tails of `browser.log` and `bridge.log` (tokens redacted), `resources.js
 `uv run python scripts/sign_in_demo.py` serves a local shop on `http://127.0.0.1:8717` to try a
 [terminal sign-in](api-reference.md#terminal-sign-in) on: a form that comes back with an error
 after a wrong password, a single-page sign-in (ID, password, code) with framework-style fields,
-and a page that takes only trusted input. It prints its account when it starts and shows it on no
+the same with the code typed a digit a box, a page that asks for a verification code alone, and a
+page that takes only trusted input. It prints its account when it starts and shows it on no
 page. Ask an agent to open `/account` and tell you the last order, then type the account into
 `kitsune login <code>`. `tests/test_real_browser_sign_in_demo.py` runs that against the same pages.
 

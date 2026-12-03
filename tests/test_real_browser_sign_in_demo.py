@@ -110,7 +110,7 @@ class RealBrowserSignInDemoTests(harness.RealBrowserTestCase):
         self.assertEqual(self.demo.attempts, [
             ("/api/id", ACCOUNT["id"], True), ("/api/password", ACCOUNT["password"], True),
             ("/api/otp", WRONG_CODE, False), ("/api/otp", ACCOUNT["otp"], True)])
-        self.assertEqual(shown.count("The page now asks for: One-time code."), 2, shown)
+        self.assertEqual(shown.count("The page now asks for: Verification code."), 2, shown)
         self.assertIn("The page shows no sign-in form now.", shown)
         signed_in = self.call("/api/snapshot", {"tabId": tab, "text": True})
         self.assertIn("Welcome back, Fox", signed_in["snapshot"])
@@ -121,6 +121,36 @@ class RealBrowserSignInDemoTests(harness.RealBrowserTestCase):
         self.assertEqual(self.call("/api/needs-user", {"tabId": tab, "credential": code})["credential"],
                          {"status": "done", "submitted": True})
         self.assertNotKept(json.dumps([signed_in, account]))
+
+    def test_a_code_typed_a_digit_a_box_is_filled_and_the_page_submits_it_itself(self):
+        tab = self.open_tab(self.site.origin + "/app?boxes")
+        code = self.ask(tab)
+        status, shown = self.login(code, (CONFIRM, "y"), (ID, ACCOUNT["id"]), (PASS, ACCOUNT["password"]),
+                                   (CODE, ACCOUNT["otp"]))
+        self.assertEqual(status, 0, shown)
+        # Six boxes and no button: the page took each digit into its state and sent the code once.
+        self.assertEqual(self.demo.attempts, [
+            ("/api/id", ACCOUNT["id"], True), ("/api/password", ACCOUNT["password"], True),
+            ("/api/otp", ACCOUNT["otp"], True)])
+        signed_in = self.call("/api/snapshot", {"tabId": tab, "text": True})
+        self.assertIn("Welcome back, Fox", signed_in["snapshot"])
+        self.assertNotKept(json.dumps(signed_in))
+
+    def test_a_verification_code_alone_is_typed_in_the_terminal(self):
+        # A page that asks for the second factor only, as a site does on a new device.
+        tab = self.open_tab(self.site.origin + "/verify")
+        hint = self.call("/api/page-info", {"tabId": tab})["needs_user"]
+        self.assertEqual((hint["reason"], hint["evidence"], hint["message"]),
+                         ("sign_in", {"field": "one-time-code"}, "Enter the verification code this page asks for."))
+        code = self.ask(tab)
+        self.assertEqual(self.call("/api/credentials", {"op": "describe", "code": code})["fields"], ["otp"])
+        status, shown = self.login(code, (CONFIRM, "y"), (CODE, WRONG_CODE), (CODE, ACCOUNT["otp"]))
+        self.assertEqual(status, 0, shown)
+        self.assertNotIn(ID, shown, "only the code was asked for")
+        self.assertEqual(self.demo.attempts, [("/verify", WRONG_CODE, False), ("/verify", ACCOUNT["otp"], True)])
+        self.assertEqual(self.call("/api/page-info", {"tabId": tab})["url"], self.site.origin + "/account")
+        self.assertNotIn(ACCOUNT["otp"], shown)
+        self.assertNotKept()
 
 
 if __name__ == "__main__":

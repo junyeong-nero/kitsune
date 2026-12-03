@@ -8,7 +8,9 @@ Its sign-in pages behave as real ones do, and the server checks what they send:
     /app      a single-page sign-in: an ID step, a password step and a code step in one document,
               with a spinner between them. Its fields are controlled as a framework's are: the
               page submits its own state, which only an input event the page accepts updates,
-              and its button stays disabled until that state is valid.
+              and its button stays disabled until that state is valid. /app?boxes takes the code
+              a digit a box, with no button: the last digit submits it.
+    /verify   a verification code alone, as a site asks for on a new device.
     /strict   the classic form, on a page that keeps only what a user types (trusted input).
     /account  the page behind the sign-in: it redirects to /classic without a session.
 
@@ -42,6 +44,7 @@ button:disabled { background: #f0b08c }
            border-radius: 50%; animation: spin .8s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 a { color: #c2410c } ul { padding-left: 18px } li { margin: 8px 0 }
+.boxes { display: flex; gap: 8px; margin-top: 6px } .boxes input { text-align: center; padding: 11px 0; margin: 0 }
 </style>"""
 
 
@@ -60,10 +63,22 @@ def classic(action, error="", user=""):
 </form>""")
 
 
+def verify(error=""):
+    """A verification code alone: the sign-in's second factor on a page of its own."""
+    return page("Verify", f"""<h1>Check your phone</h1><p class=sub>We sent a 6-digit code to the number ending in 21.</p>
+<form method=post action=/verify>
+<label>Verification code<input name=code inputmode=numeric autocomplete=one-time-code maxlength=6></label>
+<button>Verify</button>
+{f'<p class=error role=alert>{error}</p>' if error else ''}
+</form>""")
+
+
 INDEX = page("Sign-in demo", """<h1>Sign-in demo</h1><p class=sub>Pages to try <code>kitsune login</code> on</p>
 <ul><li><a href=/account>Your account</a>: behind the sign-in
 <li><a href=/classic>Classic form</a>
 <li><a href=/app>Single-page sign-in</a>: ID, password, code
+<li><a href=/app?boxes>Single-page sign-in</a>: the code a digit a box
+<li><a href=/verify>Verification code only</a>
 <li><a href=/strict>Trusted input only</a></ul>""")
 
 STRICT_SCRIPT = "<script>addEventListener('input', e => { if (!e.isTrusted) e.target.value = ''; }, true)</script>"
@@ -81,7 +96,8 @@ const STEPS = {
         '<input name=code inputmode=numeric autocomplete=one-time-code maxlength=6>', v => /^[0-9]{6}$/.test(v)],
 };
 const root = document.getElementById('root');
-const wait = new URLSearchParams(location.search).get('wait');
+const query = new URLSearchParams(location.search);
+const wait = query.get('wait'), boxes = query.has('boxes');
 const pause = () => new Promise(resolve => setTimeout(resolve, wait === null ? 600 : Number(wait)));
 
 function control(input, onChange) {
@@ -99,6 +115,18 @@ function control(input, onChange) {
   });
 }
 
+async function submit() {
+  const step = state.step, value = state.value;
+  Object.assign(state, { step: 'busy', value: '', error: '' });
+  render();
+  const reply = await (await fetch('/api/' + step, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ value, ticket: state.ticket }) })).json();
+  await pause();
+  Object.assign(state, reply.ok ? { step: reply.next, ticket: reply.ticket, name: reply.name || '' }
+    : { step, error: reply.error });
+  render();
+}
+
 function render() {
   if (state.step === 'busy') { root.innerHTML = '<div class=spinner role=progressbar aria-label=Loading></div>'; return; }
   if (state.step === 'done') {
@@ -107,23 +135,27 @@ function render() {
     return;
   }
   const [label, action, field, valid] = STEPS[state.step];
+  const error = state.error ? '<p class=error role=alert>' + state.error + '</p>' : '';
+  if (state.step === 'otp' && boxes) {
+    // A digit a box and no button: each digit moves on to the next box, and the last one submits.
+    const digit = '<input inputmode=numeric maxlength=1 size=1 aria-label=Digit>';
+    root.innerHTML = '<h1>Sign in</h1><p class=sub>to Kitsune Demo Shop</p><form><label>' + label +
+      '</label><div class=boxes>' + digit.repeat(6) + '</div>' + error + '</form>';
+    const digits = Array(6).fill(''), inputs = [...root.querySelectorAll('input')];
+    inputs.forEach((input, index) => control(input, value => {
+      digits[index] = value;
+      state.value = digits.join('');
+      if (valid(state.value)) submit();
+      else if (value) inputs[index + 1]?.focus();
+    }));
+    root.querySelector('form').addEventListener('submit', event => event.preventDefault());
+    return;
+  }
   root.innerHTML = '<h1>Sign in</h1><p class=sub>to Kitsune Demo Shop</p><form><label>' + label + field +
-    '</label><button disabled>' + action + '</button>' +
-    (state.error ? '<p class=error role=alert>' + state.error + '</p>' : '') + '</form>';
+    '</label><button disabled>' + action + '</button>' + error + '</form>';
   const input = root.querySelector('input'), button = root.querySelector('button');
   control(input, value => { state.value = value; button.disabled = !valid(value); });
-  root.querySelector('form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const step = state.step, value = state.value;
-    Object.assign(state, { step: 'busy', value: '', error: '' });
-    render();
-    const reply = await (await fetch('/api/' + step, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ value, ticket: state.ticket }) })).json();
-    await pause();
-    Object.assign(state, reply.ok ? { step: reply.next, ticket: reply.ticket, name: reply.name || '' }
-      : { step, error: reply.error });
-    render();
-  });
+  root.querySelector('form').addEventListener('submit', event => { event.preventDefault(); submit(); });
 }
 render();
 </script>"""
@@ -171,6 +203,8 @@ def site():
                 self.reply(200, classic("/strict") + STRICT_SCRIPT)
             elif path == "/app":
                 self.reply(200, APP)
+            elif path == "/verify":
+                self.reply(200, verify())
             elif path == "/account" and self.signed_in():
                 self.reply(200, page("Your account", f"<h1>Your account</h1><p class=sub>Welcome back, Fox.</p>"
                                      f"<p>Last order: <b>#{ORDER}</b>, arriving Friday.</p><p><a href=/logout>Sign out</a></p>"))
@@ -195,6 +229,13 @@ def site():
                     script = STRICT_SCRIPT if path == "/strict" else ""
                     user = form.get("id", "").replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
                     self.reply(200, classic(path, "The ID or password is wrong.", user) + script)
+            elif path == "/verify":
+                sent = dict(parse_qsl(body)).get("code")
+                self.attempts.append((path, sent, sent == ACCOUNT["otp"]))
+                if sent == ACCOUNT["otp"]:
+                    self.redirect("/account", [self.session()])
+                else:
+                    self.reply(200, verify("That code is not right."))
             elif path in ("/api/id", "/api/password", "/api/otp"):
                 sent = json.loads(body or "{}")
                 step, value, ticket = path.rsplit("/", 1)[1], sent.get("value"), sent.get("ticket")

@@ -2,7 +2,7 @@
 
 browser_ask_user(sign_in) gives the agent a code for the sign-in its tab shows. Run on the machine
 the browser runs on, this command shows the site the code signs in to and asks to confirm it, reads
-the ID, the password and a one-time code, and posts them to the local bridge, which has the
+the ID, the password and a verification code, and posts them to the local bridge, which has the
 extension fill and submit the form (docs/api-reference.md#terminal-sign-in). What is typed here goes
 to that request only: not into an argument, the environment or a file, and the agent learns only
 how the sign-in ended.
@@ -14,13 +14,15 @@ from urllib.parse import urlsplit
 from .errors import failed
 
 # For the agent: with the stop that has the code (bridge), and when its prompt went unanswered (server).
-AGENT_HINT = ("They can type their ID and password in a terminal on this machine, so that it never "
-              "passes through this chat: `kitsune login {code}` (without an install, `uvx "
-              "kitsune-browser-mcp login {code}`). Never ask for a password in your reply.")
+AGENT_HINT = ("They can type their ID, password or verification code in a terminal on this machine, so that it "
+              "never passes through this chat: `kitsune login {code}` (without an install, `uvx "
+              "kitsune-browser-mcp login {code}`). Never ask for a password or a code in your reply.")
 # For the user, in the MCP client's prompt.
-USER_LINE = "Or type your ID and password in a terminal on this machine, not here: kitsune login {code}"
+USER_LINE = ("Or type your ID, password or verification code in a terminal on this machine, not here: "
+             "kitsune login {code}")
 
-LABELS = {"username": "ID", "password": "Password", "otp": "One-time code"}
+# A verification code: from an authenticator app, a text message or an email.
+LABELS = {"username": "ID", "password": "Password", "otp": "Verification code"}
 # Above the bridge's own limit for a fill (bridge.BridgeHandler's /api/credentials route).
 REQUEST_SECONDS = 160
 

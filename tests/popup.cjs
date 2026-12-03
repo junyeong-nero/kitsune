@@ -15,7 +15,8 @@ function popup() {
   const elements = new Map();
   const messages = [];
   const responses = {};
-  const state = { connected: true, calls: 0, lastActivity: null, requests: [], tabs: [], count: 0, toolApprovals: [] };
+  const state = { connected: true, calls: 0, lastActivity: null, requests: [], tabs: [], count: 0, toolApprovals: [],
+    signIns: [] };
   let poll;
   const get = id => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -32,6 +33,8 @@ function popup() {
         if (message.action === 'handoffs') return { requests: state.requests, tabs: state.tabs };
         if (message.action === 'toolApprovals') return state.toolApprovals;
         if (message.action === 'toolApprovalDecision') { state.toolApprovals = []; return { ok: true }; }
+        if (message.action === 'signIns') return state.signIns;
+        if (message.action === 'signInDecline') { state.signIns = []; return { ok: true }; }
         if (message.action === 'handoffDecision') state.requests = [];
         if (message.action === 'takeBackHandoff') state.tabs = [];
         if (message.action === 'closeAgentTabs') { const closed = state.count; state.count = 0; return { closed }; }
@@ -132,6 +135,31 @@ async function testToolApprovalCards() {
   }
 }
 
+async function testSignInCards() {
+  // #717: a sign-in the user can type in a terminal shows its site and command; site and client stay text.
+  const h = popup();
+  const record = { code: 'abcd-efgh', origin: 'https://shop.example', client: '<img onerror=alert(1)>', tabId: 7,
+    expires: 400000 };
+  h.state.signIns = [record];
+  await h.poll();
+  const card = h.get('sign-ins').children[0];
+  assert.deepEqual(card.children.slice(0, 5).map(el => [el.tag, el.textContent]), [
+    ['p', 'Sign-in request'], ['p', record.client], ['h3', 'https://shop.example'],
+    ['p', 'Type the sign-in in a terminal on this computer, not in the chat:'], ['code', 'kitsune login abcd-efgh']]);
+  assert.ok(card.children.every(el => !('innerHTML' in el) && !('href' in el)));
+  await h.poll();
+  assert.equal(h.get('sign-ins').children[0], card, 'unchanged polling preserves keyboard focus');
+  const [decline] = card.children.at(-1).children;
+  assert.equal(decline.textContent, 'Decline');
+  await decline.listeners.click();
+  assert.deepEqual(h.messages.find(msg => msg.action === 'signInDecline'), { action: 'signInDecline', code: 'abcd-efgh' });
+  assert.equal(h.get('sign-ins').children.length, 0);
+  // A request without a client name leaves its line empty.
+  h.state.signIns = [{ ...record, client: null }];
+  await h.poll();
+  assert.equal(h.get('sign-ins').children[0].children[1].textContent, '');
+}
+
 async function testBrowserTheme() {
   let theme = { colors: { popup: '#12221a', popup_text: '#e0eee5' }, properties: { color_scheme: 'dark' } };
   let updated;
@@ -186,6 +214,7 @@ function testFixedWidth() {
   await testPendingCleanupStaysDisabledAndRecovers();
   await testHandoffActionsAndSafeLabels();
   await testToolApprovalCards();
+  await testSignInCards();
   await testBrowserTheme();
   console.log('popup: ok');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -112,6 +112,25 @@ async function main() {
   assert.equal(await load([input({ type: 'text', name: 'password', placeholder: 'Sign in to continue' })]).info(),
     undefined);
 
+  // #717: a verification code is the user's to give too: a field with the one-time-code token or named
+  // like one, or the 4 to 8 single-character boxes a code is typed into.
+  const code = { reason: 'sign_in', evidence: { field: 'one-time-code' } };
+  assert.deepEqual(await load([input({ type: 'text', autocomplete: 'one-time-code' })]).info(), code);
+  assert.deepEqual(await load([input({ type: 'tel' }, { name: 'totpPin' })]).info(), code);
+  assert.deepEqual(await load([input({ type: 'text' }, { placeholder: 'Verification code' })]).info(), code);
+  const boxes = count => Array.from({ length: count }, () => input({ type: 'text' }, { maxLength: 1 }));
+  assert.deepEqual(await load(boxes(6)).info(), code);
+  assert.deepEqual(await load([input({ type: 'search', name: 'q' }), ...boxes(4)]).info(), code);
+  for (const count of [1, 3, 9]) assert.equal(await load(boxes(count)).info(), undefined, `${count} boxes`);
+  assert.equal(await load(boxes(6).map(box => Object.assign(box, { hidden: true, style: { display: 'none' } }))).info(),
+    undefined, 'boxes not shown');
+  // The password comes first where both show; a sign-up's code is not a sign-in; a postal code is no code.
+  assert.deepEqual(await load([input({ type: 'password' }), input({ type: 'text', autocomplete: 'one-time-code' })]).info(),
+    { reason: 'sign_in', evidence: { field: 'password' } });
+  assert.equal(await load([input({ type: 'text', autocomplete: 'one-time-code' }),
+    input({ type: 'password', autocomplete: 'new-password' })]).info(), undefined);
+  assert.equal(await load([input({ type: 'text' }, { name: 'postal_code', placeholder: 'Code' })]).info(), undefined);
+
   // Known CAPTCHA and verification frames by origin and path, with the widget and the frame's origin and path.
   for (const [src, widget, shown] of [
     ['https://www.google.com/recaptcha/api2/anchor?ar=1&k=key&size=normal', 'recaptcha',
