@@ -13,7 +13,14 @@ only with a full score from the task's backend-state and answer checks.
 Kitsune is main `571ca21`, the code of the 0.9.0 release: the release commit changes only version numbers. All four
 servers ran Playwright's Firefox, headless, on throwaway profiles, signed in before the timer started.
 
-![WebArena-Pro, 13 tasks, 52 attempts, Claude Code. Passed: Kitsune 12/13, dh1011/firefox-mcp 13/13, Playwright MCP 13/13, mozilla/firefox-mcp 12/13. Mean input tokens per attempt: Kitsune 86k, dh1011 82k, Playwright MCP 239k, mozilla 411k. Mean tool calls per attempt: Kitsune 8.1, dh1011 6.9, Playwright MCP 16.4, mozilla 32.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-firefox-mcp.svg)
+![WebArena-Pro, 13 tasks, Claude Code. MCP servers, 2026-12-03: Kitsune 12/13, 86k input tokens and 8.1 tool calls per attempt; Playwright MCP 13/13, 239k, 16.4; mozilla/firefox-mcp 12/13, 411k, 32.8. Agentic browsers, the same 13 tasks from the 2026-11-20 run: Aside 12/13, 227k, 11.6; EgoLite 12/13, 176k, 7.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-grouped.svg)
+
+The figure shows three of the four servers; `dh1011/firefox-mcp` is in the table below. Its second group is Aside and
+EgoLite on the same 13 tasks, taken from the [2026-11-20 run](#webarena-pro-four-way-26-tasks-2026-11-20): a
+different day, in their own apps on existing profiles. Kitsune's row is from 2026-12-03; in the 2026-11-20 run
+Kitsune passed all 13 with 100k input and 8.2 calls per attempt. Both runs count calls and input the same
+way; an Aside or EgoLite call is one CLI command running a JavaScript snippet. Aside and EgoLite missed only the
+flight-number task below, with the same flight and no number.
 
 | Server | Fixed tokens | Passed | Tool calls | Tool errors | Input, incl. cache | Median s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
