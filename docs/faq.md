@@ -3,8 +3,8 @@
 ## How is it different from Playwright MCP?
 
 Playwright MCP launches its own browser, which suits testing. Kitsune attaches to the
-[Firefox-based browser](browsers.md) window you already use and shares it with you: agent
-tabs open in the background and your tabs are read-only to the agent. With
+[supported Firefox-based browser](browsers.md) window you already use and shares it with
+you: agent tabs open in the background and your tabs are read-only to the agent. With
 `KITSUNE_SCRIPTING=0` it publishes Playwright MCP's 25 core tools unchanged, so prompts carry
 over. See the [benchmark](benchmark.md).
 
