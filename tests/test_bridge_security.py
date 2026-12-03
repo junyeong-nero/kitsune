@@ -70,12 +70,12 @@ def _request(port, method, path, headers=None, host=None, body=None, timeout=5):
 class Bridge:
     """A real bridge daemon process owned by one test."""
 
-    def __init__(self, home, token=SYNTHETIC_TOKEN):
+    def __init__(self, home, token=SYNTHETIC_TOKEN, env=None):
         self.home = home
         self.token = token
         self.http_port = _free_port()
         self.ws_port = _free_port()
-        self.env = _bridge_env(home, self.http_port, self.ws_port, token)
+        self.env = {**_bridge_env(home, self.http_port, self.ws_port, token), **(env or {})}
         self.log_path = Path(home) / f"bridge-{self.http_port}.log"
         self.process = None
 
@@ -362,6 +362,7 @@ class BridgeHttpSecurityTests(unittest.TestCase):
 
 class BridgeWebSocketOriginTests(unittest.TestCase):
     EXTENSION_ORIGIN = "moz-extension://00000000-0000-4000-8000-000000000000"
+    CHROME_ORIGIN = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -381,12 +382,16 @@ class BridgeWebSocketOriginTests(unittest.TestCase):
     def test_non_extension_origins_are_rejected(self):
         for origin in (None, "", "null", "https://evil.example", "http://127.0.0.1",
                        f"http://localhost:{self.bridge.http_port}", "https://moz-extension.evil.example",
-                       "file://"):
+                       "https://chrome-extension.evil.example", "file://"):
             with self.subTest(origin=origin):
                 self.assert_rejected(origin)
                 status = self.bridge.status()
                 self.assertFalse(status["extension_connected"])
                 self.assertEqual(status["extension_generation"], 0)
+
+    def test_chrome_extension_origins_are_rejected_by_default(self):
+        self.assert_rejected(self.CHROME_ORIGIN)
+        self.assertFalse(self.bridge.status()["extension_connected"])
 
     def test_extension_origin_connects(self):
         ws = self.connect(self.EXTENSION_ORIGIN)
@@ -413,6 +418,39 @@ class BridgeWebSocketOriginTests(unittest.TestCase):
         self.assertTrue(after["extension_connected"])
         self.assertEqual(after["extension_generation"], before["extension_generation"])
         self.assertFalse(extension.closed_by_server(timeout=0.3))
+
+
+class BridgeChromeExtensionIdTests(unittest.TestCase):
+    """The Chrome build (#589) connects only from an extension ID in KITSUNE_CHROME_EXTENSION_IDS."""
+    LISTED_ID = "abcdefghijklmnopabcdefghijklmnop"
+    OTHER_LISTED_ID = "ponmlkjihgfedcbaponmlkjihgfedcba"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = {"KITSUNE_CHROME_EXTENSION_IDS": f" {self.LISTED_ID}, {self.OTHER_LISTED_ID} "}
+        self.bridge = Bridge(temp.name, env=env).start()
+        self.addCleanup(self.bridge.stop)
+
+    def connect(self, origin):
+        ws = RawWebSocket(self.bridge.ws_port, origin)
+        self.addCleanup(ws.close)
+        return ws
+
+    def test_listed_ids_connect(self):
+        for extension_id in (self.LISTED_ID, self.OTHER_LISTED_ID):
+            with self.subTest(extension_id=extension_id):
+                self.assertTrue(self.connect(f"chrome-extension://{extension_id}").upgraded)
+
+    def test_unlisted_ids_are_rejected(self):
+        for origin in ("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", f"chrome-extension://{self.LISTED_ID}x",
+                       f"chrome-extension://{self.LISTED_ID}/", "chrome-extension://"):
+            with self.subTest(origin=origin):
+                self.assertTrue(self.connect(origin).closed_by_server(), f"origin {origin!r} was not rejected")
+                self.assertEqual(self.bridge.status()["extension_generation"], 0)
+
+    def test_firefox_still_connects(self):
+        self.assertTrue(self.connect(BridgeWebSocketOriginTests.EXTENSION_ORIGIN).upgraded)
 
 
 class BridgeDaemonLockTests(unittest.TestCase):

@@ -4,7 +4,9 @@ The bridge protects against:
 
 - **Web pages calling the local API.** The HTTP API needs a bearer token and sends no CORS headers.
 - **DNS rebinding.** Requests with a `Host` other than `127.0.0.1`/`localhost` are rejected.
-- **Pages posing as the extension.** The WebSocket accepts only `moz-extension://` origins.
+- **Pages posing as the extension.** The WebSocket accepts only `moz-extension://` origins, and
+  `chrome-extension://` origins of the extension IDs in `KITSUNE_CHROME_EXTENSION_IDS` (unset by
+  default; [Chrome build](development.md#chrome-build-proof-of-concept)).
 
 It does not protect against:
 

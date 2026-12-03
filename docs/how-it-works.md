@@ -5,7 +5,7 @@ agent ──stdio──▶ kitsune (MCP server, one per agent)
                     │ HTTP 127.0.0.1:47651 + bearer token
                     ▼
                  bridge daemon (one per user, started on demand)
-                    │ WebSocket 127.0.0.1:47652, moz-extension:// origin only
+                    │ WebSocket 127.0.0.1:47652, moz-extension:// origin only (+ opted-in Chrome IDs)
                     ▼
                  Kitsune extension ──▶ tabs (content scripts)
 ```

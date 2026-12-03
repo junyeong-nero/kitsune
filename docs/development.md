@@ -22,6 +22,26 @@ In JSON or TOML configs, use `"command": "uv"` with
 uv run python scripts/build_extension.py signed   # then load build/extension-signed/manifest.json
 ```
 
+### Chrome build (proof of concept)
+
+The Chrome MV3 build (#589) connects to the bridge and reads tabs; screenshots, request
+interception and Firefox-only APIs do not work yet.
+
+```bash
+uv run python scripts/build_extension.py chrome   # then load build/extension-chrome unpacked
+```
+
+The bridge accepts it only from the extension IDs in `KITSUNE_CHROME_EXTENSION_IDS`
+(comma-separated, [Configuration](configuration.md)): any Chrome extension could otherwise connect
+and receive the browser commands. Copy the ID from `chrome://extensions` (an unpacked extension's
+ID follows its directory), set the variable in the MCP client's environment, and run
+`kitsune-bridge stop` so the next start picks it up.
+
+The bridge serves one extension connection, and the newest replaces the older one. The replaced
+extension, in Chrome or Firefox, stays disconnected until you reload it or restart the browser,
+instead of taking the bridge back. Chrome restarting the extension's service worker on its own
+does not reconnect it.
+
 To test the installed-package path, build both wheels and run from them:
 
 ```bash

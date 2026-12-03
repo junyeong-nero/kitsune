@@ -82,6 +82,9 @@ WORKFLOW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workflo
 TOKEN_FILE = os.path.join(DATA_DIR, "token")
 ALLOWED_HOSTS = {f"127.0.0.1:{HTTP_PORT}", f"localhost:{HTTP_PORT}"}
 ALLOWED_WS_ORIGIN_PREFIX = "moz-extension://"
+# The Chrome build (#589) connects only from the extension IDs listed here (comma-separated):
+# any Chrome extension could otherwise connect and take over the extension connection.
+CHROME_EXTENSION_IDS_ENV = "KITSUNE_CHROME_EXTENSION_IDS"
 # Paths that a browser tab navigates to directly and cannot attach a token.
 UNAUTHENTICATED_GET_PATHS = {"/view"}
 # The largest body the bridge reads to answer an unauthenticated request (see drain_body).
@@ -2929,7 +2932,9 @@ def _parse_workflow_text(content, variables=None):
 # websockets rejects any other Origin (or a missing one) with HTTP 403 during
 # the handshake, before ws_handler runs: a web page connecting here would
 # otherwise replace the real extension and receive its commands.
-ALLOWED_WS_ORIGINS = [_re.compile(_re.escape(ALLOWED_WS_ORIGIN_PREFIX) + ".*")]
+CHROME_EXTENSION_IDS = _env_names(CHROME_EXTENSION_IDS_ENV, ())
+ALLOWED_WS_ORIGINS = [_re.compile(_re.escape(ALLOWED_WS_ORIGIN_PREFIX) + ".*"),
+                      *(f"chrome-extension://{extension_id}" for extension_id in CHROME_EXTENSION_IDS)]
 
 
 async def _publish_popup_usage():
@@ -3047,6 +3052,8 @@ async def serve_extension_ws(port):
     # oversized frame closed the socket ("Extension disconnected"). Allow big frames.
     options = {"origins": ALLOWED_WS_ORIGINS, "process_response": _log_rejected_ws_origin,
                "max_size": 256 * 1024 * 1024}
+    if CHROME_EXTENSION_IDS:
+        _log(f"Also accepting the Chrome build from extension IDs {', '.join(CHROME_EXTENSION_IDS)}")
     if os.name != "nt":
         return await ws_serve(ws_handler, "127.0.0.1", port, **options)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
