@@ -38,8 +38,9 @@ ID follows its directory), set the variable in the MCP client's environment, and
 `kitsune-bridge stop` so the next start picks it up.
 
 The bridge serves one extension connection, and the newest replaces the older one. The replaced
-extension, in Chrome or Firefox, stays disconnected until it restarts (reload it, restart the
-browser, or Chrome restarts its service worker), instead of taking the bridge back.
+extension, in Chrome or Firefox, stays disconnected until you reload it or restart the browser,
+instead of taking the bridge back. Chrome restarting the extension's service worker on its own
+does not reconnect it.
 
 To test the installed-package path, build both wheels and run from them:
 

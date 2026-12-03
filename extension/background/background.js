@@ -16,9 +16,14 @@ const MAX_RECONNECT_DELAY = 15000;
 // The bridge closes a connection with 1012 when a newer Kitsune connection replaces it: Kitsune in
 // another browser or profile, such as the Chrome build (#589). Reconnecting would take the bridge
 // back a second later, and the two would replace each other for as long as both run. A replaced
-// extension connects again when it restarts. A bridge that exits never sends 1012.
+// extension connects again when it is reloaded or the browser restarts. A bridge that exits never
+// sends 1012.
 const CLOSE_REPLACED = 1012;
 let replacedByNewerConnection = false;
+// Chrome reruns this script whenever it restarts the service worker, which it does on its own
+// after the worker idles, so the Chrome build also keeps the flag in storage.session (cleared when
+// Chrome quits or the extension reloads). Firefox's background page lives as long as the extension.
+const REPLACED_STORAGE_KEY = 'replacedByNewerConnection';
 
 // Policies survive document navigation, but are cleared when a tab closes.
 const dialogPolicies = new Map();
@@ -950,6 +955,9 @@ const MANIFEST_HASH = (async () => {
 function connect() {
   // Kill any existing connection first
   cleanup();
+  if (replacedByNewerConnection && KITSUNE_BUILD === 'chrome') {
+    browser.storage.session.remove(REPLACED_STORAGE_KEY).catch(() => {});
+  }
   replacedByNewerConnection = false;
   
   try {
@@ -1005,6 +1013,9 @@ function connect() {
       if (event?.code === CLOSE_REPLACED) {
         console.log('[Kitsune] Replaced by a newer Kitsune connection; not reconnecting');
         replacedByNewerConnection = true;
+        if (KITSUNE_BUILD === 'chrome') {
+          browser.storage.session.set({ [REPLACED_STORAGE_KEY]: true }).catch(() => {});
+        }
         return;
       }
       scheduleReconnect();
@@ -4229,10 +4240,25 @@ async function clickAndWaitNavigation(tabId, selector, timeout, first, authoriza
 }
 
 // == Init ==
-connect();
+// Chrome: the storage.session read of REPLACED_STORAGE_KEY, until it finishes. A restarted
+// service worker connects only after it, or it would take the bridge back.
+let replacedFlagRestored = null;
+if (KITSUNE_BUILD === 'chrome') {
+  replacedFlagRestored = browser.storage.session.get(REPLACED_STORAGE_KEY).catch(() => ({})).then(stored => {
+    replacedFlagRestored = null;
+    if (stored?.[REPLACED_STORAGE_KEY]) replacedByNewerConnection = true;
+  });
+  connectUnlessConnected();
+} else {
+  connect();
+}
 // onStartup and onInstalled fire just after the connect() above, on browser start and on
 // install or update. Connecting again would replace a connection that is opening or open (#299).
 function connectUnlessConnected() {
+  if (replacedFlagRestored) {
+    replacedFlagRestored.then(connectUnlessConnected);
+    return;
+  }
   if (replacedByNewerConnection) return;
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
   connect();

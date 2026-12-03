@@ -13,7 +13,9 @@ function event() {
 }
 
 // The extension's background script with a WebSocket that opens and closes when the test says so.
-function background({ tabs = {} } = {}) {
+// build: KITSUNE_BUILD as scripts/build_extension.py sets it. session: browser.storage.session's
+// contents, which outlive a restart of Chrome's service worker (a second background()).
+function background({ tabs = {}, build = 'dev', session = {} } = {}) {
   const sockets = [];
   const logs = [];
   class WebSocket {
@@ -42,6 +44,11 @@ function background({ tabs = {} } = {}) {
       getURL: path => `moz-extension://kitsune/${path}`,
     },
     webRequest: { onBeforeRequest: event(), onHeadersReceived: event() },
+    storage: { session: {
+      get: async key => (key in session ? { [key]: session[key] } : {}),
+      set: async items => { Object.assign(session, items); },
+      remove: async key => { delete session[key]; },
+    } },
   };
   const context = vm.createContext({
     browser, URL, WebSocket, Date, crypto, TextEncoder, Blob,
@@ -49,9 +56,12 @@ function background({ tabs = {} } = {}) {
     setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
     console: { log: (...args) => logs.push(args.join(' ')), error() {} },
   });
-  vm.runInContext(fs.readFileSync('extension/background/background.js', 'utf8'), context);
+  const source = fs.readFileSync('extension/background/background.js', 'utf8');
+  const buildLine = "const KITSUNE_BUILD = 'dev';";
+  assert.ok(source.includes(buildLine));
+  vm.runInContext(source.replace(buildLine, `const KITSUNE_BUILD = '${build}';`), context);
   return {
-    browser, context, sockets,
+    browser, context, sockets, session,
     socket: () => sockets[sockets.length - 1],
     reconnects: () => logs.filter(line => line.startsWith('[Kitsune] Reconnecting in')).length,
   };
@@ -109,6 +119,41 @@ async function testAConnectionReplacedByTheBridgeStaysClosed() {
   }
 }
 
+async function testAReplacedChromeWorkerStaysClosedAfterItRestarts() {
+  // Chrome restarts an idle service worker on its own (the reconnect alarm, a tab event), which
+  // reruns background.js. The restarted worker must not take the bridge back either.
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const first = background({ build: 'chrome' });
+  first.browser.runtime.onStartup.fire();  // before the storage read finishes
+  await settle();
+  assert.equal(first.sockets.length, 1, 'a fresh worker connects once the read finishes');
+  await first.socket().open();
+  first.socket().onclose({ code: 1012 });
+  await settle();
+  assert.deepEqual(first.session, { replacedByNewerConnection: true });
+
+  const restarted = background({ build: 'chrome', session: first.session });
+  restarted.browser.runtime.onStartup.fire();  // as the alarm calls connectUnlessConnected
+  await settle();
+  restarted.browser.runtime.onInstalled.fire({ reason: 'update' });
+  await settle();
+  assert.equal(restarted.sockets.length, 0, 'the restarted worker stays disconnected');
+  restarted.context.connect();  // an explicit connect clears the flag
+  await settle();
+  assert.deepEqual(restarted.session, {});
+
+  // Other closes leave nothing behind, so the next worker connects.
+  const other = background({ build: 'chrome' });
+  await settle();
+  await other.socket().open();
+  other.socket().onclose({ code: 1006 });
+  await settle();
+  assert.deepEqual(other.session, {});
+  const next = background({ build: 'chrome', session: other.session });
+  await settle();
+  assert.equal(next.sockets.length, 1);
+}
+
 async function testARepliedCommandOutlivesItsReplacedSocket() {
   // The bridge matches replies to pending commands by id on any connection, and fails a
   // command only once it handles the close of the socket it was sent on. A command that
@@ -157,6 +202,7 @@ async function testPopupUsageIsConnectionScopedAndPrivate() {
   await testStartupEventsKeepTheLoadTimeConnection();
   await testReplacedSocketDoesNotCloseItsReplacement();
   await testAConnectionReplacedByTheBridgeStaysClosed();
+  await testAReplacedChromeWorkerStaysClosedAfterItRestarts();
   await testARepliedCommandOutlivesItsReplacedSocket();
   console.log('extension reconnect ok');
 })().catch(error => { console.error(error); process.exit(1); });
