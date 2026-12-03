@@ -2,8 +2,8 @@
 
 <!-- mcp-name: io.github.junyeong-nero/kitsune -->
 
-[Kitsune](https://github.com/junyeong-nero/kitsune) connects your MCP client to the Firefox,
-Zen or LibreWolf browser you already have open.
+[Kitsune](https://github.com/junyeong-nero/kitsune) connects your MCP client to a recent
+Firefox-based browser you already have open ([supported browsers](https://junyeong-nero.github.io/kitsune/docs/browsers/)).
 
 1. [Install the browser extension](https://junyeong-nero.github.io/kitsune/docs/installation/#1-install-the-browser-extension).
 2. Register the MCP server with your agents:
