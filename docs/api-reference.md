@@ -3563,6 +3563,7 @@ Sign in to shop.example? [y/N] y
 Press Enter alone to leave a field as it is.
 ID: fox@shop.example
 Password:
+Filling the page and waiting for its answer...
 Submitted. The page shows no sign-in form now. The agent checks the page and goes on.
 ```
 
@@ -3583,8 +3584,12 @@ Submitted. The page shows no sign-in form now. The agent checks the page and goe
 4. **The page is filled and submitted.** The extension checks that the page's origin is still the
    one the code was issued for, sets the fields with `input` and `change` events, and submits
    their form as a user's submit would (its submit control, else `requestSubmit`). If the same
-   site then shows another sign-in field (a password page after an ID page, a one-time code), the
-   command asks for it and goes on, up to 6 fills per code.
+   site then shows another sign-in field (a password page after an ID page, a one-time code, the
+   same form again after a wrong password), the command asks for it and goes on, up to 6 fills per
+   code. A single-page sign-in may show a spinner first, so a submitted page that shows no sign-in
+   field is read again for up to 5 seconds. A finished sign-in shows none, so its last step takes
+   those 5 seconds, unless the tab went on to another site. A page that takes longer to show its
+   next step ends the code; the agent then asks again.
 5. **The agent goes on.** `browser_resume` of the agent's stop returns
    `{ "ok": true, "answer": "done", "via": "credentials", "reason": "sign_in", "tabId": 12, … }`.
    On a client with elicitation the open prompt closes with that result. `submitted: false` is

@@ -87,6 +87,7 @@ def main(code: str) -> int:
                 post("decline")
                 print("Nothing entered. Nothing was typed into the page.")
                 return 1
+            print("Filling the page and waiting for its answer...")
             result = post("fill", values=values)
             values.clear()
             if failed(result):

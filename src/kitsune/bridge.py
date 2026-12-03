@@ -2216,6 +2216,10 @@ CREDENTIAL_TTL = 300
 # One code covers the steps of one sign-in (ID, then password, then a one-time code) and a retry or two.
 CREDENTIAL_MAX_FILLS = 6
 CREDENTIAL_MAX_REQUESTS = 50
+# How long a submitted page may take to show the sign-in's next field: a single-page sign-in shows a
+# spinner while it asks its server. A finished sign-in shows none, so its last step waits this long.
+CREDENTIAL_NEXT_SECONDS = 5
+CREDENTIAL_NEXT_POLL_SECONDS = 0.3
 CREDENTIAL_FIELDS = ("username", "password", "otp")
 CREDENTIAL_VALUE_CHARS = 1000
 _CREDENTIAL_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # read aloud or typed on a phone: no 0/o or 1/l/i
@@ -2372,7 +2376,15 @@ async def _fill_credentials(entry, values, focus=True):
             return _credential_error("The page did not keep what the OS keyboard typed; nothing was submitted",
                                      "credential_not_filled", "Sign in on the page yourself.")
     result = {"ok": True, "submitted": filled.get("submitted") is True, **({"trusted": trusted} if trusted else {})}
-    page = await send_to_extension("credentialFields", {"tabId": entry["tabId"]}, timeout=15)
+    deadline = time.monotonic() + (CREDENTIAL_NEXT_SECONDS if result["submitted"] else 0)
+    while True:
+        page = await send_to_extension("credentialFields", {"tabId": entry["tabId"]}, timeout=15)
+        read = isinstance(page, dict) and not page.get("error")
+        # A field or a CAPTCHA is what comes next; another site means this one's sign-in is over.
+        if (read and (page.get("fields") or page.get("needs_user") or page.get("origin") != entry["origin"])
+                or time.monotonic() >= deadline):
+            break
+        await asyncio.sleep(CREDENTIAL_NEXT_POLL_SECONDS)
     if isinstance(page, dict) and not page.get("error"):
         if (page.get("needs_user") or {}).get("reason") == "human_check":
             result["human_check"] = True

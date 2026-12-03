@@ -43,6 +43,8 @@ class SignInExtension(PageExtension):
         self.typed = {}  # what reached the page
         self.writable = []  # whether user tabs were writable for each fillCredentials
         self.old = False  # an extension from before #717
+        self.spinner = 0  # how many reads after a submit show a page that is still loading its next step
+        self.loading = 0
 
     async def __call__(self, action, params=None, timeout=30):
         params = dict(params or {})
@@ -53,6 +55,9 @@ class SignInExtension(PageExtension):
                     "retryable": False}
         if action == "credentialFields":
             self.sent.append((action, params))
+            if self.loading:
+                self.loading -= 1
+                return {"ok": True, "origin": self.origin, "title": "Sign in", "fields": []}
             return {"ok": True, "origin": self.origin, "title": "Sign in",
                     "fields": list(self.steps[0]) if self.steps else [],
                     **({"needs_user": self.hint} if self.hint else {})}
@@ -73,6 +78,7 @@ class SignInExtension(PageExtension):
         if not self.form:
             return {"ok": True, "filled": kinds, "submitted": False}
         self.steps.pop(0)
+        self.loading = self.spinner
         if not self.steps:
             self.hint = self.after
         return {"ok": True, "filled": kinds, "submitted": True}
@@ -88,9 +94,11 @@ class TerminalSignInTestCase(AskUserTestCase):
         super().setUp()
         self.extension = SignInExtension()
         self.seen = []  # every result an agent read, and everything the terminal printed
-        patcher = patch.dict(bridge._credential_requests, clear=True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # A finished sign-in is not waited on here; SpinnerTests waits.
+        for patcher in (patch.dict(bridge._credential_requests, clear=True),
+                        patch.object(bridge, "CREDENTIAL_NEXT_SECONDS", 0)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def call(self, *args, **kwargs):
         result, payload = super().call(*args, **kwargs)
@@ -327,6 +335,53 @@ class FillTests(TerminalSignInTestCase):
         self.assertNotIn("resume_token", declined)
         self.assertEqual(self.fills(), [])
         self.assertEqual(self.credentials("fill", code, values={"password": PASSWORD})["code"], INVALID)
+
+
+class SpinnerTests(TerminalSignInTestCase):
+    """A single-page sign-in shows no field while it asks its server for the next step."""
+
+    def fill_with(self, seconds, spinner):
+        self.extension = SignInExtension()
+        self.extension.steps = [["username"], ["password"]]
+        self.extension.spinner = spinner
+        code = self.ask_sign_in()[1]["state"]["credential"]["code"]
+        with (patch.object(bridge, "CREDENTIAL_NEXT_SECONDS", seconds),
+              patch.object(bridge, "CREDENTIAL_NEXT_POLL_SECONDS", 0.02)):
+            started = time.monotonic()
+            return self.credentials("fill", code, values={"username": USER}), time.monotonic() - started, code
+
+    def test_the_next_step_is_waited_for(self):
+        filled, seconds, code = self.fill_with(5, spinner=4)
+        self.assertEqual(filled, {"ok": True, "submitted": True, "next": ["password"]})
+        self.assertLess(seconds, 2, "it ends when the field shows")
+
+    def test_a_page_that_shows_nothing_in_time_ends_the_code(self):
+        filled, seconds, code = self.fill_with(0.2, spinner=1000)
+        self.assertEqual(filled, {"ok": True, "submitted": True})
+        self.assertGreaterEqual(seconds, 0.2)
+        self.assertEqual(self.credentials("describe", code)["code"], INVALID)
+
+    def test_another_site_or_a_page_that_was_not_submitted_is_not_waited_on(self):
+        self.extension.form = False
+        code = self.ask_sign_in()[1]["state"]["credential"]["code"]
+        with patch.object(bridge, "CREDENTIAL_NEXT_SECONDS", 30):
+            started = time.monotonic()
+            self.assertEqual(self.credentials("fill", code, values={"username": USER, "password": PASSWORD}),
+                             {"ok": True, "submitted": False})
+            # Signed in, the tab went on to the shop's main site.
+            extension = self.extension = SignInExtension()
+            code = self.ask_sign_in()[1]["state"]["credential"]["code"]
+
+            async def leaves(action, params=None, timeout=30, real=extension.__call__):
+                result = await real(action, params, timeout)
+                if action == "fillCredentials":
+                    extension.origin = "https://www.shop.example"
+                return result
+
+            with patch.object(bridge, "_send_to_extension_raw", new=leaves):
+                self.assertEqual(self.credentials("fill", code, values={"username": USER, "password": PASSWORD}),
+                                 {"ok": True, "submitted": True})
+            self.assertLess(time.monotonic() - started, 5)
 
 
 class TrustedInputTests(TerminalSignInTestCase):
