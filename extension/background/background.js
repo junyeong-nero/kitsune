@@ -2130,7 +2130,9 @@ async function captureScreenshot(params = {}) {
     if (!tab) return noActiveTab('No active tab found');
     tabId = tab.id;
     // A discarded tab has no page to capture: wake it, in the background, for this read (#449).
-    if (tab.discarded) {
+    // Chrome's captureTab (chrome/compat.js) refuses a tab that is not shown, so waking that one
+    // would reload its page for nothing.
+    if (tab.discarded && (KITSUNE_BUILD !== 'chrome' || tab.active)) {
       stage = 'wakeTab';
       await wakeTab(tab.id);
     }
@@ -3913,8 +3915,10 @@ async function zlScrollPosition(tabId, authorization) {
   return { to: r.sy, left: r.sx };
 }
 
-// scale (1-4) = output pixels per CSS pixel. captureTab renders the viewport at that scale, so
-// scale 2 gives a genuinely sharper image (text in article screenshots), not an upscale. Default 1 = old size.
+// scale (1-4) = output pixels per CSS pixel. Firefox's captureTab renders the viewport at that scale,
+// so scale 2 gives a genuinely sharper image (text in article screenshots), not an upscale. Chrome's
+// (chrome/compat.js) captures at the display's pixel ratio, so a larger scale is an upscale there.
+// Default 1 = old size.
 async function elementScreenshot(tabId, selector, scale, preview, format, authorization) {
   let hidFixed = false, id = null, captureAttribute = null, scrolled = null, stage = 'resolve target';
   const want = Math.min(Math.max(Number(scale) || 1, 1), 4);

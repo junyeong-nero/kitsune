@@ -79,6 +79,15 @@ class BridgeTransportErrorTests(unittest.TestCase):
         with patch.object(bridge, "extension_ws", ReplyingSocket(not_found)):
             self.assertIs(asyncio.run(bridge._send_to_extension_raw("getHTML", {}))["retryable"], True)
 
+    def test_chrome_background_tab_capture_stays_non_retryable(self):
+        # #589: Chrome captures only the tab shown in its window; repeating the capture cannot help.
+        background_tab = {"error": "Screenshot failed during tabs.captureTab: Chrome captures only the tab shown "
+                                   "in its window; tab 3 is in the background",
+                          "code": "background_tab", "retryable": False, "hint": "Move the tab into a window of its own"}
+        for action in ("screenshot", "elementScreenshot", "fullPageScreenshot"):
+            with self.subTest(action=action), patch.object(bridge, "extension_ws", ReplyingSocket(background_tab)):
+                self.assertEqual(asyncio.run(bridge._send_to_extension_raw(action, {"tabId": 3})), background_tab)
+
 
 class RetryActionTests(unittest.TestCase):
     def run_retry(self, replies, **params):

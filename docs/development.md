@@ -24,7 +24,7 @@ uv run python scripts/build_extension.py signed   # then load build/extension-si
 
 ### Chrome build (proof of concept)
 
-The Chrome MV3 build (#589) connects to the bridge and reads tabs; screenshots, request
+The Chrome MV3 build (#589) connects to the bridge, reads tabs and takes screenshots; request
 interception and Firefox-only APIs do not work yet.
 
 ```bash
@@ -41,6 +41,22 @@ The bridge serves one extension connection, and the newest replaces the older on
 extension, in Chrome or Firefox, stays disconnected until you reload it or restart the browser,
 instead of taking the bridge back. Chrome restarting the extension's service worker on its own
 does not reconnect it.
+
+Screenshots (viewport, element, full page, and the inline previews) use Chrome's
+`tabs.captureVisibleTab`, which captures only the tab shown in its window. Firefox's
+`tabs.captureTab` captures any tab without showing it, and Kitsune never shows a tab to capture
+it. So on Chrome, a capture of a tab that is not shown in its window, such as a tab the agent
+opened with `new_tab`, fails with code `background_tab` (`retryable: false`, `state.windowId`).
+Nothing is shown or captured, and a discarded tab is not reloaded for it. If the tab is the
+agent's, move it into a window of its own (`browser_detach_tab`, or `tab.detach()` in a script),
+where it is shown, and capture it there. A user's tab cannot be moved (`user_tab_read_only`), so
+the user has to show it. The detached window opens unfocused; that capture was checked in
+headless Chromium, not yet in a headed Chrome with the window behind another. Chrome also:
+
+- allows two captures a second, so captures are spaced 600 ms apart (a full page of six
+  viewports takes about 3 s);
+- captures at the display's pixel ratio, so an element screenshot's `scale` above it is upscaled
+  rather than rendered sharper.
 
 To test the installed-package path, build both wheels and run from them:
 
