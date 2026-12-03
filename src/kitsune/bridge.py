@@ -2332,7 +2332,7 @@ async def _credentials(body):
     writable = _user_tabs_writable.set(True)
     entry["typing"], result = True, {}
     try:
-        result = await _fill_credentials(entry, values)
+        result = await _fill_credentials(entry, values, body.get("focus") is not False)
     finally:
         _user_tabs_writable.reset(writable)
         entry["typing"] = "next" in result
@@ -2343,8 +2343,9 @@ async def _credentials(body):
     return result
 
 
-async def _fill_credentials(entry, values):
-    """One step of a terminal sign-in: fill, submit, and what the page asks for next.
+async def _fill_credentials(entry, values, focus=True):
+    """One step of a terminal sign-in: fill, submit, and what the page asks for next. focus false leaves
+    bringing the browser to the front for the OS keyboard to the caller, as trusted_type's does.
 
     {ok, submitted}, with trusted (the fields the OS keyboard typed, where the page ignored a synthetic
     value), next (the fields the same site shows now, for the same code), moved (the other site the
@@ -2357,7 +2358,7 @@ async def _fill_credentials(entry, values):
     trusted = [item["field"] for item in filled.get("rejected") or []]
     for item in filled.get("rejected") or []:
         typed = await trusted_type({"tabId": entry["tabId"], "selector": item["target"], "clear": True,
-                                    "text": values[item["field"]]})
+                                    "text": values[item["field"]], **({} if focus else {"focus": False})})
         if typed.get("error"):
             return _credential_error(
                 f"The page ignored the {item['field']} Kitsune filled, and typing it with the OS keyboard failed: "

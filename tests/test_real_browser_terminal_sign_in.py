@@ -6,6 +6,12 @@ as its own process on a pseudo-terminal, against the harness bridge, so it reads
 and the secrets with getpass as it does for a user. The fixture site records every form it is sent.
 The agent is an MCP server over stdio (a client without elicitation), or bridge requests under
 another owner id, for which a tab the harness opened is a user's tab.
+
+RealBrowserTerminalSignInTrustedTests types with the real OS keyboard into a visible browser, so it
+is opt-in twice, as tests/test_real_browser_trusted_keys.py is: macOS with KITSUNE_E2E_TRUSTED_INPUT=1,
+Quartz (uv run --extra macos) and Accessibility permission, while nobody uses the machine. It brings
+its own browser to the front by pid and passes focus=false, so another browser of the same name is
+left alone.
 """
 import asyncio
 from http.server import BaseHTTPRequestHandler
@@ -364,6 +370,63 @@ class RealBrowserTerminalSignInTests(harness.RealBrowserTestCase):
         self.assertIn("takes none from a pipe or a file", piped.stderr)
         self.assertEqual(self.posts(self.site), [])
         self.assertEqual(self.sign_in_state(tab, code)["status"], "pending")
+
+
+@unittest.skipUnless(sys.platform == "darwin" and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
+                     "sends real OS keys: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS")
+class RealBrowserTerminalSignInTrustedTests(harness.RealBrowserTestCase):
+    HEADED = True
+
+    @classmethod
+    def setUpClass(cls):
+        cls.site = harness.FixtureServer(_site())
+        cls.addClassCleanup(cls.site.stop)
+        super().setUpClass()
+        cls.wait_for_extension()
+
+    def front(self):
+        """Bring this suite's browser (by pid) to the front, as a user would show it, and fail before
+        any key is sent unless its window is then the front one. AppKit needs no Automation permission,
+        which System Events does."""
+        import AppKit
+        import Quartz
+
+        pid = self.browser.process.pid
+        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        self.assertIsNotNone(app, "the suite's browser is not a running application")
+        app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+        options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+        deadline = time.monotonic() + 5
+        while True:
+            windows = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or []
+            owner = next((int(window.get("kCGWindowOwnerPID") or 0) for window in windows  # front to back
+                          if not window.get("kCGWindowLayer") and window.get("kCGWindowAlpha", 1)), 0)
+            if owner == pid:
+                break
+            self.assertLess(time.monotonic(), deadline, "the suite's browser did not come to the front")
+            time.sleep(0.1)
+        time.sleep(0.8)
+
+    def test_a_page_that_ignores_a_filled_value_is_typed_with_the_os_keyboard_and_submitted(self):
+        tab = self.open_tab(self.site.origin + "/strict")
+        asked = self.call("/api/ask-user", {"reason": "sign_in", "message": "Sign in, please.", "tabId": tab})
+        code = asked["state"]["credential"]["code"]
+        self.front()
+        filled = self.call("/api/credentials", {"op": "fill", "code": code, "focus": False,
+                                                "values": {"username": USER, "password": PASSWORD}})
+        self.assertEqual(filled, {"ok": True, "submitted": True, "trusted": ["username", "password"]})
+        # The page kept what the keyboard typed, and its form was submitted with it.
+        self.assertEqual(self.site.server.RequestHandlerClass.posts, [("/strict", {"id": USER, "pw": PASSWORD})])
+        self.assertEqual(self.call("/api/page-info", {"tabId": tab})["url"], self.site.origin + "/home")
+        self.assertEqual(self.call("/api/needs-user", {"tabId": tab, "credential": code})["credential"],
+                         {"status": "done", "submitted": True})
+        audit = self.call("/api/audit", {"limit": 500})
+        (entry,) = [entry for entry in audit["entries"] if entry["action"] == "fillCredentials"]
+        self.assertEqual(entry["params"], {"tabId": tab, "origin": self.site.origin,
+                                           "fields": ["password", "username"], "trusted": ["username", "password"]})
+        kept = json.dumps([filled, audit, self.call("/api/logs")]) + self.bridge.log()
+        for secret in SECRETS:
+            self.assertNotIn(secret, kept)
 
 
 if __name__ == "__main__":

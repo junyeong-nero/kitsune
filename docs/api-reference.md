@@ -4294,7 +4294,8 @@ or `decline`; `code` is accepted in any case, with or without its dash.
 - `fill` takes text for at least one of `username`, `password` and `otp` (at most 1,000 characters
   each) and returns `{ ok, submitted }`, with `next` (the fields the site shows now, for another
   `fill`), `trusted` (the fields the OS keyboard typed), `human_check` or `moved` when they apply.
-  Without `next` the code is finished.
+  Without `next` the code is finished. `focus: false` leaves bringing the browser to the front for
+  the OS keyboard to the caller, as `/api/trusted-type`'s `focus` does; the command never sends it.
 - `decline` answers that the user will not, and finishes the code.
 
 No result has a value or its length. The route is not a tool's: no MCP tool, script API or

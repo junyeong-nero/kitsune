@@ -346,6 +346,15 @@ class TrustedInputTests(TerminalSignInTestCase):
         self.assertEqual(self.resume(asked)[1]["via"], "credentials")
         self.assertSecretsStayedOnThePage()
 
+    def test_a_caller_that_showed_the_browser_itself_passes_focus_false(self):
+        self.extension.ignores = {"password"}
+        code = self.ask_sign_in()[1]["state"]["credential"]["code"]
+        typed = AsyncMock(return_value={"ok": True, "trusted": True})
+        with patch.object(bridge, "trusted_type", new=typed):
+            self.credentials("fill", code, values={"password": PASSWORD}, focus=False)
+        typed.assert_awaited_once_with({"tabId": AGENT_TAB, "selector": "s1e0", "clear": True, "text": PASSWORD,
+                                        "focus": False})
+
     def test_without_os_input_nothing_is_submitted(self):
         self.extension.ignores = {"password"}
         result, asked = self.ask_sign_in()
