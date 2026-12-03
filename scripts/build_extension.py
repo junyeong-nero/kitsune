@@ -40,6 +40,8 @@ CHROME_DIR = "chrome"
 CHROME_COMPAT = f"{CHROME_DIR}/compat.js"
 # content.js again, for the page's main world: Chrome injects a file listed twice only once.
 CHROME_PAGE_WORLD = f"{CHROME_DIR}/page-world.js"
+# content.js's main-world marker, which only page-world.js turns on.
+MAIN_WORLD_LINE = "const KITSUNE_MAIN_WORLD = false;"
 CHROME_SERVICE_WORKER = f"{CHROME_DIR}/service-worker.js"
 # The service worker's list of Firefox's background scripts, filled in from the manifest.
 BACKGROUND_SCRIPTS_LINE = "const BACKGROUND_SCRIPTS = [];"
@@ -127,6 +129,14 @@ def fill_background_scripts(service_worker: Path, scripts: list[str]) -> None:
     service_worker.write_text(text.replace(BACKGROUND_SCRIPTS_LINE, filled), encoding="utf-8")
 
 
+def write_page_world(out: Path) -> None:
+    text = (out / "content" / "content.js").read_text(encoding="utf-8")
+    if text.count(MAIN_WORLD_LINE) != 1:
+        raise BuildError(f"content/content.js: expected exactly one {MAIN_WORLD_LINE!r}")
+    page_world = text.replace(MAIN_WORLD_LINE, "const KITSUNE_MAIN_WORLD = true;")
+    (out / CHROME_PAGE_WORLD).write_text(page_world, encoding="utf-8")
+
+
 def add_chrome_compat(page: Path) -> None:
     html = page.read_text(encoding="utf-8")
     first = html.find("<script ")
@@ -170,7 +180,7 @@ def build(variant: str, out: Path, version: str) -> Path:
                 text = text.replace(BUILD_LINE, f"const KITSUNE_BUILD = '{variant}';")
             path.write_text(text, encoding="utf-8")
     if variant == "chrome":
-        shutil.copyfile(out / "content" / "content.js", out / CHROME_PAGE_WORLD)
+        write_page_world(out)
     if variant != "dev":
         check_signed(out)
     return out

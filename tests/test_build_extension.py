@@ -69,8 +69,12 @@ class BuildExtensionTests(unittest.TestCase):
         # content.js again in the main world, under another name (Chrome injects a file once).
         main = [entry for entry in manifest["content_scripts"] if entry.get("world") == "MAIN"]
         self.assertEqual([entry["js"] for entry in main], [[build_extension.CHROME_PAGE_WORLD]])
-        self.assertEqual((out / build_extension.CHROME_PAGE_WORLD).read_bytes(),
-                         (out / "content" / "content.js").read_bytes())
+        # The copy differs only in its main-world marker.
+        content = (out / "content" / "content.js").read_text(encoding="utf-8")
+        page_world = (out / build_extension.CHROME_PAGE_WORLD).read_text(encoding="utf-8")
+        self.assertIn(build_extension.MAIN_WORLD_LINE, content)
+        self.assertEqual(page_world, content.replace(build_extension.MAIN_WORLD_LINE,
+                                                     "const KITSUNE_MAIN_WORLD = true;"))
         # Every file the manifest names is in the build.
         for name in [manifest["background"]["service_worker"],
                      *(name for entry in manifest["content_scripts"] for name in entry["js"])]:

@@ -39,9 +39,10 @@
   }
 
   // Chrome has no session tab values, which keep the agent's tabs (background.js, #376) across a
-  // service worker restart. storage.session lasts as long as Chrome's tab ids do, until the browser
-  // quits, and only the extension itself reads it. A value goes with its tab. Unlike Firefox,
-  // a duplicated or reopened tab gets no copy: it is the user's either way.
+  // service worker restart. storage.session survives that restart; Chrome clears it when the browser
+  // quits and when the extension is reloaded, updated or disabled, and only the extension itself
+  // reads it. A value goes with its tab. Unlike Firefox, a duplicated or reopened tab gets no copy:
+  // it is the user's either way.
   if (api.storage?.session && api.sessions && !api.sessions.getTabValue) {
     const store = api.storage.session;
     const prefix = tabId => `kitsune.tab.${tabId}.`;
@@ -55,21 +56,22 @@
 
   // Chrome's back button, and tabs.goBack/goForward, skip history entries that a page added without
   // user activation, such as those of the agent's synthetic clicks. Firefox goes to them, and so does
-  // the page's own history.
-  for (const [name, step, can] of [['goBack', 'back', 'canGoBack'], ['goForward', 'forward', 'canGoForward']]) {
+  // the page's own history.back()/forward(), across origins too; at either end of the history it
+  // does nothing. So a page that runs scripts steps through its own history; Chrome's
+  // tabs.goBack/goForward remain for one that does not (chrome:// pages, the Web Store).
+  for (const [name, step] of [['goBack', 'back'], ['goForward', 'forward']]) {
     const go = api.scripting && api.tabs?.[name]?.bind(api.tabs);
     if (!go) continue;
-    api.tabs[name] = (tabId, ...rest) => go(tabId, ...rest).catch(async error => {
+    api.tabs[name] = async (tabId, ...rest) => {
       const [{ result } = {}] = await api.scripting.executeScript({ target: { tabId },
-        func: (step, can) => (navigation[can] ? (history[step](), true) : false), args: [step, can] })
-        .catch(() => []);
-      if (result !== true) throw error;
-    });
+        func: step => { history[step](); return true; }, args: [step] }).catch(() => []);
+      if (result !== true) await go(tabId, ...rest);
+    };
   }
 
   // MV3 has no tabs.executeScript; Firefox's file form maps to scripting.executeScript. The compat
   // shim goes first so the injected script finds `browser`. content.js also goes into the page's
-  // main world, as the manifest has it (as page-world.js, its copy in the build).
+  // main world, as the manifest has it (as page-world.js, its main-world copy in the build).
   if (api.scripting && api.tabs && !api.tabs.executeScript) {
     api.tabs.executeScript = async (tabId, { file, allFrames, frameId } = {}) => {
       const target = { tabId, ...(allFrames ? { allFrames: true } : frameId ? { frameIds: [frameId] } : {}) };

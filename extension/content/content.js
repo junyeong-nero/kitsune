@@ -10,6 +10,9 @@
   // scripts/build_extension.py sets 'signed' and strips @kitsune-dev-only regions:
   // Mozilla policy forbids running code that is not part of the signed package.
   const KITSUNE_BUILD = 'dev';
+  // true only in chrome/page-world.js, the Chrome build's copy of this script for the page's main
+  // world (scripts/build_extension.py): a page can fake any global this script could test instead.
+  const KITSUNE_MAIN_WORLD = false;
   const DEV_BUILD_ACTIONS = new Set(['executeJS', 'waitForResult']);
   const DEV_BUILD_REQUIRED = 'Agent-supplied JavaScript needs the Kitsune developer extension build; ' +
     'the signed build cannot run it (Mozilla add-on policy). See docs/installation.md#developer-build';
@@ -142,10 +145,10 @@
       W.document.dispatchEvent(new CustomEvent(eventName + 'Result', { detail: JSON.stringify(result) }));
     });
   }
-  // The Chrome build also runs this script in the page's main world, which has no extension API
-  // (no `browser`, see chrome/compat.js). There it only installs the page-world functions:
-  // Chrome's content scripts can neither reach them nor add an inline script that would.
-  if (KITSUNE_BUILD === 'chrome' && typeof browser === 'undefined') {
+  // The Chrome build also runs this script in the page's main world, which has no extension API.
+  // There it only installs the page-world functions: Chrome's content scripts can neither reach
+  // them nor add an inline script that would.
+  if (KITSUNE_MAIN_WORLD) {
     try { installWindowOpenWatch(window, WINDOW_OPEN_CALL_LIMIT, WINDOW_OPEN_URL_LIMIT); } catch {}
     installDialogs(window, f => f);
     installPageCalls(window, PAGE_CALL_EVENT);

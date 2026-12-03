@@ -29,12 +29,18 @@ function chromeApi() {
     },
     stored,
     closeTab: tabId => [...removedListeners].forEach(fn => fn(tabId)),
-    pageHistory: { canGoBack: false, steps: [] },
+    // Tab 1 runs scripts; tabs 2 and 3 do not (a chrome:// page), and tab 3 has no history left.
+    unscriptable: new Set([2, 3]),
+    steps: [],
+    tabsStep(name, tabId) {
+      this.steps.push([name, tabId]);
+      if (tabId === 3) throw new Error('Cannot find a next page in history.');
+    },
     tabs: {
       sendMessage: (tabId, message) => deliver(message),
       onRemoved: { addListener: fn => removedListeners.add(fn) },
-      goBack: async tabId => { if (tabId !== 1) throw new Error('Cannot find a next page in history.'); },
-      goForward: async () => { throw new Error('Cannot find a next page in history.'); },
+      goBack: async function (tabId) { this.owner.tabsStep('tabs.goBack', tabId); },
+      goForward: async function (tabId) { this.owner.tabsStep('tabs.goForward', tabId); },
     },
     sessions: {},
     storage: {
@@ -47,12 +53,13 @@ function chromeApi() {
     scripting: {
       executeScript: async function (details) {
         if (details.func) {
-          // The page's history, in a tab whose entries Chrome's tabs.goBack skips.
-          const { pageHistory } = this.owner;
-          const navigation = { canGoBack: pageHistory.canGoBack, canGoForward: false };
-          const history = { back: () => pageHistory.steps.push('back'), forward: () => pageHistory.steps.push('forward') };
-          const result = new Function('navigation', 'history', `return (${details.func})(...arguments[2])`)(
-            navigation, history, details.args);
+          const { tabId } = details.target;
+          if (this.owner.unscriptable.has(tabId)) throw new Error('Cannot access a chrome:// URL');
+          // The page's history, which goes to the entries Chrome's tabs.goBack skips.
+          const { steps } = this.owner;
+          const history = { back: () => steps.push(['history.back', tabId]),
+            forward: () => steps.push(['history.forward', tabId]) };
+          const result = new Function('history', `return (${details.func})(...arguments[1])`)(history, details.args);
           return [{ frameId: 0, result }];
         }
         injected.push(details);
@@ -63,7 +70,7 @@ function chromeApi() {
 }
 
 function load(globals) {
-  if (globals.chrome) globals.chrome.scripting.owner = globals.chrome;
+  if (globals.chrome) globals.chrome.scripting.owner = globals.chrome.tabs.owner = globals.chrome;
   const context = vm.createContext({ ...globals });
   context.globalThis = context;
   vm.runInContext(SOURCE, context);
@@ -123,14 +130,17 @@ function load(globals) {
   await browser.sessions.removeTabValue(10, 'kitsune.owned');
   assert.deepEqual(Object.keys(chrome.stored), []);
 
-  // goBack/goForward fall back to the page's history for entries Chrome's tabs API skips, and fail
-  // as before when the page has none either.
+  // goBack/goForward step through the page's own history, which keeps the entries Chrome's tabs API
+  // skips, without asking Chrome first. A page that runs no scripts falls back to the tabs API,
+  // whose error stays.
   await browser.tabs.goBack(1);
-  assert.deepEqual(chrome.pageHistory.steps, []);
-  await assert.rejects(browser.tabs.goBack(2), /Cannot find a next page/);
-  chrome.pageHistory.canGoBack = true;
+  await browser.tabs.goForward(1);
+  assert.deepEqual(chrome.steps, [['history.back', 1], ['history.forward', 1]]);
+  chrome.steps.length = 0;
   await browser.tabs.goBack(2);
-  assert.deepEqual(chrome.pageHistory.steps, ['back']);
-  await assert.rejects(browser.tabs.goForward(2), /Cannot find a next page/);
+  await browser.tabs.goForward(2);
+  assert.deepEqual(chrome.steps, [['tabs.goBack', 2], ['tabs.goForward', 2]]);
+  await assert.rejects(browser.tabs.goBack(3), /Cannot find a next page/);
+  await assert.rejects(browser.tabs.goForward(3), /Cannot find a next page/);
   console.log('chrome_compat: ok');
 })().catch(error => { console.error(error); process.exit(1); });
