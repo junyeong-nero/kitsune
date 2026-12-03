@@ -31,6 +31,21 @@ PAGES = {
     # #652: the flight-search start page, empty for 800 ms.
     "/flights": """<!doctype html><title>Flights</title><div id="root"></div>
 <script>setTimeout(() => { root.innerHTML = '<h1>Flights</h1><p>Explore the world</p>' }, 800)</script>""",
+    # #683: the vault list, rendered 600 ms after its DOM.
+    "/vault": """<!doctype html><title>Vault</title><div id="root"><div>Loading...</div></div>
+<script>setTimeout(() => { root.innerHTML = '<h1>Vault</h1><p>Visa Platinum</p>' }, 600)</script>""",
+    # #681: the issue's search, whose results replace "Loading..." 1500 ms (fast: 300 ms) after the click.
+    "/search": """<!doctype html><title>Search</title><button id="s" onclick="run()">Search</button>
+<button id="noop">Filters</button><div id="out"></div>
+<script>function run() { out.textContent = 'Loading...';
+  setTimeout(() => { out.innerHTML = '<p>12 results</p><button>Air Seoul $186</button>' }, 1500) }</script>""",
+    "/search-fast": """<!doctype html><title>Search</title><button id="s" onclick="run()">Search</button><div id="out"></div>
+<script>function run() { out.textContent = 'Loading...';
+  setTimeout(() => { out.innerHTML = '<p>12 results</p>' }, 300) }</script>""",
+    # A widget that shows "Loading..." for good, and a page with no content at all.
+    "/stuck": """<!doctype html><title>Stuck</title><div>Loading...</div>
+<button id="s" onclick="out.textContent = 'Saved'">Save</button><p id="out"></p>""",
+    "/blank": """<!doctype html><title>Blank</title><div id="s" style="width: 80px; height: 80px"></div>""",
     "/busy": """<!doctype html><title>Vault</title><h1>Vault</h1><section aria-busy="true">Items</section>""",
     "/plain": "<!doctype html><title>Plain</title><h1>Plain page</h1>",
 }
@@ -110,6 +125,29 @@ class RealBrowserRenderingTests(harness.RealBrowserTestCase):
                 hint = asyncio.run(asyncio.wait_for(new_tab_hint(scripting), 60))
                 self.assertIn(wait, hint or "")
 
+    def test_a_script_after_browser_tabs_new_is_warned_at_its_first_read_unless_it_waits(self):
+        # #682: the direct call's rendering state reaches the next script, whose own output warns.
+        async def scripts():
+            env = {**self.bridge.env, "KITSUNE_SCRIPTING": "1", "KITSUNE_OWNER_ID": "rendering-682"}
+            params = StdioServerParameters(command=sys.executable, args=["-m", "kitsune.server"], env=env)
+            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                ran = []
+                for code in ("print(tab.text())", "tab.wait_for(text_gone='Loading...')\nprint(tab.text())"):
+                    opened = await session.call_tool("browser_tabs", {"action": "new",
+                                                                     "url": f"{self.site.origin}/loading"})
+                    self.assertIs(json.loads(opened.content[0].text).get("rendering"), True, opened)
+                    script = await session.call_tool("browser_run_python", {"code": code})
+                    await session.call_tool("browser_tabs", {"action": "close"})
+                    ran.append(json.loads(script.content[0].text))
+                return ran
+
+        read, waited = asyncio.run(asyncio.wait_for(scripts(), 90))
+        self.assertIn("UserWarning: The page still shows 'Loading...'", read["output"], read)
+        self.assertIn("tab.wait_for(text_gone='Loading...')", read["output"])
+        self.assertNotIn("UserWarning", waited["output"], waited)
+        self.assertIn("Radiant Solar", waited["output"])
+
     def test_an_aria_busy_section_says_so(self):
         tab = self.open_tab(f"{self.site.origin}/plain")
         result = self.assert_ok(self.call("/api/navigate", {"tabId": tab, "url": f"{self.site.origin}/busy"}))
@@ -145,6 +183,51 @@ class RealBrowserRenderingTests(harness.RealBrowserTestCase):
         message, line = read["warnings"][0]
         self.assertIn("tab.wait_for(text_gone='Loading...')", message)
         self.assertEqual(line, 5, "the warning names the text() line")
+
+    def test_a_script_that_slept_until_the_page_rendered_is_not_warned(self):
+        # #683: the warning was the state navigate returned, raised above a read of the rendered page.
+        url = f"{self.site.origin}/vault"
+        tab = self.open_tab(f"{self.site.origin}/plain")
+        slept = self.run_script(tab, [f"tab.navigate({url!r})", "time.sleep(2)", "text = tab.text()"])
+        self.assertEqual(slept, {"text": "Vault\n\nVisa Platinum", "warnings": []})
+        read = self.run_script(tab, [f"tab.navigate({url!r})", "text = tab.text()"])
+        self.assertEqual(read["text"], "Loading...")
+        self.assertEqual(len(read["warnings"]), 1, read)
+        self.assertIn("still shows 'Loading...'", read["warnings"][0][0])
+        # Every read checks again, a snapshot, a query and a find too.
+        snapshot = self.run_script(tab, [f"tab.navigate({url!r})", "text = tab.snapshot(text=True)"])
+        self.assertEqual(len(snapshot["warnings"]), 1, snapshot)
+        queried = self.run_script(tab, [f"tab.navigate({url!r})", "text = [len(tab.query('div')), len(tab.query('div'))]"])
+        self.assertEqual(len(queried["warnings"]), 1, queried)
+        self.assertIn("still shows 'Loading...'", queried["warnings"][0][0])
+        found = self.run_script(tab, [f"tab.navigate({url!r})", "time.sleep(2)", "text = tab.find('Visa Platinum')[:1]"])
+        self.assertEqual(found["warnings"], [], found)
+
+    def test_a_click_that_left_the_page_loading_warns_at_the_next_read_unless_a_wait_comes_first(self):
+        # #681: the click returned with "Loading..." in its delta and no signal, so scripts slept after it.
+        url = f"{self.site.origin}/search"
+        tab = self.open_tab(url)
+        clicked = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "#s"}))
+        self.assertEqual((clicked.get("rendering"), clicked.get("placeholder")), (True, "Loading..."), clicked)
+        self.assertIn('tab.wait_for(text_gone="Loading...")', clicked["rendering_hint"])
+
+        read = self.run_script(tab, [f"tab.navigate({url!r})", "r = tab.click('#s')",
+                                     "text = [r.get('rendering'), tab.text()]"])
+        self.assertEqual(read["text"], [True, "Search Filters\nLoading..."])
+        self.assertEqual(len(read["warnings"]), 1, read)
+        self.assertIn("wait with tab.wait_for(text_gone='Loading...')", read["warnings"][0][0])
+        waited = self.run_script(tab, [f"tab.navigate({url!r})", "r = tab.click('#s')",
+                                       "tab.wait_for(text_gone='Loading...')", "text = [r.get('rendering'), tab.text()]"])
+        self.assertEqual(waited, {"text": [True, "Search Filters\n\n12 results\n\nAir Seoul $186"], "warnings": []})
+
+    def test_a_click_that_changes_nothing_or_whose_result_is_on_the_page_does_not_warn(self):
+        # #681: no-op clicks, a result rendered before the click settled, and pages that looked
+        # rendering before the click (a lasting "Loading...", no content) give no rendering signal.
+        for path, target in (("/search", "#noop"), ("/search-fast", "#s"), ("/stuck", "#s"), ("/blank", "#s")):
+            with self.subTest(path=path):
+                tab = self.open_tab(f"{self.site.origin}{path}")
+                read = self.run_script(tab, [f"r = tab.click({target!r})", "text = [r.get('rendering'), tab.text()]"])
+                self.assertEqual((read["text"][0], read["warnings"]), (None, []), read)
 
     def test_a_script_waits_for_content_it_knows_no_text_of(self):
         url = f"{self.site.origin}/flights"

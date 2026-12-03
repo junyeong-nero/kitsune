@@ -1100,6 +1100,9 @@
     'I', 'KBD', 'LABEL', 'MARK', 'Q', 'S', 'SAMP', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP',
     'TIME', 'U', 'VAR']);
   const FIELD_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION']);
+  // Roles whose text is the page's state (#699); an <output> is a status. A snapshot without
+  // text lines lists such an element with its text, cut to 160 characters.
+  const STATE_ROLES = new Set(['status', 'alert', 'log']);
   // Elements whose text a name separates from its neighbors' with a space when their style is
   // unknown (#679); otherwise separatesText decides by computed display.
   const BLOCK_TEXT_TAGS = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'CAPTION', 'DD',
@@ -1292,6 +1295,10 @@
       'tabpanel', 'dialog', 'application']);
     const normalize = value => String(value || '').replace(/\s+/g, ' ').trim();
     const clean = value => normalize(value).slice(0, 160);
+    // A state node's text as the name of its line (#699), marked where it is cut. A log keeps its
+    // end, where its newest entries are.
+    const stateName = (role, text) => text.length <= 160 ? text
+      : role === 'log' ? '…' + text.slice(-160).trimStart() : clean(text) + '…';
     const nativeTags = new Set(['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'DETAILS', 'SUMMARY']);
     const metadata = new WeakMap();
     const signatures = new Map();
@@ -1394,9 +1401,12 @@
       data.namedTarget = targetRoles.has(el.getAttribute('role')) && !!nameOf(el, false);
       // Rendered frames are listed even when their content is unavailable (cross-origin).
       data.pathOnly = pathOnly;
+      // With text lines, a state node's text is one of them. A hidden container on the way to a
+      // popup has other hidden content.
+      data.state = !withText && !pathOnly && STATE_ROLES.has(role) ? normalize(renderedText(el)) : '';
       data.useful = (maxDepth == null || domDepth <= maxDepth) &&
         (children.some(child => child.useful) || (interactive && !data.wrapper) || media || data.image ||
-          data.canvas || data.namedTarget ||
+          data.canvas || data.namedTarget || !!data.state ||
           semanticRoles.has(role) || el === target || (withText && hasOwnText(el)) ||
           (FRAME_TAGS.has(el.tagName) && hasArea(el)) || shownPopups.has(el));
       data.control = interactive ? el : onlyControl;
@@ -1447,6 +1457,7 @@
     // What tells an unnamed control apart from its unnamed neighbors (#632): a submit control's
     // form action as its path (with its origin when another, like a frame's src; never query or
     // fragment), else its data-testid or data-test, else its icon's <svg><title> or <use href> id.
+    // Also printed for a control whose name has no letter, such as a count (#684).
     function unnamedControlIdentity(el) {
       if (isSensitiveField(el)) return null;
       const action = submitActionPath(el, page?.origin);
@@ -1458,6 +1469,10 @@
         (use?.getAttribute('href') || use?.getAttribute('xlink:href') || '').split('#')[1]);
       return icon ? `icon=${JSON.stringify(icon)}` : null;
     }
+    // A name that says nothing about what its control does (#684), such as a count: it has no
+    // letter, but for a count's K, M, B or k suffix right after a digit ("6", "1,204", "3.4K", "1k",
+    // "+1", "•", "×"). "12m", "5h" or "2d" is a time, not a count.
+    const letterlessName = name => !/\p{L}/u.test(name.replace(/(\d)(?:[KMB]|k)$/, '$1'));
     // The last entry under each parent entry, for a link's previous sibling line.
     const lastChild = new Map();
     function append(entry) {
@@ -1509,8 +1524,11 @@
         (canvas ? 'canvas' : '') || (shownPopup ? popupRole(el) : '');
       const media = MEDIA_TAGS.has(el.tagName);
       const interactive = (isSnapshotControl(el) && !metadata.get(el).wrapper) || media;
+      // A state node's text (#699), unless the name of a line it is under already holds it.
+      let state = metadata.get(el).state;
+      for (let i = parent; state && i >= 0; i = entries[i].parent) if (entries[i].name?.includes(state)) state = '';
       const include = interactive || semanticRoles.has(role) || el === target || frame || image ||
-        canvas || namedTarget || shownPopup;
+        canvas || namedTarget || shownPopup || !!state;
       let ref = null;
       if (include) {
         if (!role) {
@@ -1519,9 +1537,11 @@
           else role = 'button';
         }
         ref = full ? elementRefs.get(el) || `s${refGeneration}e${refCounter++}` : null;
-        const name = shownPopup ? popupName(el) : nameOf(el, interactive || el === target);
+        const name = shownPopup ? popupName(el) : state ? stateName(role, state)
+          : nameOf(el, interactive || el === target);
         const states = [];
-        const identity = !name && interactive && !media ? unnamedControlIdentity(el) : null;
+        const identity = interactive && !media && (!name || letterlessName(name))
+          ? unnamedControlIdentity(el) : null;
         if (identity) states.push(identity);
         if (role === 'heading') states.push(`level=${el.getAttribute('aria-level') || el.tagName.slice(1)}`);
         // A date/time/color input reads as a textbox; say which, with its bounds (#614).
@@ -1542,7 +1562,8 @@
             !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')) {
           states.push(`placeholder=${JSON.stringify(placeholder)}`);
         }
-        if (['string', 'number'].includes(typeof el.value) && !isSensitiveField(el)) {
+        // An <output>'s value is the text its state line is named by.
+        if (!state && ['string', 'number'].includes(typeof el.value) && !isSensitiveField(el)) {
           const value = clean(el.value);
           if (!buttonLike || (value && value !== name)) states.push(`value=${JSON.stringify(value)}`);
         }
@@ -1575,7 +1596,7 @@
         const tail = stateTail + (boxes ? ` [box=${boxOf(el)}]` : '');
         const previous = entries[lastChild.get(parent)];
         const entry = { el, ref, line: head + (ref ?? pendingRef) + tail, parent, interactive,
-          head, tail, label, role, signature: label + stateTail };
+          head, tail, label, role, name, signature: label + stateTail };
         // A listed cross-origin frame: the background reads it through its own content script
         // (#343) and lists that frame's snapshot under the frame's line.
         const frameId = frame ? readableFrameId(el) : -1;
@@ -4527,12 +4548,21 @@
     return null;
   }
 
+  // A snapshot ref written as an attribute, [ref=e12] (#691): snapshots print refs that way, but
+  // they are not in the page's DOM. Group 2 is the ref.
+  const REF_ATTRIBUTE = /\[\s*ref\s*=\s*(["']?)((?:s\d+)?e\d+)\1\s*\]/i;
+
   // A CSS selector that matched nothing: unsupported when it can never match.
   function cssMiss(selector) {
     const type = impossibleTypeSelector(selector);
     if (type) {
       throw unsupportedSelector(selector, `"${type}" is not an element name; it looks like a ref or element ` +
         'text (use the ref on its own, or text=…)');
+    }
+    const ref = REF_ATTRIBUTE.exec(selector)?.[2];
+    if (ref) {
+      throw unsupportedSelector(selector, `[ref=${ref}] is not an attribute; snapshot refs are not in the ` +
+        `page's DOM (use the ref on its own, ${ref})`);
     }
     return null;
   }
@@ -4740,7 +4770,7 @@
     image: 'button', checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton',
     search: 'searchbox' };
   const TAG_ROLES = { A: 'link', BUTTON: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', SUMMARY: 'button',
-    DETAILS: 'group', VIDEO: 'video', AUDIO: 'audio' };
+    DETAILS: 'group', VIDEO: 'video', AUDIO: 'audio', OUTPUT: 'status' };
 
   function isControl(el) {
     if (CONTROL_TAGS.has(el.tagName)) return true;
@@ -5061,12 +5091,18 @@
   function queryElements(selector, fields, limit, full = false) {
     if (!selector) return { error: 'queryElements requires selector' };
     if (valueSelectorBlocked(selector)) return { error: VALUE_SELECTOR_ERROR };
+    const notCss = () => unsupportedSelector(selector,
+      'query accepts native CSS only, not refs or Playwright selector forms',
+      'Use tab.query("#id", fields=["text"], limit=20) with CSS. For text matching, filter a scoped ' +
+      'snapshot or bounded query in Python; query does not resolve :has-text, text=/role= or snapshot refs.');
     let nodes;
     try { nodes = document.querySelectorAll(selector); } catch (e) {
-      return errorResult(e?.name === 'SyntaxError' ? unsupportedSelector(selector,
-        'query accepts native CSS only, not refs or Playwright selector forms',
-        'Use tab.query("#id", fields=["text"], limit=20) with CSS. For text matching, filter a scoped ' +
-        'snapshot or bounded query in Python; query does not resolve :has-text, text=/role= or snapshot refs.') : e);
+      return errorResult(e?.name === 'SyntaxError' ? notCss() : e);
+    }
+    // A snapshot ref (e12, or [ref=e12] as snapshots print it) is valid CSS no element matches
+    // (#691): say so, not [].
+    if (!nodes.length && (impossibleTypeSelector(selector) || REF_ATTRIBUTE.test(selector))) {
+      return errorResult(notCss());
     }
     const cap = Math.min(limit || QUERY_LIMIT, QUERY_LIMIT);
     const want = (fields && fields.length) ? fields : DEFAULT_FIELDS;

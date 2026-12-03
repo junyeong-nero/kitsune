@@ -45,9 +45,13 @@ the tool calls and expected versus actual behavior, on a minimal page with secre
 ### Tool definition budgets
 
 Tool definitions are resent with every model request, so their size is tracked.
-`uv run python scripts/tool_schema_size.py` reports each tool's compact JSON size; a test fails
-until `--update` records changes in `tests/tool_schema_sizes.json`, and when totals exceed the
-budgets in that script. Raise a budget only deliberately.
+`uv run python scripts/tool_schema_size.py` reports each tool's compact JSON size, for the legacy
+core tools and for the default code-first surface; a test fails until `--update` records changes in
+`tests/tool_schema_sizes.json` and `tests/tool_schema_sizes_code_first.json`, and when totals or the
+server instructions exceed the budgets in that script. Raise a budget only deliberately. On the
+code-first surface, `browser_run_python`'s description is a signature sheet (#691): a caveat goes in
+the method's docstring (`help(tab.x)`) and, when the runtime can detect the mistake, in the error
+it raises, rather than in the description.
 
 Conventions the tests enforce:
 

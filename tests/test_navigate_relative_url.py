@@ -2,7 +2,7 @@
 ask-before-act read it, and a url that does not parse is a coded error (#571)."""
 import unittest
 
-from kitsune import bridge, server
+from kitsune import bridge
 from kitsune.browser import Tab
 from test_ask_before_act import AskBeforeActTestCase
 
@@ -111,7 +111,6 @@ class DocumentationTests(unittest.TestCase):
     def test_query_and_navigate_say_how_urls_are_read(self):
         self.assertIn("href and src are absolute URLs", " ".join(Tab.query.__doc__.split()))
         self.assertIn("relative", Tab.navigate.__doc__)
-        self.assertIn("Its href/src are absolute URLs", server.browser_run_python.__doc__)
 
 
 if __name__ == "__main__":

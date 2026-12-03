@@ -6,7 +6,7 @@ need your approval is set in the extension's options ([Your tabs and approvals](
 
 | Setting | `tools/list` |
 | --- | --- |
-| Default (unset or `1`) | 6 [code-first tools](#default-tools) |
+| Default (unset or `1`) | 2 [code-first tools](#default-tools), and `browser_recover` once a session needs it |
 | `KITSUNE_SCRIPTING=0` | 27 [`core` tools](#core-tools) + 3 [gateway tools](#finding-tools-without-a-restart) |
 
 Any other value fails at startup, as do the removed `KITSUNE_CAPS`, `KITSUNE_PUBLISH` and
@@ -15,11 +15,45 @@ authorization boundary. `browser_status` reports the active `surface` (`minimal`
 
 ## Default tools
 
-- `browser_run_python`: reads, inputs, waits, conditions and filtering
-- `browser_tabs`: selection, handoff and tab lifecycle
-- `browser_take_screenshot`: return images to the model
-- `browser_ask_user`, `browser_resume`: ask the user for help; continue a stopped call
-- `browser_tools_call`: inspect or run one direct tool, for approval or recovery
+- `browser_run_python`: reads, inputs, waits, conditions and filtering, tabs, and images for the
+  model
+- `browser_tabs`: the handoff request (`action: "request"`)
+- `browser_recover`: what a script cannot do alone, by `action`:
+    - `resume` (`call`, `resume_token`, optional `observed`, `wait`): continue a stopped call
+      ([`browser_resume`](api-reference.md#browser_resumecall-resume_token-observednone-wait120))
+    - `ask` (`reason`, `message`, optional `tab_id`): ask the user for help
+      ([`browser_ask_user`](api-reference.md#browser_ask_userreason-message-tab_idnone))
+    - `tool` (`name`, optional `arguments`): inspect or run one direct tool, for approval or
+      recovery (`browser_tools_call`)
+
+`browser_recover` replaced `browser_resume`, `browser_ask_user` and `browser_tools_call` on this
+list (#698), so their definitions are sent to the model once instead of three times. Each action
+runs that tool, with its validation, approvals and results; an argument of another action is an
+`invalid_argument` and nothing is sent. Hints on this surface name the action
+(`browser_recover(action="resume", call, resume_token)`). The three old names are no longer
+listed but still answer a direct call, and the legacy list keeps them.
+
+`tools/list` leaves `browser_recover` out until a result of the session needs it (#698): a
+`needs_user` stop (of a direct call, or a script's `failed_operation`), a `needs_user` hint of the
+page, a `resume_token`, or a hint that names `browser_recover` (such as `dialog_open`'s). Then
+it lists it and sends `notifications/tools/list_changed` (the server advertises
+`tools.listChanged`), once per session. It answers before it is listed, and those results' hints
+name the call, so a client that does not refresh its list on the notification can still make it.
+Script failures other than a `needs_user` stop do not name it.
+
+Scripts manage tabs and return screenshots (#698), so `browser_take_screenshot` is not listed and
+`browser_tabs` is listed with its `request` action only (`tab_id`, `reason`, `confirm_token`): a
+handoff is the one tab operation a script cannot make. `browser.tabs()` lists tabs,
+`browser.new_tab(url)` opens one in the background, `browser.tab(id)` works in any tab without
+switching your view (instead of `select`), and `tab.close()` closes one. A script whose `result`
+is PNG or JPEG bytes returns them as an image:
+
+```python
+result = browser.tab(tab_id).screenshot(preview=True)   # any tab, one the script opened included
+```
+
+`preview=True` downscales a large capture as `browser_take_screenshot` does. Both tools still
+answer a direct call with every action and argument, and the legacy list keeps them as they were.
 
 `browser_run_python` runs **trusted local Python, not a sandbox**: scripts have host file and
 network access ([Python scripting](python-api.md#python-scripting-through-mcp)). It supplies
@@ -38,13 +72,16 @@ signature. `browser.tabs()` returns dicts; wrap one with `browser.tab(t["id"])`.
 Approvals and user-tab protection apply to script requests as to direct calls. A tool that
 needs approval is asked about mid-script. Other approval stops end the script without
 replaying completed work: the result's `failed_operation.recovery_tool` names a tool to call
-through `browser_tools_call` (omit `arguments` to see its schema; pass them to run it). Scripts
+through `browser_recover` with `action: "tool"` (omit `arguments` to see its schema; pass them
+to run it). Scripts
 cannot submit `confirm_token`s and are never checkpointed.
 
 ### Python equivalents
 
 | Direct tool | Python |
 | --- | --- |
+| `browser_tabs` `list`, `new`, `select`, `close` | `browser.tabs()`, `browser.new_tab(url)`, `browser.tab(id)`, `tab.close()` |
+| `browser_take_screenshot` | `result = tab.screenshot(preview=True)` |
 | `browser_close` | `tab.close()` |
 | `browser_hover` | `tab.hover(target)` |
 | `browser_drag` | `tab.drag(source, destination)` |
@@ -88,7 +125,8 @@ works unchanged, but results are Kitsune's compact JSON. Differences:
 - **JavaScript.** `browser_evaluate` needs the developer build.
 - **Console and network.** Console capture starts on first use. Network requests come from
   resource timing; no headers or bodies.
-- **Screenshots.** PNG or JPEG; `scale` is ignored.
+- **Screenshots.** PNG or JPEG; `scale` is ignored. An extra `tab_id` captures that tab instead
+  of the current one, without making it current or showing it.
 - **Not supported.** `browser_emulate_media` and `browser_run_code_unsafe` return
   `not_supported`.
 - **File names.** A relative `filename` resolves against `KITSUNE_OUTPUT_DIR`, else the client's

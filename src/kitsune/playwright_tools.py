@@ -17,7 +17,8 @@ one, reads act on the user's active tab and the MCP server refuses writes and na
 (no_current_tab, kitsune.tools._on_current_tab). browser_navigate and browser_navigate_back
 also take a tab_id that playwright_tools.json does not publish, like confirm_token, and
 browser_press_key a repeat count (1-100) that the extension presses within one request.
-The core tools take no other tab_id, so a stale_ref other_document hint in their results names
+browser_take_screenshot's tab_id is published: it captures that tab, which does not become current
+(#700). The core tools take no other tab_id, so a stale_ref other_document hint in their results names
 browser_tabs only (#474).
 
 browser_click and browser_hover add opened_popup to their result when they open a menu, listbox
@@ -75,9 +76,9 @@ _MODIFIERS = {"Alt": "alt", "Control": "ctrl", "Meta": "meta", "Shift": "shift",
               "ControlOrMeta": "meta" if sys.platform == "darwin" else "ctrl"}
 
 
-# The extension's other_document hints offer tab_id, which Kitsune's own tools take and the core tools
-# do not (#474): core results name browser_tabs only. The first is background.js shortRefError's,
-# the second content.js STALE_REF_HINTS'.
+# The extension's other_document hints offer tab_id, which Kitsune's own tools take and, of the core tools
+# that take a target, only browser_take_screenshot (#700): core results name browser_tabs only (#474), which
+# works for all of them. The first is background.js shortRefError's, the second content.js STALE_REF_HINTS'.
 _OTHER_DOCUMENT_HINTS = (
     ("(select it with browser_tabs, or pass tab_id)", "(select it with browser_tabs)"),
     ("Pass tab_id and take a new browser_snapshot.",
@@ -650,16 +651,18 @@ _IMAGE_SUFFIXES = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "web
 
 @_core
 def browser_take_screenshot(scale: str = "css", element: str | None = None, target: str | None = None,
-                            type: str | None = None, filename: str | None = None, fullPage: bool | None = None):
-    # scale: the browser captures at its own pixel ratio.
+                            type: str | None = None, filename: str | None = None, fullPage: bool | None = None,
+                            tab_id: int | None = None):
+    # scale: the browser captures at its own pixel ratio. tab_id: a tab other than the current one, which
+    # stays current; no capture shows a tab (#700).
     if target is not None and fullPage:
         return {"error": "fullPage cannot be used with element screenshots"}
     image_type = type or (_IMAGE_SUFFIXES.get(Path(filename).suffix.lower()) if filename else None) or "png"
     if image_type not in {"png", "jpeg"}:
         return _not_supported(f"browser_take_screenshot type={image_type}",
                               "Use type png or jpeg, or a .png, .jpg or .jpeg filename.")
-    return k.browser_screenshot(full_page=bool(fullPage), tab_id=_current_tab, element=element,
-                                save_to=str(_path(filename)) if filename else None,
+    return k.browser_screenshot(full_page=bool(fullPage), tab_id=_current_tab if tab_id is None else tab_id,
+                                element=element, save_to=str(_path(filename)) if filename else None,
                                 format=image_type, **_target(target))
 
 
@@ -778,14 +781,16 @@ def browser_tabs(action: str, index: float | None = None, url: str | None = None
     if action == "list":
         return _tab_list(permission_hint=True)
     if action == "new":
-        # The new tab's index replaces the bridge's tabId, which no core tool takes. With a url, it waits
-        # for the load, and pageText makes the result carry a small page's text as browser_navigate's (#448).
+        # The new tab's index replaces the bridge's tabId, which no core tool needs for the current tab. With a
+        # url, it waits for the load, and pageText makes the result carry a small page's text as
+        # browser_navigate's (#448).
         if url is None:
             result = k.browser_tabs("new", confirm_token=confirm_token)
         else:
             body = {"url": url, "wait": True, "timeout": NEW_TAB_TIMEOUT_MS, "pageText": True}
             result = k._post("/api/new-tab", k._request_body(body, confirm_token=confirm_token),
                              timeout=NEW_TAB_TIMEOUT_MS / 1000 + 10)
+            k._noted_rendering(result.get("tabId"), result)
         if not isinstance(result.get("tabId"), int):
             return result
         _current_tab = result["tabId"]

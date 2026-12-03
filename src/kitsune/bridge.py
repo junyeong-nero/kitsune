@@ -5356,6 +5356,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
         # The Python API's reads are not model-visible, so it asks for the whole page (#630).
         if body.get('full') is True:
             params['full'] = True
+        # #683: the Python API's first read after a page looked like it was still rendering checks it again.
+        if body.get('renderingCheck') is True:
+            params['renderingCheck'] = True
         key = _cache_key("getPageText", params)
         cached = _cache_get(key)
         if cached:
@@ -5393,7 +5396,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
     def handle_snapshot(self):
         params = self._dom_scope(('tabId', 'selector', 'ref', 'maxDepth', 'text', 'boxes', 'maxChars', 'collapse',
-                                  'sinceObservation', 'skipUnchanged'))
+                                  'sinceObservation', 'skipUnchanged', 'renderingCheck'))
         if params is None:
             return
         max_chars = params.get('maxChars')
@@ -5413,6 +5416,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
         # The Python API's reads are not model-visible, so it asks for whole values (#650).
         if body.get('full') is True:
             params['full'] = True
+        if body.get('renderingCheck') is True:  # #683, as for page text
+            params['renderingCheck'] = True
         result = self.run_async(send_to_extension("getFormFields", params))
         self.send_json(200, result)
 

@@ -124,8 +124,8 @@ def _tabless_step_write(step) -> str | None:
 def _no_current_tab_hint(name: str) -> str:
     """How the agent gets a tab for name without a current tab, with the tools it is published with (#448).
 
-    Kitsune's own tools take tab_id. The core tools' schemas, Playwright MCP's, list none: they act on
-    the current tab only.
+    Kitsune's own tools take tab_id. The schemas of the core tools that write, Playwright MCP's, list none:
+    they act on the current tab only.
     """
     if name in playwright_tools.SCHEMAS:
         return (f"Nothing was dispatched. {name} acts on the current tab: open a tab of your own with "
@@ -193,7 +193,7 @@ def _offering_own_tabs(refusal: dict) -> dict:
     failed lookup leaves the refusal as it was. It asks only a bridge that already runs: one it
     would start knows no tab's owner yet.
 
-    A core tool takes no tab_id, so its hint names tabs by their browser_tabs index, and also the
+    A core tool that writes publishes no tab_id, so its hint names tabs by their browser_tabs index, and also the
     tab the user is viewing when exactly one tab is active (#448): its refs came from a snapshot of
     that tab, which is read-only unless this client may write it.
     """
@@ -300,6 +300,21 @@ def _on_current_tab(function):
 
 # The bridge connection every tool sends through; the MCP server sets it to its own client.
 client: BridgeClient | None = None
+
+# #682: the tabs whose last direct navigate or new tab left the page looking like it is still
+# rendering. The MCP server hands them to the next browser_run_python script, whose first read of
+# one warns as after its own tab.navigate; a direct wait on the tab drops it.
+rendering_tabs: set[int] = set()
+
+
+def _noted_rendering(tab_id, result):
+    """result, after noting in rendering_tabs whether it left tab_id's page rendering (#682)."""
+    if type(tab_id) is int and isinstance(result, dict):
+        if result.get("rendering"):
+            rendering_tabs.add(tab_id)
+        else:
+            rendering_tabs.discard(tab_id)
+    return result
 
 
 def _get(endpoint: str) -> dict:
@@ -482,8 +497,8 @@ def browser_tabs(
             return _post("/api/new-tab", body)
         if timeout <= 0:
             return {"error": "timeout must be positive"}
-        return _post("/api/new-tab", {**body, "wait": True, "timeout": timeout},
-                     timeout=timeout / 1000 + 10)
+        result = _post("/api/new-tab", {**body, "wait": True, "timeout": timeout}, timeout=timeout / 1000 + 10)
+        return _noted_rendering(result.get("tabId"), result)
     if action in {"close", "select"}:
         if tab_id is None:
             return {"error": f"tab_id is required for action={action}"}
@@ -608,8 +623,9 @@ def browser_navigate(
     body = {"url": url}
     if raw:
         body["raw"] = True
-    return _post_action("/api/navigate", _request_body(body, tab_id, confirm_token=confirm_token), expect=expect,
-                        base_seconds=NAVIGATE_REQUEST_SECONDS)
+    result = _post_action("/api/navigate", _request_body(body, tab_id, confirm_token=confirm_token), expect=expect,
+                          base_seconds=NAVIGATE_REQUEST_SECONDS)
+    return _noted_rendering(tab_id, result)
 
 
 # -- Interaction --------------------------------------------------
@@ -1036,6 +1052,7 @@ def browser_wait_for(
             return {"error": "time must be a finite non-negative number of seconds"}
         _sleep(time)
         return {"ok": True, "slept": time, **_changes_since_observation(tab_id)}
+    rendering_tabs.discard(tab_id)  # #682: the agent waited before a script reads
     body = {"timeout": timeout}
     if element_condition:
         endpoint = "/api/wait-for-element"

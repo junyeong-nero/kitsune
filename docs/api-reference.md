@@ -5,7 +5,7 @@ Base URL: `http://127.0.0.1:47651`
 ## MCP tool surface
 
 Every client can call every tool; the groups only sort them. `tools/list` shows the
-[6 default tools](tools.md#default-tools), or with `KITSUNE_SCRIPTING=0` the
+[3 default tools](tools.md#default-tools), or with `KITSUNE_SCRIPTING=0` the
 [`core` group](tools.md#core-tools) and the [tool gateway](#tool-gateway). See
 [Tools](tools.md#tool-list) for every tool by group.
 
@@ -20,8 +20,23 @@ former tools (`browser_keypress`, `browser_js`, `browser_screenshot`, `browser_b
 `browser_form_fill`, `browser_upload_file`, `browser_watch_console`, `browser_console_logs`,
 `browser_double_click`) document their bridge commands.
 
-On the default surface, unlisted names stay callable. `browser_tools_call(name)` describes a
-direct tool, and with `arguments` runs it; search and publication return `tool_moved_to_python`.
+On the default surface, unlisted names stay callable. `browser_recover` has
+`browser_resume`, `browser_ask_user` and `browser_tools_call` as its `resume`, `ask` and `tool`
+actions (#698): each takes that tool's arguments next to `action` and returns its result, and an
+argument of another action returns `invalid_argument` (`state.unknown`, `state.arguments`) before
+anything is sent. `browser_recover(action="tool", name)` describes a direct tool, and with
+`arguments` runs it; search and publication return `tool_moved_to_python`. Hints on this surface
+name the action where this reference names the tool, for example
+`browser_recover(action="resume", call, resume_token)`. Its annotations are destructive, as
+`browser_tools_call`'s are: the `tool` action can run any tool. `tools/list` has
+`browser_recover` once a result of the session has a `needs_user` stop or hint, a
+`resume_token` or a hint that names it, and the server then sends
+`notifications/tools/list_changed` ([Default tools](tools.md#default-tools)).
+
+Scripts manage tabs and return screenshots on the default surface (#698):
+`browser_take_screenshot` is not listed, and `browser_tabs` is listed with the `request` action
+and its `tab_id`, `reason` and `confirm_token` only. Its other actions and arguments still
+answer, and `browser_recover(action="tool", name="browser_tabs")` describes all of them.
 
 `browser_status` adds `mcp_tools` to the bridge status: this MCP server's `surface`
 (`minimal` or `legacy`), its audit `client` id and its tab `owner` id
@@ -117,8 +132,8 @@ resolve a target with one shared resolver. It accepts a ref, CSS (including shad
 trees), and this subset of Playwright's selectors; it is not Playwright's engine.
 This is **not** the contract of every read: `tab.query(...)` accepts native CSS in the current
 document only (no refs or extended forms), while `tab.wait_for(target=...)` accepts native CSS
-or a ref, but not extended forms. Invalid CSS there returns `unsupported_selector` with a
-method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
+or a ref, but not extended forms. Invalid CSS there, and a ref passed to `query` (`e12`, or
+`[ref=e12]` matching nothing), returns `unsupported_selector` with a method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
 
 
 | Form | Matches |
@@ -150,7 +165,8 @@ snapshots, `role=` and `text=`, while `<span>All Items</span><span>8</span>` sta
 or `data-testid=`, `:near()` and other layout pseudo-classes, Playwright pseudo-classes
 inside `:has()`, a ref after the start of a chain, invalid CSS, XPath or regex) fails
 with `unsupported_selector` (not retryable) before anything is dispatched. A valid
-selector that matches nothing is `not_found`, for scoped snapshots too.
+selector that matches nothing is `not_found`, for scoped snapshots too, unless it uses a ref
+as CSS (`e12 > button`, or `[ref=e12]` as snapshots print it): that is `unsupported_selector`.
 
 Regular expressions and XPath run on the page's main thread, as in Playwright, and are
 not capped: a pathological pattern (such as `text=/(a+)+$/` on long text) can block the
@@ -457,6 +473,14 @@ is still loading by then returns with `load_pending: true` and a snapshot of the
 A main-frame request that keeps the document (a 204, a download) is not a navigation: the
 action returns its delta, after up to 1 s more.
 
+**An action that leaves the page loading (#681).** After that wait, an action gets the check
+`browser_navigate` gets ([`/api/navigate`](#post-apinavigate)): when the page shows a line that is
+only a loading placeholder, no content, or an `aria-busy` element, the result adds `rendering`,
+`placeholder` and `rendering_hint`. A page that already looked like that before the action (a
+placeholder that never goes away, a page without content), or that did not answer before it, adds
+nothing, and neither does an action with `no_visible_change` or `navigation_pending`; a page the
+action loaded is checked as navigate's is. In a script, the next read of the tab warns as after `tab.navigate`.
+
 **Text of a page a navigation loaded (#401).** The snapshot of a `browser_navigate` result, or of
 a `navigated` one, is readable, with the page's `- text "…"` lines, when the whole page fits
 2,000 characters; a larger page gets the compact snapshot (no text lines, up to 4,000
@@ -669,6 +693,8 @@ show the user; `hint` tells the agent to ask the user
   "needs_user": { "reason": "sign_in", "message": "Sign in on this page.", "evidence": { "field": "password" },
                   "hint": "Kitsune noticed this; nothing was held for it. If you cannot go on without the user, ask them: browser_ask_user(reason, message)." } }
 ```
+
+On the default tool list the hint ends `browser_recover(action="ask", reason, message)`.
 
 | `reason` | When | `evidence` |
 |---|---|---|
@@ -1775,8 +1801,8 @@ tab the user is viewing:
   "state": { "tool": "browser_scroll" } }
 ```
 
-The hint names only tools the MCP server publishes (#448). The core
-tools' schemas, Playwright MCP's, list no `tab_id`, so a core tool's hint does not offer one: it
+The hint names only tools the MCP server publishes (#448). The schemas of the core
+tools that write, Playwright MCP's, list no `tab_id`, so a core tool's hint does not offer one: it
 says to open a tab with `browser_tabs action=new url=<url>` or select one of the agent's own
 tabs. When exactly one tab is active (one browser window), that hint also names it by its
 `browser_tabs` index and URL, since the refs of the write likely came from a snapshot of it: on a
@@ -2756,7 +2782,10 @@ from its unnamed neighbors (#632), the first that exists: a submit control's for
 never its query or fragment (`button "" [ref=e263] [action="/bookmark/t835"]`);
 its `data-testid` or `data-test` (`[testid="bookmark-post-t836"]`); or its icon,
 an inner `<svg>`'s `<title>` or the id after `#` in a `<use href>` (`[icon="icon-repost"]`).
-Named controls and sensitive fields have none. These states are not attributes of the control:
+A control named only by a count or symbol, a name with no letter but a count's `K`, `M`, `B` or `k`
+suffix right after a digit (`"6"`, `"1,204"`, `"3.4K"`, `"1k"`, `"+1"`, `"×"`), carries it too (#684):
+`button "6" [ref=e12] [testid="retweet-post-t1"]`. Controls with a worded name, in any script
+(`"Follow @citydesk"`, `"팔로우"`) or a time (`"12m"`, `"5h"`), and sensitive fields have none. These states are not attributes of the control:
 select by `form[action="/bookmark/t835"] button` or `[data-testid="bookmark-post-t836"]`. A
 selector that reads one as an attribute and matches nothing still names the element it means
 when exactly one is (#670): `button[action="/bookmark/t835"]` the one submit control matching the
@@ -2766,6 +2795,28 @@ rest of the selector whose action is printed as `/bookmark/t835` (`=` only; a ba
 result adds `form_action: true`, `data_testid: true` or `data_test: true`. With none or several,
 it stays `not_found`, with a hint naming the selector to use (#653); `browser_query` reads the
 selector as written and only adds the hint.
+
+A snapshot without text lines (`text: false`, this tool's and `tab.snapshot()`'s default) still
+lists the elements that carry state, with their text (#699): an `<output>` (a `status`) and
+elements with `role="status"`, `role="alert"` or `role="log"`. For
+`<p>Selected: <output>none</output></p>` it has `- status "none" [ref=e6]`, and after a click that
+changes the output the next one has `- status "Team, annual ($120/yr)" [ref=e6]`, so a value a
+page shows only as text is not missing from it. The line is named by the element's rendered text,
+without sensitive text, cut to 160 characters and marked with `…` where it is cut: at its end,
+or for a `log` at its start, since a log's newest entries are its last
+(`- log "…09:28 synced 09:29 synced"`). It has a ref like any role line, and an `<output>` has no
+`[value=…]` repeating its text. The text is the name also when the element has an `aria-label`,
+an `aria-labelledby` or a `<label>`; a `role=` selector's `[name=…]` reads an ARIA label first:
+`<div role="status" aria-label="Cart">3 items</div>` is `- status "3 items"`, found by
+`role=status[name="Cart"]` and not by `[name="3 items"]`, so target a state line by its ref.
+A state element without text has no line, and neither has a hidden or `aria-hidden` one, or one
+whose text is already in the name of a line it is under (a control, a heading or another state
+element): `<button>Inbox <span role="status">2 unread</span></button>` is only
+`- button "Inbox 2 unread"`, while an alert in a `- dialog "Payment"` has its own line under it.
+`role=status` matches an `<output>`. A snapshot with text lines has no state lines: the text is
+already one of its `- text "…"` lines. An `<output>` it lists for another reason (the element an
+action acted on, or a clickable one) reads `status "…"` there too, where it read `output "…"` or
+`button "…"`.
 
 Consecutive composite siblings (children containing elements, or list items) with
 identical tag/role/input-type structure show the first five items, followed by
@@ -3743,7 +3794,14 @@ the core tool accepts `content` but does not publish it, as with `newOnly`. Pyth
   an observation, not an error, and adds no wait. The Python `tab.navigate` and
   `browser.new_tab` warn with a `UserWarning` instead, at the tab's first read after them
   (`text`, `snapshot`, `query`, `forms`, `find`, `markdown`, `html`) and only when no
-  `tab.wait_for` on that tab came in between (#651).
+  `tab.wait_for` on that tab came in between (#651). That read sends `"renderingCheck": true`,
+  which checks the page again and adds `rendering`, `placeholder` and `rendering_hint` to the
+  read's reply in the same way, so the warning is raised only when the page is still rendering
+  as it is read (#683).
+  A direct `browser_navigate` or `browser_tabs` `new` whose result has `rendering` does the same
+  for the next `browser_run_python` script: its first read of that tab warns unless a
+  `tab.wait_for` on it comes first (#682). A direct `browser_wait_for` with a condition on the tab
+  before the script clears that state; one that only waits a `time` does not.
 - Any other load that does not finish in 15 s returns `{ "ok": false, "timedOut": true, "url": "..." }`.
   When the tab sent a request for it, `waiting_for` says what is still missing, with a `hint`
   (#605): `"response"`, the server has not answered (read again shortly, or repeat the

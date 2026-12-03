@@ -1,0 +1,24 @@
+{
+  "browser_recover": {
+    "description": 449,
+    "firstParagraph": 449,
+    "inputSchema": 854,
+    "total": 1515,
+    "firstParagraphTotal": 1515,
+    "onDemand": true
+  },
+  "browser_run_python": {
+    "description": 1785,
+    "firstParagraph": 1785,
+    "inputSchema": 359,
+    "total": 2328,
+    "firstParagraphTotal": 2328
+  },
+  "browser_tabs": {
+    "description": 29,
+    "firstParagraph": 29,
+    "inputSchema": 328,
+    "total": 513,
+    "firstParagraphTotal": 513
+  }
+}

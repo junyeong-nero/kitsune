@@ -4,9 +4,11 @@ Only the supplied browser object's operations use the host's BridgeClient. Arbit
 same-user Python can bypass it; enabling this tool grants local code execution.
 """
 import asyncio
+import base64
 import json
 import math
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -15,6 +17,7 @@ import time
 import anyio
 
 from .errors import failed
+from .script_worker import image_format
 from .tool_approvals import ROUTE_TOOLS
 
 CODE_LIMIT = 64000
@@ -101,6 +104,44 @@ def _dismissed(dialog):
 def _limit_error(code):
     return (f"Script reached its {OPERATION_LIMIT} browser operations" if code == "script_operation_limit"
             else "Python execution reached its deadline")
+
+
+# The extension words stale_ref hints for the direct tools (browser_snapshot, browser_tabs). The
+# browser_run_python description no longer says which refs outlive a new document (#691), so a
+# script's stale_ref says it where the mistake happens.
+OTHER_DOCUMENT_REF_HINT = (
+    "Refs die when an action loads a new document; only a link's ref is followed to the one same link with "
+    "the same destination there, and a field's to the same field back at the same URL. Use a selector, or the "
+    "new refs in the navigating action's r['snapshot'] or a new tab.snapshot().")
+
+
+# The extension and the bridge word failure hints for the direct tools, which the code-first surface
+# does not publish; a script's failures name the tab's methods and arguments (#573, #685). In order.
+SCRIPT_HINT_FORMS = (
+    # A target naming a tab (content.js tabTargetError).
+    ("Use browser_tabs action=list, then action=select with an index from that list; then call browser_snapshot. "
+     "Do not guess an index from this target. Python browser.tab(id) instead takes an actual ID from browser.tabs().",
+     "Use browser.tab(id).snapshot() with an ID from browser.tabs(); do not guess one from this target."),
+    ("browser_wait_for the element", "tab.wait_for(target=...)"),
+    ("browser_wait_for", "tab.wait_for"),
+    ("browser_snapshot", "tab.snapshot()"),
+    ("first: true", "first=True"),
+)
+
+
+def _script_hint(reply):
+    """A failed reply's hint in a script's terms, None when it has none."""
+    state = reply.get("state")
+    if reply.get("code") == "stale_ref" and isinstance(state, dict) and state.get("reason") == "other_document":
+        return OTHER_DOCUMENT_REF_HINT
+    hint = reply.get("hint")
+    if not isinstance(hint, str):
+        return "Take a new tab.snapshot() and use its refs." if reply.get("code") == "stale_ref" else None
+    # The bridge's outcome_not_observed names the tab an action opened (#87).
+    hint = re.sub(r"browser_snapshot tab_id=(\d+)", r"browser.tab(\1).snapshot()", hint)
+    for direct, script in SCRIPT_HINT_FORMS:
+        hint = hint.replace(direct, script)
+    return hint
 
 
 NOTHING_WRITTEN_HINT = "Nothing was written: every operation was a read or a navigation. Fix the script and run it again."
@@ -191,7 +232,18 @@ def _same_link(body, reply):
     return same
 
 
-async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
+def _image(image):
+    """The worker's image result, {format, data: base64}, once its data is the PNG or JPEG it says."""
+    try:
+        valid = image_format(base64.b64decode(image["data"], validate=True)) == image["format"]
+    except (ValueError, TypeError, KeyError):  # binascii.Error is a ValueError
+        valid = False
+    if not valid:
+        raise _Stop("script_protocol_error", "Invalid image result")
+    return {"format": image["format"], "data": image["data"]}
+
+
+async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=None):
     """Fresh variables and process; preserve the host client and report every API call.
 
     Timeout/cancellation stops future mediated calls, not a bridge command already sent.
@@ -207,7 +259,12 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
     remapped {from, to, role, name}. The call over OPERATION_LIMIT, or the first after the deadline,
     is not sent: the worker raises ScriptLimit for it (#618), and the next call stops the script.
     The worker is killed STOP_GRACE seconds after the deadline. An uncaught ScriptLimit ends with
-    that limit's code and the script's result variable, when it had one.
+    that limit's code and the script's result variable, when it had one. rendering_tabs are tabs
+    whose page looked like it was still rendering after a direct navigate or new tab (#682): the
+    script's first read of one checks the page and warns, as after its own tab.navigate. The
+    worker takes them when the script starts, and the collection is emptied then. A script whose
+    result is PNG or JPEG bytes (tab.screenshot(preview=True), #698) returns them under image, as
+    {format, data: base64}, for the MCP server to send as image content; other bytes fail as before.
     """
     if not isinstance(code, str) or not code.strip() or len(code.encode("utf-8")) > CODE_LIMIT:
         return {"error": f"code must be non-empty Python, at most {CODE_LIMIT} UTF-8 bytes",
@@ -249,6 +306,10 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
         async def send(message):
             frame = json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n"
             if len(frame) > FRAME_LIMIT:
+                if isinstance(message.get("reply"), dict) and "dataUrl" in message["reply"]:
+                    # #698: browser_take_screenshot is not listed; its preview is a keyword away.
+                    raise _Stop("script_response_limit", "Screenshot too large for a script; use "
+                                "tab.screenshot(preview=True), which downscales it")
                 raise _Stop("script_response_limit", "Browser response too large; read a smaller subset or use a direct tool")
             process.stdin.write(frame)
             await process.stdin.drain()
@@ -260,7 +321,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
         async def events():
             nonlocal deadline, delivered, dropped, limited, name_error
             await send({"code": code, "tab_id": tab_id, "calls_left": OPERATION_LIMIT,
-                        "seconds_left": deadline - time.monotonic()})
+                        "seconds_left": deadline - time.monotonic(), "rendering_tabs": sorted(rendering_tabs or ())})
+            if rendering_tabs:
+                rendering_tabs.clear()
             while line := await process.stdout.readline():
                 if len(line) > FRAME_LIMIT:
                     raise _Stop("script_output_limit", "Script message exceeded the output limit")
@@ -271,6 +334,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
                 elif event == "done":
                     if "error" in message and limited and message.get("limit") == limited:
                         kept = {}
+                        if "image" in message:  # #698: an image result, as a script that ended returns it
+                            kept["image"] = _image(message["image"])
                         if "result" in message:
                             kept["result"], cut = _fit(message["result"], OUTPUT_LIMIT - len(output))
                             dropped += cut
@@ -284,6 +349,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
                         # An exception the full output has no room for is said here, not lost (#570).
                         raise _Stop("script_error", "Python execution failed; see output" if dropped == before
                                     else "Python execution failed: " + message["error"][:1000])
+                    if "image" in message:
+                        return {"ok": True, "image": _image(message["image"])}
                     result, cut = _fit(message.get("result"), OUTPUT_LIMIT - len(output))
                     dropped += cut
                     return {"ok": True, **({"result": result} if result is not None else {})}
@@ -354,17 +421,16 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
                         dialogs.extend({"operation": len(operations) - 1, **d} for d in shown)
                         if "dialog_hint" in reply:
                             reply["dialog_hint"] = DIALOG_HINT
+                    if failed(reply) and (hint := _script_hint(reply)) is not None:
+                        reply["hint"] = hint
                     delivered = reply if failed(reply) and _catchable(route, body, reply) else None
                     if failed(reply) and delivered is None:
                         if reply.get("code") == "needs_user":
                             if route in ROUTE_TOOLS:
                                 reply["recovery_tool"] = ROUTE_TOOLS[route]
-                            reply["hint"] = ("Use browser_tools_call(name=recovery_tool) to inspect the direct tool, "
-                                             "then execute only the held operation with arguments for approval/help. "
-                                             "Earlier script operations remain done; never replay them.")
-                        elif reply.get("code") == "ambiguous_target" and isinstance(reply.get("hint"), str):
-                            # The extension words its hint for the JSON tools; a script passes first=True (#573).
-                            reply["hint"] = reply["hint"].replace("first: true", "first=True")
+                            reply["hint"] = ('Use browser_recover(action="tool", name=recovery_tool) to inspect the '
+                                             "direct tool, then execute only the held operation with arguments for "
+                                             "approval/help. Earlier script operations remain done; never replay them.")
                         raise operation_failed(reply)
                     await send({"reply": reply, "seconds_left": max(0, deadline - time.monotonic())})
                 else:
@@ -403,9 +469,12 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None):
                 await process.communicate()
 
     if not result.get("ok"):
+        # Only a needs_user stop is for browser_recover, which the server lists once a result names it (#698).
+        held = (result.get("failed_operation") or {}).get("code") == "needs_user"
         result.update(ok=False, retryable=False,
                       hint="Earlier operations may have taken effect. Inspect the page; do not replay the whole script. "
-                           "Use browser_tools_call for direct approval/recovery, then a new script for remaining work.")
+                           + ("Use browser_recover action=tool for direct approval/recovery, then a new script for "
+                              "remaining work." if held else "Run the remaining work in a new script."))
         if result.get("code") in ("script_operation_limit", "script_timeout") and not _wrote(operations):
             # A read-only loop has nothing to inspect for partial writes (#618).
             result["hint"] = ("Nothing was written: every operation was a read or a navigation. Run the rest in "
