@@ -22,7 +22,7 @@ Start with `browser_status`: it reports a `diagnosis.code` and `diagnosis.hint`
 
 | Code | Check |
 |---|---|
-| `extension_disconnected` | Extension enabled in the profile you opened? Developer build gone after a browser restart? It reconnects within 15 s |
+| `extension_disconnected` | Extension enabled in the profile you opened? Developer build gone after a browser restart? It reconnects within 15 s. Kitsune in another browser or profile replaced it: reload Kitsune here to connect it again |
 | `extension_version_mismatch` | Install the matching extension or server, then reload tabs. `stale_developer_build`: reload it in about:debugging |
 | `browser_window_unavailable` | Open a normal window, or allow Kitsune in private windows |
 | `new_tab_stalled`, `navigation_stalled` | The browser cannot load pages; retrying won't help. Check `browser_status(diagnostics=true)` and ask the user to restart or update the browser |

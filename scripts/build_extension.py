@@ -38,6 +38,9 @@ UPDATE_URL = "https://github.com/junyeong-nero/kitsune/releases/latest/download/
 VARIANTS = ("signed", "dev", "chrome")
 CHROME_DIR = "chrome"
 CHROME_COMPAT = f"{CHROME_DIR}/compat.js"
+CHROME_SERVICE_WORKER = f"{CHROME_DIR}/service-worker.js"
+# The service worker's list of Firefox's background scripts, filled in from the manifest.
+BACKGROUND_SCRIPTS_LINE = "const BACKGROUND_SCRIPTS = [];"
 # MV3 keeps host permissions apart. Chrome has no theme API, and only policy-installed extensions
 # may block in webRequest.
 CHROME_HOST_PERMISSIONS = ("<all_urls>",)
@@ -105,10 +108,18 @@ def chrome_manifest(manifest: dict) -> dict:
                                if p not in CHROME_HOST_PERMISSIONS + CHROME_DROPPED_PERMISSIONS] + ["scripting"]
     manifest["host_permissions"] = [p for p in permissions if p in CHROME_HOST_PERMISSIONS]
     manifest["action"] = manifest.pop("browser_action")
-    manifest["background"] = {"service_worker": f"{CHROME_DIR}/service-worker.js"}
+    manifest["background"] = {"service_worker": CHROME_SERVICE_WORKER}
     manifest["content_scripts"] = [{**entry, "js": [CHROME_COMPAT, *entry["js"]]}
                                    for entry in manifest["content_scripts"]]
     return manifest
+
+
+def fill_background_scripts(service_worker: Path, scripts: list[str]) -> None:
+    text = service_worker.read_text(encoding="utf-8")
+    if text.count(BACKGROUND_SCRIPTS_LINE) != 1:
+        raise BuildError(f"{CHROME_SERVICE_WORKER}: expected exactly one {BACKGROUND_SCRIPTS_LINE!r}")
+    filled = f"const BACKGROUND_SCRIPTS = {json.dumps(scripts)};"
+    service_worker.write_text(text.replace(BACKGROUND_SCRIPTS_LINE, filled), encoding="utf-8")
 
 
 def add_chrome_compat(page: Path) -> None:
@@ -135,6 +146,7 @@ def build(variant: str, out: Path, version: str) -> Path:
     if variant == "signed":
         manifest["browser_specific_settings"]["gecko"]["update_url"] = UPDATE_URL
     if variant == "chrome":
+        fill_background_scripts(out / CHROME_SERVICE_WORKER, manifest["background"]["scripts"])
         manifest = chrome_manifest(manifest)
         for page in CHROME_PAGES:
             add_chrome_compat(out / page)

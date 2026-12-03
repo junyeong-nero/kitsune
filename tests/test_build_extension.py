@@ -65,13 +65,17 @@ class BuildExtensionTests(unittest.TestCase):
         self.assertNotIn("browser_specific_settings", manifest)
         for entry in manifest["content_scripts"]:
             self.assertEqual(entry["js"][0], "chrome/compat.js")
-        # Every file the manifest and the service worker name is in the build.
+        # Every file the manifest names is in the build.
         for name in [manifest["background"]["service_worker"],
                      *(name for entry in manifest["content_scripts"] for name in entry["js"])]:
             self.assertTrue((out / name).is_file(), name)
-        worker = (out / "chrome" / "service-worker.js").read_text(encoding="utf-8")
-        for name in re.findall(r"'/([^']+\.js)'", worker):
-            self.assertTrue((out / name).is_file(), name)
+
+    def test_chrome_service_worker_loads_the_firefox_background_scripts(self):
+        firefox = json.loads((build_extension.SOURCE / "manifest.json").read_text(encoding="utf-8"))
+        worker = (self.build("chrome") / build_extension.CHROME_SERVICE_WORKER).read_text(encoding="utf-8")
+        self.assertNotIn(build_extension.BACKGROUND_SCRIPTS_LINE, worker)
+        scripts = json.loads(re.search(r"^const BACKGROUND_SCRIPTS = (\[.*\]);$", worker, re.M).group(1))
+        self.assertEqual(scripts, firefox["background"]["scripts"])
 
     def test_chrome_build_strips_dev_only_code(self):
         out = self.build("chrome")

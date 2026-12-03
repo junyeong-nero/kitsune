@@ -13,6 +13,12 @@ let reconnectTimer = null;
 let heartbeatTimer = null;
 let reconnectDelay = 1000; // Start at 1s, exponential backoff
 const MAX_RECONNECT_DELAY = 15000;
+// The bridge closes a connection with 1012 when a newer Kitsune connection replaces it: Kitsune in
+// another browser or profile, such as the Chrome build (#589). Reconnecting would take the bridge
+// back a second later, and the two would replace each other for as long as both run. A replaced
+// extension connects again when it restarts. A bridge that exits never sends 1012.
+const CLOSE_REPLACED = 1012;
+let replacedByNewerConnection = false;
 
 // Policies survive document navigation, but are cleared when a tab closes.
 const dialogPolicies = new Map();
@@ -944,6 +950,7 @@ const MANIFEST_HASH = (async () => {
 function connect() {
   // Kill any existing connection first
   cleanup();
+  replacedByNewerConnection = false;
   
   try {
     const socket = ws = new WebSocket(WS_URL);
@@ -989,12 +996,17 @@ function connect() {
       }
     };
     
-    ws.onclose = () => {
+    ws.onclose = event => {
       // A replaced socket closes after connect() opened the next one; cleaning up then would
       // close its replacement and drop the bridge connection a second later (#299).
       if (ws !== socket) return;
       console.log('[Kitsune] Disconnected');
       cleanup();
+      if (event?.code === CLOSE_REPLACED) {
+        console.log('[Kitsune] Replaced by a newer Kitsune connection; not reconnecting');
+        replacedByNewerConnection = true;
+        return;
+      }
       scheduleReconnect();
     };
     
@@ -4221,6 +4233,7 @@ connect();
 // onStartup and onInstalled fire just after the connect() above, on browser start and on
 // install or update. Connecting again would replace a connection that is opening or open (#299).
 function connectUnlessConnected() {
+  if (replacedByNewerConnection) return;
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
   connect();
 }

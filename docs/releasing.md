@@ -130,3 +130,7 @@ Mozilla's add-on policy forbids executing code that is not in the package, and
 self-distributed add-ons can be reviewed and blocked at any time. Keep new
 features that run agent-supplied code inside dev-only regions, and implement
 fixed page operations as named `content.js` handlers instead of code strings.
+
+`scripts/build_extension.py chrome` builds the Chrome MV3 proof of concept
+([Chrome build](development.md#chrome-build-proof-of-concept)) with the same stripping and checks,
+`KITSUNE_BUILD = 'chrome'`, a translated manifest and `extension/chrome/`. Releases do not ship it.

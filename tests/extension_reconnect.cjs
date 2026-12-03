@@ -91,6 +91,24 @@ async function testReplacedSocketDoesNotCloseItsReplacement() {
   assert.equal(h.reconnects(), 1);
 }
 
+async function testAConnectionReplacedByTheBridgeStaysClosed() {
+  // The bridge closes a replaced connection with 1012 (#589): Kitsune in another browser or
+  // profile connected. Reconnecting would replace that one in turn, about once a second.
+  const h = background();
+  await h.socket().open();
+  h.socket().onclose({ code: 1012 });
+  assert.equal(h.reconnects(), 0, 'no reconnect after 1012');
+  h.browser.runtime.onStartup.fire();
+  assert.equal(h.sockets.length, 1, 'connectUnlessConnected (the Chrome alarm) does not take it back');
+  // Any other close, such as a bridge that exits, still reconnects.
+  for (const [code, reconnects] of [[1001, 1], [1006, 2]]) {
+    h.context.connect();
+    await h.socket().open();
+    h.socket().onclose({ code });
+    assert.equal(h.reconnects(), reconnects, `reconnect after ${code}`);
+  }
+}
+
 async function testARepliedCommandOutlivesItsReplacedSocket() {
   // The bridge matches replies to pending commands by id on any connection, and fails a
   // command only once it handles the close of the socket it was sent on. A command that
@@ -138,6 +156,7 @@ async function testPopupUsageIsConnectionScopedAndPrivate() {
   await testPopupUsageIsConnectionScopedAndPrivate();
   await testStartupEventsKeepTheLoadTimeConnection();
   await testReplacedSocketDoesNotCloseItsReplacement();
+  await testAConnectionReplacedByTheBridgeStaysClosed();
   await testARepliedCommandOutlivesItsReplacedSocket();
   console.log('extension reconnect ok');
 })().catch(error => { console.error(error); process.exit(1); });
