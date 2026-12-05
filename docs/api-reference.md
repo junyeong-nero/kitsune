@@ -127,13 +127,15 @@ Existing positional selector arguments remain supported.
 
 #### Target selectors
 
-Actions, scoped snapshots (`browser_snapshot`, `browser_dom`) and element screenshots
-resolve a target with one shared resolver. It accepts a ref, CSS (including shadow
+Actions, scoped snapshots (`browser_snapshot`, `browser_dom`), element screenshots and element
+waits resolve a target with one shared resolver. It accepts a ref, CSS (including shadow
 trees), and this subset of Playwright's selectors; it is not Playwright's engine.
 This is **not** the contract of every read: `tab.query(...)` accepts native CSS in the current
-document only (no refs or extended forms), while `tab.wait_for(target=...)` accepts native CSS
-or a ref, but not extended forms. Invalid CSS there, and a ref passed to `query` (`e12`, or
-`[ref=e12]` matching nothing), returns `unsupported_selector` with a method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
+document only (no refs or extended forms). `tab.wait_for(target=...)` checks a ref or CSS's
+first visible match, as before, and resolves the extended forms as a click does (#723): it waits
+while nothing matches, and several matches fail with `ambiguous_target` unless `first=True`.
+Invalid CSS there, and a ref passed to `query` (`e12`, or `[ref=e12]` matching nothing), returns
+`unsupported_selector` with a method-specific recovery hint. See the [method matrix](python-api.md#selector-contract-by-method).
 
 
 | Form | Matches |
@@ -207,8 +209,10 @@ intended behavior change: these actions used to act on the first match silently.
   selector still drops on the body; it does not select a file input.
 - Refs and coordinates name one element and are unaffected. Read tools
   (`browser_html`, `browser_bounds`, `browser_wait_for`, screenshots, …) keep
-  first-match semantics. Blur without a target still blurs the active element;
-  scroll without a target still scrolls the window with a viewport-center fallback.
+  first-match semantics, except an element wait's extended forms, which are as strict as a
+  click (see [Target selectors](#target-selectors)). Blur without a target still blurs the
+  active element; scroll without a target still scrolls the window with a viewport-center
+  fallback.
 - With `wait`, an ambiguous selector fails at once instead of waiting.
 - Under [ask-before-act](#ask-before-act), clicks (including trusted and navigation
   clicks) and Enter keypresses check ambiguity before offering confirmation.
@@ -621,7 +625,7 @@ only `error`. MCP tools return these failures with `isError: true` (see
 | `unsupported_platform` | `browser_trusted_type`, `browser_trusted_press_key` or `browser_trusted_drag` on a platform other than macOS, or without pyobjc Quartz; nothing was sent | false |
 | `key_denied` | `browser_trusted_press_key` was asked for a chord that closes, quits or leaves the browser (`Meta+Q`, `Meta+W`, `Meta+Tab`, ...); nothing was pressed | false |
 | `not_actionable` | An [actionability wait](#actionability-wait) timed out on a target that exists but never rendered (`state.reason: "not_rendered"`, `timeoutMs`, `elapsed`); nothing was dispatched | true |
-| `unsupported_selector` | Unsupported/invalid syntax was rejected before dispatch (see [Target selectors](#target-selectors)); `state.selector` echoes the selector and `hint` names that method's accepted forms. Actions, scoped snapshots and element screenshots use the shared target resolver; query and element waits reject invalid native CSS without accepting the resolver's extended forms | false |
+| `unsupported_selector` | Unsupported/invalid syntax was rejected before dispatch (see [Target selectors](#target-selectors)); `state.selector` echoes the selector and `hint` names that method's accepted forms. Actions, scoped snapshots, element screenshots and element waits use the shared target resolver; query rejects invalid native CSS without accepting the resolver's extended forms | false |
 | `stale_ref` | The ref is no longer valid; `state.reason` is `element_removed`, `not_in_snapshot` (unknown/unissued ref), or `other_document` (the tab navigated, or the ref came from another tab; `state.same_element` then names the one element there with the ref's role and name, if exactly one) | true |
 | `navigating` | The tab is loading: a `not_found`/`stale_ref` while loading (`state.cause`), or the page unloaded while handling the command. Also a page that refused the content script within 5 s of a wake or reload without an error status, or whose 2xx response arrived only while the command waited for it: it may be an old document about to be replaced | true before dispatch; false for writes after |
 | `tab_closed` | The target tab no longer exists | true |
@@ -3156,7 +3160,7 @@ Invalid combinations return an error before contacting the bridge.
 
 | Condition | Meaning | Bridge endpoint |
 |---|---|---|
-| `selector` / `ref` | Wait for a visible element, poll every 200 ms | `/api/wait-for-element` |
+| `selector` / `ref` | Wait for a visible element, poll every 200 ms; [extended forms](#target-selectors) resolve as a click does | `/api/wait-for-element` |
 | `text`, `text_gone` | Literal substring of `document.body.innerText` appears/disappears, poll every 100 ms; placeholders and aria-labels are not page text; once met, returns what changed like `time` (see below) | `/api/wait-for-text`, then `/api/snapshot` (`sinceObservation`) |
 | `js` | Expression returns a non-empty result, poll every 500 ms | `/api/wait-for-result` |
 | `url`, `title` | JavaScript regex pattern matches | `/api/wait-for-url`, `/api/wait-for-title` |
@@ -4099,7 +4103,10 @@ No body needed. Removes all highlights.
 `{ "selector": ".loaded", "timeout": 10000, "pollInterval": 200 }`
 
 Polls until the element appears. Returns `{ "ok": true, "found": true, "ref": "r0", "elapsed": 1200 }`;
-timeout returns `ok: false, found: false` with an error. The bridge polls single reads (see
+timeout returns `ok: false, found: false` with an error. A ref or CSS checks its first visible
+match. An [extended form](#target-selectors) (`role=button[name="New"]`, `text=Save`, …) is
+resolved as a click resolves it (#723): several matches fail at once with `ambiguous_target`
+unless `"first": true`, which waits for the first match. The bridge polls single reads (see
 `browser_wait_for`); a zero timeout performs one immediate check.
 
 ### POST /api/wait-for-result

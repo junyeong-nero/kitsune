@@ -734,7 +734,7 @@
       // @kitsune-dev-only:end
       'highlight':             () => highlightElement(msg.selector),
       'clearHighlight':        () => clearHighlight(),
-      'waitForElement':        () => waitForElement(msg.selector, msg.timeout, msg.pollInterval),
+      'waitForElement':        () => waitForElement(msg.selector, msg.timeout, msg.pollInterval, msg.first),
       // Fixed operations the bridge and background used to send as code strings.
       'keepAlive':             () => ({ ok: true }),
       'neuterUnload':          () => neuterUnload(),
@@ -3477,7 +3477,7 @@
   }
 
   // ── Wait For Element ──
-  function waitForElement(selector, timeout, pollInterval) {
+  function waitForElement(selector, timeout, pollInterval, first = false) {
     // A 0 ms timeout is a single check, as in waitForText.
     const maxWait = timeout ?? 10000;
     const interval = pollInterval || 200;
@@ -3487,13 +3487,19 @@
       function poll() {
         let el;
         try {
-          // Element waits accept CSS or refs, not the action resolver's extended forms.
-          el = REF_SELECTOR.test(selector) ? resolveElement(selector) : deepQuerySelector(selector);
+          // CSS and refs check the first visible match. The Playwright forms resolve as a click
+          // resolves them (#723): no match is polled again, and several matches fail with
+          // ambiguous_target unless first, so a wait that succeeds is followed by a click that does.
+          el = REF_SELECTOR.test(selector) ? resolveElement(selector)
+            : typeof selector === 'string' && parseTargetSelector(selector)
+              ? resolveTarget(selector, null, { first, pointer: true, chosen: {} })
+              : deepQuerySelector(selector);
         } catch (e) {
           resolve(errorResult(e?.name === 'SyntaxError' ? unsupportedSelector(selector,
-            'element waits accept CSS or a snapshot ref, not Playwright selector forms',
-            'Use tab.wait_for(target="#id") with CSS, or a snapshot ref; for literal page text use ' +
-            'tab.wait_for(text="Done"). :has-text and text=/role= forms are not element-wait selectors.') : e));
+            'element waits accept CSS, a snapshot ref or the Playwright forms actions resolve',
+            'Use tab.wait_for(target=...) with a ref (e12), CSS (#id), text=…, role=…[name="…"] or ' +
+            ':has-text("…"); for literal page text use tab.wait_for(text="Done"). An action waits for ' +
+            'its own target with wait=True, as in tab.click(target, wait=True).') : e));
           return;
         }
         if (el && !isHidden(el)) {

@@ -142,6 +142,8 @@ class TabRequestTests(BridgeTestCase):
             (lambda t: t.wait_for(text="Done", timeout=3000), "/api/wait-for-text",
              {"timeout": 3000, "text": "Done", "text_gone": None}),
             (lambda t: t.wait_for(target="e2"), "/api/wait-for-element", {"timeout": 10000, "ref": "e2", "pollInterval": 200}),
+            (lambda t: t.wait_for(target="role=button[name='New']", first=True), "/api/wait-for-element",
+             {"timeout": 10000, "selector": "role=button[name='New']", "pollInterval": 200, "first": True}),
             (lambda t: t.wait_for(url="/done$"), "/api/wait-for-url", {"timeout": 10000, "pattern": "/done$"}),
             (lambda t: t.wait_for(title="Done"), "/api/wait-for-title", {"timeout": 10000, "pattern": "Done"}),
             (lambda t: t.wait_for(js="window.ready"), "/api/wait-for-result",
@@ -552,7 +554,14 @@ class ErrorTests(BridgeTestCase):
         with self.assertRaises(kitsune.KitsuneError) as raised:
             self.tab.wait_for(target="e2")
         self.assertIs(type(raised.exception), kitsune.KitsuneError)
-        for conditions in ({}, {"text": "a", "url": "b"}, {"text": ""}):
+        # An extended target matching several elements is ambiguous, as for click (#723).
+        self.reply("/api/wait-for-element", {"error": "2 elements match the selector; nothing was dispatched",
+                                             "code": "ambiguous_target", "retryable": False})
+        with self.assertRaises(kitsune.KitsuneError) as raised:
+            self.tab.wait_for(target="text=Save")
+        self.assertIs(type(raised.exception), kitsune.KitsuneError)
+        self.assertEqual(raised.exception.code, "ambiguous_target")
+        for conditions in ({}, {"text": "a", "url": "b"}, {"text": ""}, {"text": "a", "first": True}):
             with self.subTest(conditions=conditions), self.assertRaises(ValueError):
                 self.tab.wait_for(**conditions)
 

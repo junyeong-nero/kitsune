@@ -177,7 +177,8 @@ class RealBrowserPlaywrightSelectorTests(harness.RealBrowserTestCase):
             self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": selector, "includeSnapshot": False}))
             scoped = self.call("/api/snapshot", {"tabId": tab, "selector": selector})
             self.assertIn('button "2"', scoped.get("snapshot", ""), scoped)
-        for selector in ("#p2", ref):
+        # Element waits resolve what actions resolve (#723); query stays CSS only.
+        for selector in ("#p2", ref, *extended, "#p2 >> nth=0"):
             self.assert_ok(self.call("/api/wait-for-element", {"tabId": tab, "selector": selector, "timeout": 100}))
         query = self.call("/api/query", {"tabId": tab, "selector": "#p2", "fields": ["id"]})
         self.assertEqual(query["items"], [{"tag": "button", "id": "p2"}])
@@ -189,12 +190,16 @@ class RealBrowserPlaywrightSelectorTests(harness.RealBrowserTestCase):
             rejected = self.call("/api/click", {"tabId": tab, "selector": selector, "includeSnapshot": False})
             self.assert_error(rejected, "unsupported_selector", False)
             self.assertIn(f"use the ref on its own, {ref}", rejected["error"])
-        for path, method in (("/api/query", "tab.query"), ("/api/wait-for-element", "tab.wait_for")):
-            for selector in [*extended, 'button:has-text("2")', "#p2 >> nth=0"]:
-                rejected = self.call(path, {"tabId": tab, "selector": selector, "timeout": 100})
-                self.assert_error(rejected, "unsupported_selector", False)
-                self.assertIn(method, rejected["hint"])
-                self.assertIn("CSS", rejected["hint"])
+        for selector in [*extended, 'button:has-text("2")', "#p2 >> nth=0"]:
+            rejected = self.call("/api/query", {"tabId": tab, "selector": selector})
+            self.assert_error(rejected, "unsupported_selector", False)
+            self.assertIn("tab.query", rejected["hint"])
+            self.assertIn("CSS", rejected["hint"])
+        # An extended form with several matches is as strict as the click after it.
+        ambiguous = self.call("/api/wait-for-element", {"tabId": tab, "selector": 'button:has-text("2")', "timeout": 100})
+        self.assert_error(ambiguous, "ambiguous_target", False)
+        self.assert_ok(self.call("/api/wait-for-element", {
+            "tabId": tab, "selector": 'button:has-text("2")', "first": True, "timeout": 100}))
         self.assertEqual(self.state(tab)["clicked"], ["p2"] * 5, "only the accepted actions clicked")
         secret = self.call("/api/query", {"tabId": tab, "selector": "#pw", "fields": ["value"]})
         self.assertNotIn("hunter2-secret", json.dumps(secret))
@@ -292,6 +297,18 @@ class RealBrowserPlaywrightSelectorTests(harness.RealBrowserTestCase):
                 self.assertIn("first=True acts on the first match.", failure["hint"])
                 self.assertNotIn("first: true", json.dumps(stopped))
         self.assertEqual(self.equivalent_state(tab)["values"], ["", ""])
+
+    def test_script_waits_for_the_selector_it_then_clicks(self):
+        # #723 (wap-171): a wait-then-click pair with one role= selector, for a button that renders later.
+        tab = self.open_tab(self.page.origin + "/")
+        self.call("/api/js", {"tabId": tab, "code": RESET + "; setTimeout(() => document.body.insertAdjacentHTML("
+                                                     "'beforeend', '<button id=\"new\">New</button>'), 300); 1"})
+        done = asyncio.run(script_runner.run_python(
+            "waited = tab.wait_for(target=\"role=button[name='New']\", timeout=5000)\n"
+            "tab.click(\"role=button[name='New']\")\n"
+            "result = [waited['found'], waited['tag'], waited['elapsed'] > 0]", _SuiteBridge(self.call), tab_id=tab))
+        self.assertEqual(done.get("result"), [True, "button", True], done)
+        self.assertEqual(self.state(tab)["clicked"], ["new"])
 
     def test_ask_before_act_checks_the_equivalent_match_the_click_acts_on(self):
         tab = self.open_tab(self.page.origin + "/equivalent")
