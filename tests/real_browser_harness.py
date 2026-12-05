@@ -106,6 +106,10 @@ BASE_PREFS = {
     # Zen's first-run welcome screen hides the tab area of a headed window, so pages there have no
     # size and keep reporting about:blank (#360). Headless Zen sets this pref itself.
     "zen.welcome-screen.seen": True,
+    # Firefox's first-run terms-of-use modal covers every page of a headed window, so an OS click
+    # lands on it (#720). These are the prefs Firefox's own automation sets against it.
+    "browser.preonboarding.enabled": False,
+    "termsofuse.bypassNotification": True,
 }
 # The popup blocker drops a tab opened by a synthetic click; benchmark profiles allow popups.
 POPUPS_ALLOWED = {"dom.disable_open_during_load": False}
@@ -277,10 +281,14 @@ class RealBrowser:
         env.update(HOME=str(self.home), MOZ_NO_REMOTE="1", **({} if self.headed else {"MOZ_HEADLESS": "1"}))
         # Also covers runs that are interrupted before the class cleanups.
         atexit.register(self.stop)
+        # A visible Firefox on Windows starts through its launcher process, which hands over to a
+        # browser process and exits, and from an elevated shell starts that one through Explorer:
+        # stop() would then own no process to kill. These keep the browser this process's child.
+        launcher = ["-no-deelevate", "-wait-for-browser"] if self.headed and os.name == "nt" else []
         with open(self.log_path, "ab") as log:
             # Its own session, so stop() can kill the browser with all of its child processes.
             self.process = subprocess.Popen(
-                [self.binary, *([] if self.headed else ["--headless"]), "-no-remote", "-new-instance",
+                [self.binary, *([] if self.headed else ["--headless"]), *launcher, "-no-remote", "-new-instance",
                  "-profile", str(self.profile),
                  "-start-debugger-server", str(self.rdp_port)],
                 env=env, cwd=self.root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,

@@ -623,7 +623,7 @@ only `error`. MCP tools return these failures with `isError: true` (see
 | `wrong_element_type` | `browser_check` (`/api/check`) targets an element that is neither a native checkbox or radio nor has role `checkbox`, `switch` or `radio`. `state.tag` and, when it has one, `state.role` say what the element is. Nothing was dispatched; click it instead | false |
 | `ambiguous_target` | The command names no single target, so nothing was dispatched: a write action's selector matches several actionable elements (`state.selector`, `state.matches`; see [Strict selectors](#strict-selectors)), a `browser_form_fill` label or placeholder key matches several actionable fields (`state.field`, `state.matches`), or `browser_submit_form` without a target found several forms and no filled field naming one (`state.forms`). `state.candidates` lists up to 5 of them with a `ref` to target one | false |
 | `target_not_at_point` | `browser_trusted_click` found another element (`state.hit`, `null` for none) at its target's center (`state.viewportX`, `state.viewportY`), such as an overlay; no OS click was made. `browser_trusted_drag` checks both ends the same way, and a destination out of view has nothing at its point; nothing was dragged | true |
-| `browser_not_at_point` | On macOS, a viewport `browser_trusted_click` would land outside the browser: another app's window (`state.app`, `null` for the desktop) is at the desktop point (`state.screenX`, `state.screenY`; `state.reason: "other_window"`), another window or panel of the browser is there instead of the tab's window (`"other_browser_window"`, `state.window`, `state.targetWindow`), the macOS window list could not be read (`"unknown"`, `state.detail`), or, without Quartz, `focus=True` could not bring the browser to the front (`"not_frontmost"`). Typically the browser is in full screen on another Space; no OS click was made. `browser_trusted_drag` checks both of its points the same way and drags nothing | true |
+| `browser_not_at_point` | On macOS and Windows, a viewport `browser_trusted_click` would land outside the browser: another app's window (`state.app`, `null` for the desktop) is at the desktop point (`state.screenX`, `state.screenY`; `state.reason: "other_window"`), another window or panel of the browser is there instead of the tab's window (`"other_browser_window"`, `state.window`, `state.targetWindow`), or the window at the point could not be read (`"unknown"`, `state.detail`). Also when `focus=True` could not bring the browser to the front (`"not_frontmost"`) on Windows, and on macOS without Quartz. Typically the browser is in full screen on another Space, or headless; no OS click was made. `browser_trusted_drag` checks both of its points the same way and drags nothing | true |
 | `keyboard_focus_lost` | `browser_trusted_type` or `browser_trusted_press_key` stopped before a key: another app came to the front (`state.reason: "not_frontmost"`) or the target lost the page's focus (`"target_not_focused"`); `state.keysSent` keys were sent. No key reached anything but the target | true |
 | `tab_not_shown` | A trusted click, type, key press or drag found its tab with no size on screen, even after showing it and waiting up to 1 s: the window shows no page, as during Zen's first-run welcome screen (#360). `state` adds `width` and `height`. No OS input was sent and the user's tab is shown again; ask the user to finish or close what hides the page | true |
 | `drag_interrupted` | `browser_trusted_drag` failed after it began posting OS events; the error names the cause. The button was released where the drag stopped and the pointer moved back, but the page may have seen part of the drag or a drop there | false |
@@ -3336,11 +3336,13 @@ command, so a failure there fails the whole call.
 
 The bridge endpoint also accepts `title` and `process` to override these per call.
 
-An OS click goes to whatever window macOS shows at the point, whether or not it is the
+An OS click goes to whatever window the OS shows at the point, whether or not it is the
 browser's. So before a viewport click on macOS, with Quartz, the bridge checks the
 front on-screen window at the desktop point (`CGWindowListCopyWindowInfo`; windows
 with alpha 0 and the pointer's own window are skipped, and no Screen Recording
-permission is needed). Unless that
+permission is needed). On Windows it checks the top-level window there (`WindowFromPoint`,
+then `GetAncestor` and `GetWindowThreadProcessId` for its process, whose name is compared
+without `.exe`). Unless that
 window belongs to the browser process (`KITSUNE_BROWSER_PROCESS`, or `process`), it
 returns `browser_not_at_point` with `state.app` (the owning app's name, `null` for the
 desktop) and makes no click; the tab shown for the click is shown again as usual. With
@@ -3349,15 +3351,22 @@ list cannot be read, it refuses the same way with `state.reason: "unknown"`. Thi
 browser in full screen on another Space, or behind another app, is caught: the click
 would otherwise land in the app in front, such as the terminal running the agent. Ask
 the user to show the browser there (switch to its Space, or leave full screen), then
-retry. With only cliclick the point cannot be checked, so a viewport click refuses only
-when `focus=True` was asked and the browser did not come to the front
-(`state.reason: "not_frontmost"`). Raw `coordinate_space="screen"` clicks are refused altogether.
+retry. A headless browser has no window on screen, so its clicks are refused the same way
+instead of landing on the desktop (#720). With only cliclick on macOS the point cannot be
+checked, so a viewport click refuses only when `focus=True` was asked and the browser did not
+come to the front (`state.reason: "not_frontmost"`). On Windows that refusal comes before the
+window check, so a click there never returns `ok: true` with `focused: false`. Linux checks
+neither: it cannot focus the browser or read the window at the point. Raw
+`coordinate_space="screen"` clicks are refused altogether.
 
 The browser's window at the point must also be the tab's own window (#336). The extension
 reports that window's bounds (`browser.windows.get`), and the bridge compares them with the
-window at the point, within 4 points. Another window of the same browser (for example the
-user's second Zen window, or a Firefox window in front of the Zen window Kitsune drives) or a
-browser panel or menu covering the page refuses with `state.reason: "other_browser_window"`,
+window at the point, within 4 points. On Windows that is the root window's `GetWindowRect`,
+which, like Firefox's bounds, includes the invisible resize borders. Both are in the scaled
+desktop coordinates the bridge also clicks in; with monitors at different display scales they
+may not match, and the click is refused rather than made. Another window of the same browser
+(for example the user's second Zen window, or a Firefox window in front of the Zen window
+Kitsune drives) or a browser panel or menu covering the page refuses with `state.reason: "other_browser_window"`,
 `state.window` (the window at the point, `[left, top, width, height]`) and `state.targetWindow`.
 An extension older than this bridge sends no bounds, so any browser window passes, as before.
 
