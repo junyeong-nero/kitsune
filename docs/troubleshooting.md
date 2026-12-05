@@ -88,6 +88,5 @@ hint with `reason: "sign_in"`. Two ways through:
   point (`browser_not_at_point` otherwise); set `KITSUNE_BROWSER_PROCESS` if its process is not
   `firefox`, `zen` or `librewolf`.
 - **Linux**: `xdotool` in an X11 session (not Wayland). HiDPI scaling is not compensated.
-  `focus=True` refuses, since the bridge cannot focus the browser there.
 
 A target covered by another element returns `target_not_at_point` without clicking.
