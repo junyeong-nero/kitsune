@@ -983,8 +983,8 @@ plus at most `expect.timeout`, and 2 s more when the outcome is not met.
 | `{"url": "<regex>"}` | the tab URL matches the JavaScript regex (tab metadata, survives navigation) |
 | `{"url_changed": true}` | the tab URL differs from its URL before dispatch (navigation, including a hash change) |
 | `{"new_tab": true}` | the action opened a tab (`target="_blank"` link, `window.open`); see [Opened tabs](#opened-tabs) |
-| `{"selector": "<css>"}` | a matching element is visible |
-| `{"selector": "<css>", "gone": true}` | no matching element is visible (removed or hidden) |
+| `{"selector": "<selector>"}` | a matching element is visible |
+| `{"selector": "<selector>", "gone": true}` | no matching element is visible (removed or hidden) |
 | `{"selector": "<css>", "value": "<str>"}` | the first matching element's value equals the string |
 | `{"selector": "<css>", "value_changed": true}` | the first matching element's value differs from its value before dispatch (an element absent before dispatch counts as changed once present) |
 | `{"text": "<str>"}` / `{"text_gone": "<str>"}` | the visible page text contains / no longer contains the literal substring |
@@ -997,8 +997,10 @@ Supported on `browser_click`, `browser_double_click`, `browser_hover`, `browser_
 `browser_drag`, `browser_type`, `browser_form_fill`, `browser_keypress`, `browser_submit_form`,
 `browser_select_option`, `browser_check`, `browser_navigate`, `browser_back`,
 `browser_forward`, and `browser_reload_tab`. Over HTTP and in batch commands (including
-`retry`), `expect` is also accepted by focus, blur, and click-and-wait-navigation. Element conditions take a CSS selector, not a ref, because
-the page may navigate or replace nodes before an outcome is observed. An invalid `expect` is
+`retry`), `expect` is also accepted by focus, blur, and click-and-wait-navigation. Element conditions take a selector, not a ref, because
+the page may navigate or replace nodes before an outcome is observed: CSS, and for the visible
+and `gone` conditions also the Playwright forms an element wait resolves (`text=`,
+`role=…[name="…"]`, `:has-text("…")`; #723). `value` and `value_changed` take CSS only. An invalid `expect` is
 rejected before anything is dispatched.
 
 When the condition is met, the result is the usual action result plus two fields:
