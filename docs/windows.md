@@ -32,11 +32,28 @@ covering the page, a minimized window, or a headless browser, which has no windo
 [`browser_trusted_click`](api-reference.md#browser_trusted_clickselector-x0-y0-coordinate_spaceviewport-focusfalse-tab_idnone-firstfalse-restore_pointertrue-buttonleft-click_count1-modifiersnone-hold_ms0)
 for the details.
 
+## OS keyboard input
+
+`browser_trusted_type` and `browser_trusted_press_key` type with `SendInput` (#718): text as
+Unicode characters, whatever the keyboard layout, and named keys and chords as virtual-key codes.
+They click the field first, as a trusted click does, and send each key only while the tab's own
+window is the foreground window and the field has the page's focus; otherwise they stop with
+`keyboard_focus_lost`. Windows' focus-stealing rules may stop the bridge from bringing the
+browser to the front, and the call then returns `browser_not_at_point` without typing, so leave
+the browser in front while they run.
+
+- `Meta` is the Windows key, so chords with it are refused (`key_denied`), as are `Alt+Tab`,
+  `Shift+Alt+Tab`, `Alt+Escape`, `Control+Escape`, `Alt+Space` and `Control+Shift+Escape`. Use
+  `Control+V`, `Control+A` and the other `Control` chords for editing; `clear` selects all with
+  `Control+A`.
+- A browser run as administrator ignores keys from a bridge that is not (UIPI). When `SendInput`
+  inserts fewer events than asked, the call returns `keyboard_input_blocked`; Windows may also
+  drop them without saying so, so check the field.
+
 ## Limitations
 
-- **OS-level input**: native keyboard and drag input (`browser_trusted_type`,
-  `browser_trusted_press_key`, `browser_trusted_drag`) are macOS only and return
-  `unsupported_platform` on Windows.
+- **OS-level drag**: `browser_trusted_drag` is macOS only and returns `unsupported_platform` on
+  Windows.
 
 ## Verifying a checkout
 
@@ -66,15 +83,19 @@ $env:KITSUNE_E2E_BROWSER = 'C:\Program Files\Mozilla Firefox\firefox.exe'
 uv run --frozen python -m unittest discover -s tests -p test_real_browser_handoff.py -k test_popup_approval -k test_popup_decline -k test_take_back -k test_session_end -k test_client_disconnect -k test_a_bridge_reconnect -k test_an_extension_reload -k test_a_grant_to_one_client -v
 ```
 
-OS clicks need a visible browser and move the real pointer, so their suite is opt-in twice. Run it
-while nobody uses the machine:
+OS clicks and keys need a visible browser and use the real pointer and keyboard, so their suites
+are opt-in twice. Run them while nobody uses the machine:
 
 ```powershell
 $env:KITSUNE_E2E_TRUSTED_INPUT = '1'
 uv run --frozen python -m unittest discover -s tests -p test_real_browser_trusted_click.py -v
+uv run --frozen python -m unittest discover -s tests -p test_real_browser_trusted_keys.py -v
+uv run --frozen python -m unittest discover -s tests -p test_real_browser_terminal_sign_in.py -k RealBrowserTerminalSignInTrustedTests -v
 ```
 
-It clicks a page in a restored and in a maximized window, and checks that a click is refused under
-another app's window and in a headless browser. The workflow's `trusted-input` job runs it in the
-hosted runner's desktop session (one 1024×768 display at 100% scale). Other display scales and
-several monitors are not covered there.
+The first clicks a page in a restored and in a maximized window, and checks that a click is refused
+under another app's window and in a headless browser. The second types into a field that clears
+synthetic input, pastes with `Control+V`, and checks that typing stops when the page moves the
+focus or another window comes to the front. The third signs in on a page that clears a filled
+value. The workflow's `trusted-input` job runs them in the hosted runner's desktop session (one
+1024×768 display at 100% scale). Other display scales and several monitors are not covered there.
