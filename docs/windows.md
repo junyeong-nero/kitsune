@@ -19,6 +19,19 @@ permissions, the bridge prints a warning, and only the token file is made privat
 The bridge's listeners bind only to `127.0.0.1` and refuse to share their ports with another
 program.
 
+## OS clicks check the window at the point
+
+`browser_trusted_click` moves your real pointer and clicks the desktop, so before it clicks, the
+bridge checks the top-level window at that point (`WindowFromPoint`). It must belong to a browser
+process (`firefox`, `zen` or `librewolf`; set `KITSUNE_BROWSER_PROCESS`, comma separated, for
+another) and have the tab's window bounds. Otherwise the call returns `browser_not_at_point` and
+nothing is clicked: another app's window, the desktop, another browser window or a browser menu
+covering the page, a minimized window, or a headless browser, which has no window on screen. With
+`focus=True`, a browser that did not come to the front is refused the same way
+(`state.reason: "not_frontmost"`). See
+[`browser_trusted_click`](api-reference.md#browser_trusted_clickselector-x0-y0-coordinate_spaceviewport-focusfalse-tab_idnone-firstfalse-restore_pointertrue-buttonleft-click_count1-modifiersnone-hold_ms0)
+for the details.
+
 ## Limitations
 
 - **OS-level input**: native keyboard and drag input (`browser_trusted_type`,

@@ -441,6 +441,42 @@ def _mac_window_at(x, y):
     return 0, "", None
 
 
+GA_ROOT = 2
+
+
+def _windows_window_at(x, y):
+    """(owner pid, owner process name without .exe, (left, top, width, height)) of the top-level
+    window at desktop point (x, y), as _mac_window_at returns it, or (0, "", None) when there is
+    none. Raises when it cannot be read.
+
+    WindowFromPoint, GetWindowRect and SetCursorPos (_windows_click_screen) all work in this
+    process's coordinates, which the extension's screen points must already match for a click to
+    land; with the bridge not DPI aware they are the scaled desktop coordinates Firefox reports, on
+    one monitor or monitors of the same scale. GetWindowRect includes the invisible resize
+    borders, as Firefox's window bounds (browser.windows.get) do. Where either assumption fails,
+    the bounds differ and the check refuses rather than clicks."""
+    import psutil
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    # The deepest child window at the point; its root is the top-level window that owns it.
+    child = user32.WindowFromPoint(wintypes.POINT(int(round(x)), int(round(y))))
+    hwnd = user32.GetAncestor(child, GA_ROOT) if child else 0
+    if not hwnd:
+        return 0, "", None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        raise OSError("GetWindowRect failed")
+    try:
+        name = psutil.Process(pid.value).name() if pid.value else ""
+    except psutil.Error:  # an exited or protected process is not a browser we know
+        name = ""
+    return (pid.value, _re.sub(r"(?i)\.exe$", "", name),
+            (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+
+
 def _mac_process_name(pid):
     """The executable name of a process ("zen"), as System Events names it, or ""."""
     try:
@@ -454,7 +490,7 @@ BROWSER_AT_POINT_WAIT = 1.0
 _BROWSER_NOT_AT_POINT_HINT = (
     "Nothing was clicked. Ask the user to show the browser window there, then retry: a browser in "
     "full screen on another Space needs the user to switch to that Space (or leave full screen); "
-    "focus=true may not bring it there.")
+    "focus=true may not bring it there. A headless browser has no window to click.")
 
 
 # How far (in points) the window at the point may be from the target window's bounds that the
@@ -466,42 +502,55 @@ def _same_window(bounds, target):
     return bounds is not None and all(abs(a - b) <= WINDOW_BOUNDS_TOLERANCE for a, b in zip(bounds, target))
 
 
+def _browser_not_frontmost(x, y):
+    return {"error": "The browser did not come to the front; the trusted click was not made",
+            "code": "browser_not_at_point", "retryable": True, "hint": _BROWSER_NOT_AT_POINT_HINT,
+            "state": {"screenX": x, "screenY": y, "reason": "not_frontmost"}}
+
+
 def _browser_not_at_point(x, y, process="", focused=None, wait=0.0, target_window=None):
-    """The {error} when macOS shows another app's window (or the desktop) at the desktop point a
-    viewport click would land on, else None. The OS click goes to whatever is there, so a browser
-    on another Space or under another window would send it to that app (#322).
+    """The {error} when macOS or Windows shows another app's window (or the desktop) at the desktop
+    point a viewport click would land on, else None. The OS click goes to whatever is there, so a
+    browser on another Space, under another window or headless would send it to that app (#322,
+    #720).
 
     With target_window (the tab's window as (left, top, width, height)), the browser's window at
     the point must also be that window (#336). Another window of the same browser, or a panel of
     it covering the page, refuses with reason other_browser_window.
 
-    With Quartz the window at the point is checked, for up to `wait` seconds while a Space switch
-    finishes; a window list that cannot be read refuses. Without Quartz (cliclick) only a
-    requested focus that failed (focused False; None when no focus was requested) is known to
-    be unsafe."""
-    if sys.platform != "darwin":
+    On macOS with Quartz, and on Windows (WindowFromPoint), the window at the point is checked,
+    for up to `wait` seconds while a Space switch finishes; a window list that cannot be read
+    refuses. A requested focus that failed (focused False; None when no focus was requested)
+    refuses on Windows, and on macOS without Quartz (cliclick), where it is the only thing known
+    to be unsafe. Linux checks nothing: it cannot focus the browser or read the window at the
+    point, so a refusal there would stop every focus=True click and make none safer."""
+    darwin = sys.platform == "darwin"
+    if darwin:
+        window_at, window_list = _mac_window_at, "The macOS window list (Quartz)"
+    elif sys.platform.startswith("win"):
+        if focused is False:
+            return _browser_not_frontmost(x, y)
+        window_at, window_list = _windows_window_at, "The window at the point (user32)"
+    else:
         return None
-    names = {name.lower() for name in _browser_processes(process)}
+    names = {_re.sub(r"(?i)\.exe$", "", name).lower() for name in _browser_processes(process)}
     process_names = {}
     deadline = time.monotonic() + wait
     while True:
         try:
-            window = _mac_window_at(x, y)
-        except Exception as exc:  # pyobjc raises its own error types
+            window = window_at(x, y)
+        except Exception as exc:  # pyobjc, ctypes and psutil raise their own error types
             return {"error": "The window at the click point could not be checked; the trusted click was not made",
                     "code": "browser_not_at_point", "retryable": True,
-                    "hint": "Nothing was clicked. The macOS window list (Quartz) could not be read; retry.",
+                    "hint": f"Nothing was clicked. {window_list} could not be read; retry.",
                     "state": {"screenX": x, "screenY": y, "reason": "unknown", "detail": str(exc)}}
         if window is None:
-            if focused is not False:
-                return None
-            return {"error": "The browser did not come to the front; the trusted click was not made",
-                    "code": "browser_not_at_point", "retryable": True, "hint": _BROWSER_NOT_AT_POINT_HINT,
-                    "state": {"screenX": x, "screenY": y, "reason": "not_frontmost"}}
+            return None if focused is not False else _browser_not_frontmost(x, y)
         pid, owner = window[:2]
         bounds = window[2] if len(window) > 2 else None
         if pid and owner.lower() not in names and pid not in process_names:
-            process_names[pid] = _mac_process_name(pid).lower()
+            # A macOS owner can be the app's display name; a Windows owner already is the process name.
+            process_names[pid] = _mac_process_name(pid).lower() if darwin else ""
         browser = pid and (owner.lower() in names or process_names[pid] in names)
         if browser and (target_window is None or _same_window(bounds, target_window)):
             return None

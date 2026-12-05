@@ -748,9 +748,9 @@ def browser_trusted_click(
     was clicked.
     tab_not_shown: the tab's window shows no page (e.g. Zen's first-run welcome screen); nothing
     was clicked. Ask the user to finish or close what hides the page, then retry.
-    browser_not_at_point (macOS): another app's window (state.app) is where the click would
-    land, usually a full-screen browser on another Space; nothing was clicked. Ask the user
-    to show the browser, then retry.
+    browser_not_at_point (macOS, Windows): another app's window (state.app) is where the click
+    would land, usually a full-screen browser on another Space or a headless browser; nothing was
+    clicked. Ask the user to show the browser, then retry.
     """
     if selector:
         body = {"selector": selector, "focus": focus}

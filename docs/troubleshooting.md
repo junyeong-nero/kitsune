@@ -56,7 +56,7 @@ actions of `browser_recover` ([Default tools](tools.md#default-tools)).
 | Hover menu stays hidden | Synthetic hover cannot trigger CSS `:hover`. Use `browser_trusted_click` with `restore_pointer=False` on a harmless element, or ask the user |
 | Press-and-hold or hover-intent control does nothing | Pass `hold_ms` to the click or `duration_ms`/`steps` to the hover. A pointer-capturing handle that ignores `browser_drag` needs `browser_trusted_drag` (macOS) |
 | Hidden tab renders nothing, or `hidden_or_covered` with `state.hiddenTab` | Some pages don't paint hidden tabs ([Snapshot readiness](api-reference.md#snapshot-readiness)). Showing the tab switches the user's view, so ask first |
-| `browser_not_at_point` (macOS) | Another window covers the point, usually full screen on another Space or Zen's full-screen top strip. Leave full screen or scroll the target down |
+| `browser_not_at_point` | Another window covers the point, usually full screen on another Space or Zen's full-screen top strip (macOS), or the browser is headless or minimized. Leave full screen or scroll the target down |
 | `tab_not_shown`, or tabs listed as `about:blank` (Zen) | Finish Zen's first-run welcome screen |
 | `value-attribute selectors are disabled` | Target the sensitive field by ref or label instead |
 | "Continue with Google" opens nothing | See [Sign-in popups](#sign-in-popups-oauthsso) |
@@ -84,7 +84,10 @@ hint with `reason: "sign_in"`. Two ways through:
   `permission_required`, its `state.app` names the app to allow, and macOS shows its prompt once. The bridge uses the Python and `PATH`
   of whichever client started it, so add the extra to every client.
 - **Windows**: works without extra setup. `focus=True` finds the browser by window title; set
-  `KITSUNE_BROWSER_WINDOW_TITLE` if yours differs.
+  `KITSUNE_BROWSER_WINDOW_TITLE` if yours differs. The browser's window must be at the click
+  point (`browser_not_at_point` otherwise); set `KITSUNE_BROWSER_PROCESS` if its process is not
+  `firefox`, `zen` or `librewolf`.
 - **Linux**: `xdotool` in an X11 session (not Wayland). HiDPI scaling is not compensated.
+  `focus=True` refuses, since the bridge cannot focus the browser there.
 
 A target covered by another element returns `target_not_at_point` without clicking.

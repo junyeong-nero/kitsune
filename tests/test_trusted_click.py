@@ -755,10 +755,16 @@ class BrowserAtPointTests(unittest.TestCase):
             refused = bridge._browser_not_at_point(1, 2, focused=False, wait=1.0)
         self.assertEqual((refused["code"], refused["state"]["reason"]), ("browser_not_at_point", "not_frontmost"))
 
-    def test_other_platforms_are_not_checked(self):
-        with patch.object(bridge.sys, "platform", "win32"), patch.object(bridge, "_mac_window_at") as window:
-            self.assertIsNone(bridge._browser_not_at_point(1, 2, focused=False))
-        window.assert_not_called()
+    def test_linux_checks_nothing(self):
+        # Linux cannot focus the browser, so focus=True always arrives as a failed focus: refusing it
+        # would stop every such click, and the click without focus is not checked either.
+        with patch.object(bridge.sys, "platform", "linux"), patch.object(bridge, "_mac_window_at") as mac, \
+             patch.object(bridge, "_windows_window_at") as windows:
+            self.assertIsNone(bridge._browser_not_at_point(1, 2))
+            self.assertIsNone(bridge._browser_not_at_point(1, 2, focused=True))
+            self.assertIsNone(bridge._browser_not_at_point(1, 2, focused=False, wait=1.0))
+        mac.assert_not_called()
+        windows.assert_not_called()
 
     def test_window_at_is_the_front_visible_window_containing_the_point(self):
         windows = [
@@ -797,6 +803,141 @@ class BrowserAtPointTests(unittest.TestCase):
                 bridge._mac_window_at(760, 604)
         with patch.dict("sys.modules", {"Quartz": None}):
             self.assertIsNone(bridge._mac_window_at(760, 604))
+
+
+class FakeProcessError(Exception):
+    pass
+
+
+def windows_desktop(windows, at, names):
+    """user32 and psutil stand-ins for _windows_window_at. windows: hwnd -> (pid, (left, top, right,
+    bottom), None when GetWindowRect fails); at: the child hwnd WindowFromPoint returns (0: none),
+    whose root is at + 1000 when that is a window; names: pid -> process name, or an exception its name() raises."""
+    def window_thread_process_id(hwnd, ref):
+        ref._obj.value = windows[hwnd][0]
+        return 7
+
+    def window_rect(hwnd, ref):
+        if windows.get(hwnd, (0, None))[1] is None:
+            return 0
+        ref._obj.left, ref._obj.top, ref._obj.right, ref._obj.bottom = windows[hwnd][1]
+        return 1
+
+    def process(pid):
+        name = names[pid]
+        if isinstance(name, Exception):
+            return SimpleNamespace(name=Mock(side_effect=name))
+        return SimpleNamespace(name=Mock(return_value=name))
+
+    user32 = Mock(WindowFromPoint=Mock(return_value=at),
+                  GetAncestor=Mock(side_effect=lambda hwnd, flag: hwnd + 1000 if hwnd + 1000 in windows else hwnd),
+                  GetWindowThreadProcessId=Mock(side_effect=window_thread_process_id),
+                  GetWindowRect=Mock(side_effect=window_rect))
+    psutil = SimpleNamespace(Process=Mock(side_effect=process), Error=FakeProcessError)
+    return user32, psutil
+
+
+class WindowsBrowserAtPointTests(unittest.TestCase):
+    """#720: on Windows the window at the point is WindowFromPoint's root window, owned by the
+    browser's process and with the tab's window bounds."""
+
+    # Firefox's window bounds include the invisible resize borders, as GetWindowRect does.
+    TAB_WINDOW = (-8, -8, 1936, 1056)
+
+    def setUp(self):
+        for target in (patch.object(bridge.sys, "platform", "win32"), patch.object(bridge.time, "sleep"),
+                       patch.dict(os.environ)):
+            target.start()
+            self.addCleanup(target.stop)
+        os.environ.pop("KITSUNE_BROWSER_PROCESS", None)
+
+    def desktop(self, windows, at, names):
+        user32, psutil = windows_desktop(windows, at, names)
+        for target in (patch.object(bridge.ctypes, "windll", SimpleNamespace(user32=user32), create=True),
+                       patch.dict("sys.modules", {"psutil": psutil})):
+            target.start()
+            self.addCleanup(target.stop)
+        return user32
+
+    def test_the_tabs_window_at_the_point_allows_the_click(self):
+        user32 = self.desktop({1042: (4242, (-8, -8, 1928, 1048))}, 42, {4242: "firefox.exe"})
+        self.assertEqual(bridge._windows_window_at(760.4, 603.6), (4242, "firefox", self.TAB_WINDOW))
+        point = user32.WindowFromPoint.call_args.args[0]
+        self.assertEqual((point.x, point.y), (760, 604))
+        user32.GetAncestor.assert_called_with(42, bridge.GA_ROOT)
+        self.assertIsNone(bridge._browser_not_at_point(760, 604, focused=True, target_window=self.TAB_WINDOW))
+        self.assertIsNone(bridge._browser_not_at_point(760, 604))
+
+    def test_another_apps_window_or_the_desktop_refuses(self):
+        for windows, at, names, app in (
+            ({1042: (9000, (0, 0, 1920, 1080))}, 42, {9000: "Code.exe"}, "Code"),
+            # The shell's desktop window, or none at all (a point off every screen).
+            ({1042: (300, (0, 0, 1920, 1080))}, 42, {300: "explorer.exe"}, "explorer"),
+            ({}, 0, {}, None),
+            # A process whose name cannot be read is not a browser.
+            ({1042: (9000, (0, 0, 1920, 1080))}, 42, {9000: FakeProcessError("access denied")}, None),
+        ):
+            with self.subTest(app=app, names=names):
+                self.desktop(windows, at, names)
+                refused = bridge._browser_not_at_point(760, 604, target_window=self.TAB_WINDOW)
+            self.assertEqual((refused["code"], refused["retryable"]), ("browser_not_at_point", True))
+            self.assertEqual(refused["state"], {"screenX": 760, "screenY": 604, "reason": "other_window",
+                                                "app": app})
+
+    def test_another_browser_window_or_panel_refuses(self):
+        for rect in ((1920, 0, 3840, 1080), (700, 580, 1000, 900)):
+            with self.subTest(rect=rect):
+                self.desktop({1042: (4242, rect)}, 42, {4242: "firefox.exe"})
+                refused = bridge._browser_not_at_point(760, 604, target_window=self.TAB_WINDOW)
+            self.assertEqual(refused["state"], {
+                "screenX": 760, "screenY": 604, "reason": "other_browser_window", "app": "firefox",
+                "window": [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]],
+                "targetWindow": list(self.TAB_WINDOW)})
+
+    def test_a_failed_focus_refuses_before_the_window_is_read(self):
+        user32 = self.desktop({1042: (4242, (-8, -8, 1928, 1048))}, 42, {4242: "firefox.exe"})
+        refused = bridge._browser_not_at_point(760, 604, focused=False, wait=1.0, target_window=self.TAB_WINDOW)
+        self.assertEqual((refused["code"], refused["state"]["reason"]), ("browser_not_at_point", "not_frontmost"))
+        user32.WindowFromPoint.assert_not_called()
+
+    def test_a_window_that_cannot_be_read_refuses(self):
+        # The root window closed between WindowFromPoint and GetWindowRect.
+        self.desktop({1042: (4242, None)}, 42, {4242: "firefox.exe"})
+        refused = bridge._browser_not_at_point(760, 604, focused=True)
+        self.assertEqual(refused["state"], {"screenX": 760, "screenY": 604, "reason": "unknown",
+                                            "detail": "GetWindowRect failed"})
+        self.assertIn("user32", refused["hint"])
+
+    def test_configured_process_names_may_end_in_exe(self):
+        os.environ["KITSUNE_BROWSER_PROCESS"] = "Floorp.exe"
+        self.desktop({1042: (4242, (0, 0, 1920, 1080))}, 42, {4242: "floorp.exe"})
+        self.assertIsNone(bridge._browser_not_at_point(760, 604))
+        self.assertEqual(bridge._browser_not_at_point(760, 604, process="zen")["state"]["reason"], "other_window")
+
+    def test_rechecks_while_the_browser_comes_to_the_front(self):
+        user32 = self.desktop({1042: (9000, (0, 0, 1920, 1080)), 1043: (4242, (-8, -8, 1928, 1048))}, 42,
+                              {9000: "Code.exe", 4242: "firefox.exe"})
+        user32.WindowFromPoint.side_effect = [42, 43]
+        with patch.object(bridge.time, "monotonic", side_effect=[0, 0.1]):
+            self.assertIsNone(bridge._browser_not_at_point(760, 604, focused=True, wait=1.0,
+                                                           target_window=self.TAB_WINDOW))
+
+    def test_a_headless_or_hidden_browser_takes_no_os_click(self):
+        # wap-204: a headless browser has no window, so focus fails and the desktop is at the point.
+        point = {"screenX": 564, "screenY": 145, "viewportX": 560, "viewportY": 56, "title": "New File 1 - Penpot",
+                 "window": {"left": 0, "top": 0, "width": 1366, "height": 768}}
+        user32 = self.desktop({1042: (300, (0, 0, 1920, 1080))}, 42, {300: "explorer.exe"})
+        token = bridge._user_tabs_writable.set(True)
+        self.addCleanup(bridge._user_tabs_writable.reset, token)
+        for focus, focused, reason in ((True, False, "not_frontmost"), (False, None, "other_window")):
+            with self.subTest(focus=focus), \
+                 patch.object(bridge, "send_to_extension", new_callable=AsyncMock, return_value=point), \
+                 patch.object(bridge, "_focus_browser_window", return_value=focused):
+                result = asyncio.run(bridge.trusted_click({"x": 560, "y": 56, "focus": focus}))
+            self.assertNotIn("ok", result)
+            self.assertEqual((result["code"], result["state"]["reason"]), ("browser_not_at_point", reason))
+        user32.mouse_event.assert_not_called()
+        user32.SetCursorPos.assert_not_called()
 
 
 class TrustedClickTests(unittest.TestCase):
