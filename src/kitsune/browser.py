@@ -35,13 +35,25 @@ if TYPE_CHECKING:
 # resolver reads as CSS, a Playwright-style selector such as text= or role=, or an s1e0/r0 ref
 # (docs/api-reference.md#target-selectors). The core MCP tools send targets the same way.
 _REF = re.compile(r"e\d+")
+# The target forms a TypeError names when a target is not a string (#722).
+_TARGET_FORMS = "a CSS selector, a text= or role= selector, or a snapshot ref such as e12"
+# What drag's TypeError adds: an agent passed {"x": 400, "y": 150} points (#722).
+_DRAG_TARGET_NOTE = "; drag goes from one element's center to another's and does not take coordinates"
 # tab.query rows without a limit, and the content script's ceiling (QUERY_LIMIT).
 _QUERY_DEFAULT_LIMIT = 50
 _QUERY_MAX_LIMIT = 500
 
 
+def _target(target, name: str = "target", note: str = "") -> str:
+    """target, or a TypeError naming the accepted forms, raised before anything is sent (#722)."""
+    if not isinstance(target, str):
+        raise TypeError(f"{name} must be a string ({_TARGET_FORMS}), not {type(target).__name__}{note}")
+    return target
+
+
 def _action_target(target: str) -> dict:
     """An action's target keys: the bridge reads ref over selector, which these routes require."""
+    _target(target)
     return {"selector": "", "ref": target} if _REF.fullmatch(target) else {"selector": target}
 
 
@@ -49,6 +61,7 @@ def _scope(target: str | None) -> dict:
     """The optional target of a read or of an action that falls back to the focused element or page."""
     if target is None:
         return {}
+    _target(target)
     return {"ref": target} if _REF.fullmatch(target) else {"selector": target}
 
 
@@ -790,7 +803,7 @@ class Tab:
         argument = "__kitsuneElement" if target is not None else ""
         body = {"code": f"Promise.resolve(({function})({argument})).then(value => JSON.stringify(value) ?? 'undefined')"}
         if target is not None:
-            body["selector"] = target
+            body["selector"] = _target(target)
         value = _cut(self._request("/api/js", _with_confirm(body, confirm)), "The result")["result"]
         if value == "undefined":
             return None
@@ -1066,8 +1079,10 @@ class Tab:
              expect: dict | None = None, first: bool = False, confirm: str | None = None) -> dict:
         """Drag source onto destination with HTML5 drag events, else pointer events (via says which)."""
         # The extension reads refs given as from/to, as the core browser_drag sends them.
-        return self._action("/api/drag", {"from": source, "to": destination, "toRef": None}, wait=wait,
-                            timeout=timeout, expect=expect, first=first, confirm=confirm)
+        body = {"from": _target(source, "source", _DRAG_TARGET_NOTE),
+                "to": _target(destination, "destination", _DRAG_TARGET_NOTE), "toRef": None}
+        return self._action("/api/drag", body, wait=wait, timeout=timeout, expect=expect, first=first,
+                            confirm=confirm)
 
     def insert(self, target: str, text: str, *, html: bool = False, clear: bool = False, wait: bool = False,
                timeout: int = 10000, expect: dict | None = None, first: bool = False,
@@ -1081,6 +1096,8 @@ class Tab:
     def upload_files(self, paths: list[str], target: str | None = None, *, first: bool = False,
                      confirm: str | None = None) -> dict:
         """Put local files into target's file input, else the page's only file input."""
+        if target is not None:
+            _target(target)
         body = {"paths": list(paths), "mode": "auto", **({"selector": target} if target else {})}
         if first:
             body["first"] = True
@@ -1091,7 +1108,7 @@ class Tab:
         """Drop local files and/or data ({mime type: value}) onto target."""
         if not paths and not data:
             raise ValueError("Pass paths or data to drop")
-        body = {"paths": list(paths or []), "mode": "drop", "selector": target, **({"data": data} if data else {})}
+        body = {"paths": list(paths or []), "mode": "drop", "selector": _target(target), **({"data": data} if data else {})}
         return self._request("/api/upload-file", _with_confirm(body, confirm), timeout=320)
 
     def trusted_click(self, target: str | None = None, *, x: int = 0, y: int = 0,
@@ -1105,6 +1122,8 @@ class Tab:
         "left", "right" or "middle", click_count=2 double-clicks, modifiers ("Shift", "Control",
         "Alt", "Meta") are held during the click, and hold_ms (0-10000) keeps a single click's button
         pressed that long."""
+        if target is not None:
+            _target(target)
         if target:
             body = {"selector": target, "focus": focus}
         else:

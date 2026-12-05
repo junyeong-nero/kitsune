@@ -357,6 +357,31 @@ class TabRequestTests(BridgeTestCase):
                 self.tab.snapshot(max_depth=depth)
         self.assertEqual(self.bridge.requests, [])
 
+    def test_a_target_that_is_not_a_string_raises_a_type_error_naming_the_forms_and_nothing_is_sent(self):
+        # #722: tab.drag({"x": 400, "y": 150}, ...) reached the page as "selector.trim is not a function".
+        point = {"x": 1, "y": 2}
+        calls = {
+            "drag source": lambda: self.tab.drag(point, "e1"),
+            "drag destination": lambda: self.tab.drag("#a", [600, 350]),
+            "click": lambda: self.tab.click(point), "fill": lambda: self.tab.fill(point, "x"),
+            "hover": lambda: self.tab.hover(None), "press": lambda: self.tab.press("a", point),
+            "wait_for": lambda: self.tab.wait_for(target=point), "snapshot": lambda: self.tab.snapshot(point),
+            "html": lambda: self.tab.html(12), "screenshot": lambda: self.tab.screenshot(target=point),
+            "evaluate": lambda: self.tab.evaluate("el => el.id", point),
+            "upload_files": lambda: self.tab.upload_files(["/tmp/a.txt"], point),
+            "drop": lambda: self.tab.drop(point, data={"text/plain": "x"}),
+            "trusted_click": lambda: self.tab.trusted_click(point),
+        }
+        for name, call in calls.items():
+            with self.subTest(name), self.assertRaises(TypeError) as raised:
+                call()
+            message = str(raised.exception)
+            self.assertIn("a CSS selector, a text= or role= selector, or a snapshot ref such as e12", message)
+            if name.startswith("drag"):
+                self.assertTrue(message.startswith(name.split()[1] + " must be a string"), message)
+                self.assertIn("does not take coordinates", message)
+        self.assertEqual(self.bridge.requests, [])
+
     def test_evaluate_calls_a_function_and_returns_its_json_value(self):
         self.assertEqual(self.tab.evaluate("() => ({title: document.title})"), {"title": "Example"})
         self.assertEqual(self.bridge.last.body, {

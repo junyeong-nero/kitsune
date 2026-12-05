@@ -129,7 +129,24 @@ async function testUnacceptedHtml5FallsBackToPointer() {
   }
 }
 
+// #722: a target that is not a string, such as {x, y} coordinates, is invalid_argument, not
+// "selector.trim is not a function", and nothing is dispatched.
+async function testNonStringTargetIsInvalidArgument() {
+  const [from, to] = [new Element('from', 0), new Element('to', 40)];
+  const send = page([from, to]);
+  for (const msg of [{ action: 'drag', from: { x: 400, y: 150 }, to: '#to' },
+    { action: 'drag', from: '#from', to: [600, 350] }, { action: 'click', selector: { x: 1, y: 2 } }]) {
+    const result = await send(msg);
+    assert.equal(result.code, 'invalid_argument', JSON.stringify(result));
+    assert.equal(result.retryable, false);
+    assert.match(result.error, /^A target must be a string, not (object|array)$/);
+    assert.match(result.hint, /CSS selector/);
+  }
+  assert.deepEqual([from.events, to.events], [[], []]);
+}
+
 (async () => {
+  await testNonStringTargetIsInvalidArgument();
   await testPointerCaptureSortableReorders();
   await testHtml5DropStaysHtml5();
   await testUnacceptedHtml5FallsBackToPointer();
