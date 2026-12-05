@@ -201,6 +201,9 @@ class RemoteDebugger:
 
     def install_temporary_addon(self, path):
         addons = self.request("root", "getRoot")["addonsActor"]
+        # A headed browser on a loaded host can take longer to install it than the 10 s other
+        # replies get: a hosted Windows runner timed out here once in eight runs.
+        self.sock.settimeout(START_TIMEOUT)
         reply = self.request(addons, "installTemporaryAddon", addonPath=str(path))
         if reply.get("addon", {}).get("id") != EXTENSION_ID:
             raise AssertionError(f"temporary add-on install failed: {reply}")
