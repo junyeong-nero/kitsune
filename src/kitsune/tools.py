@@ -782,8 +782,8 @@ def browser_trusted_drag(
     first: bool = False,
 ) -> dict:
     """Drag with the real OS mouse pointer from one element's center to another's, for
-    pointer-capture handles (custom sliders, resizers, canvases) that browser_drag cannot move:
-    a page's setPointerCapture rejects synthetic pointers. confirm_token and first work as in
+    pointer-capture handles (custom sliders, resizers, canvases) that ignore browser_drag's
+    synthetic pointer, such as by checking isTrusted. confirm_token and first work as in
     browser_check. Only on macOS (pyobjc Quartz and Accessibility permission for the bridge);
     elsewhere it returns unsupported_platform without dragging. Kitsune shows a tab that is not
     shown, brings the browser to the front, requires the tab's own window at both points
@@ -1512,13 +1512,27 @@ def browser_drag(
     ref: str | None = None, element: str | None = None, to_ref: str | None = None,
     wait: bool = False, timeout: int = 10000, expect: dict | None = None, confirm_token: str | None = None,
     first: bool = False,
+    from_offset: Annotated[list[float] | None, Field(
+        description="Press at [dx, dy] px from the source's top-left corner, not its center.")] = None,
+    to_offset: Annotated[list[float] | None, Field(
+        description="Release at [dx, dy] px from the destination's top-left corner, not its center.")] = None,
 ) -> dict:
     """Synthetic drag-and-drop from one element to another: HTML5 drag events, then a
     pointer/mouse drag unless the drop target accepted them (result via: html5|pointer).
     ref identifies the source; to_ref identifies the destination; wait covers both.
-    ok=true means dispatched; verify with expect (see browser_check).
+    ok=true means dispatched; verify with expect (see browser_check). With from_offset and
+    to_offset it drags between two points, also on one element such as a canvas (#721); a page
+    may capture the synthetic pointer, which then sends its pointer events to the capturing element.
     """
-    return _post_action("/api/drag", _request_body({"from": from_selector, "to": to_selector, "toRef": to_ref}, tab_id, ref, element, confirm_token, first),
+    body = {"from": from_selector, "to": to_selector, "toRef": to_ref}
+    for key, name, offset in (("fromOffset", "from_offset", from_offset), ("toOffset", "to_offset", to_offset)):
+        if offset is None:
+            continue
+        if len(offset) != 2:
+            return {"error": f"{name} must be [dx, dy], pixels from the element's top-left corner",
+                    "code": "invalid_argument", "retryable": False}
+        body[key] = {"x": offset[0], "y": offset[1]}
+    return _post_action("/api/drag", _request_body(body, tab_id, ref, element, confirm_token, first),
                         wait, timeout, expect)
 
 

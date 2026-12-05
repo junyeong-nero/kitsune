@@ -1,5 +1,6 @@
 """Long-press and hover-intent controls accept browser_click hold_ms and browser_hover
-duration_ms, in a real browser (#351).
+duration_ms, in a real browser (#351), and a pointer-capture canvas takes a drag between two
+points on it and a click (#721).
 
 Opt-in and built on tests/real_browser_harness.py, which documents how to run it. Synthetic
 input only: nothing here moves the OS pointer. The fixtures are like kitsune-benchmark's
@@ -46,13 +47,49 @@ HOVER_INTENT = """<!doctype html><title>Gallery</title>
   o.addEventListener('click', () => { document.getElementById('status').textContent = 'Opened'; });
 </script>"""
 
-PAGES = {"/long-press": LONG_PRESS, "/hover-intent": HOVER_INTENT}
+# A canvas editor's board tool, as Penpot draws a board (#721): pointerdown captures the pointer,
+# the captured moves and up draw a rectangle between the press and the release. Page errors and
+# the capture events are recorded for the test. {nonce} is the script's CSP nonce on /board-csp.
+BOARD = """<!doctype html><title>Board</title>
+<div id="board" style="position:absolute;left:20px;top:20px;width:600px;height:400px;border:0"></div>
+<p id="status" style="position:absolute;top:440px">Empty</p>
+<script nonce="{nonce}">
+  const board = document.getElementById('board'), errors = [], events = [];
+  const nativeCapture = Element.prototype.setPointerCapture;
+  let start = null;
+  window.addEventListener('error', event => errors.push(event.message));
+  const at = event => [event.clientX - 20, event.clientY - 20];
+  const note = event => events.push([event.type, event.pointerId, board.hasPointerCapture(event.pointerId)]);
+  board.addEventListener('pointerdown', event => {{
+    board.setPointerCapture(event.pointerId);  // threw "Invalid pointer id" for synthetic pointers
+    start = at(event); note(event);
+  }});
+  for (const type of ['gotpointercapture', 'lostpointercapture']) board.addEventListener(type, note);
+  board.addEventListener('pointermove', event => {{ if (start) note(event); }});
+  board.addEventListener('pointerup', event => {{
+    note(event);
+    if (!start) return;
+    const end = at(event);
+    document.getElementById('status').textContent = 'Board ' + [...start, ...end].map(Math.round).join(',');
+    start = null;
+  }});
+  window.report = () => JSON.stringify({{ errors, events, status: document.getElementById('status').textContent,
+    native: Element.prototype.setPointerCapture === nativeCapture }});
+  // What the page's own call with another pointer id gets: the native method's NotFoundError.
+  window.probe = () => {{ try {{ board.setPointerCapture(7); return 'captured'; }} catch (e) {{ return e.name; }} }};
+</script>"""
+
+PAGES = {"/long-press": LONG_PRESS, "/hover-intent": HOVER_INTENT, "/board": BOARD.format(nonce=""),
+         "/board-csp": BOARD.format(nonce="board")}
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         data = PAGES.get(self.path, "<!doctype html><title>missing</title>").encode()
         self.send_response(200 if self.path in PAGES else 404)
+        if self.path == "/board-csp":
+            # Blocks Kitsune's page script, so the capture shims are Firefox exports.
+            self.send_header("Content-Security-Policy", "script-src 'nonce-board'")
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -72,6 +109,10 @@ class RealBrowserPointerGestureTests(harness.RealBrowserTestCase):
 
     def js(self, tab, code):
         return json.loads(self.call("/api/js", {"tabId": tab, "code": f"JSON.stringify({code})"})["result"])
+
+    def report(self, tab):
+        """The board page's own record, read in the page's world."""
+        return json.loads(self.js(tab, "window.wrappedJSObject.report()"))
 
     def test_a_held_click_satisfies_a_long_press(self):
         tab = self.open_tab(self.site.origin + "/long-press")
@@ -118,3 +159,37 @@ class RealBrowserPointerGestureTests(harness.RealBrowserTestCase):
         ref = line.split("[ref=")[1].split("]")[0]
         self.assert_ok(self.call("/api/click", {"tabId": tab, "ref": ref, "includeSnapshot": False}))
         self.assertEqual(self.js(tab, "document.getElementById('status').textContent"), "Opened")
+
+    def test_a_pointer_capture_canvas_takes_a_point_to_point_drag_and_a_click(self):
+        # #721: a drag between two points on one capturing element draws the board, without a page error.
+        for path in ("/board", "/board-csp"):
+            with self.subTest(path):
+                tab = self.open_tab(self.site.origin + path)
+                # Kitsune's page script installs the shims; where the CSP blocked it, Firefox exports them.
+                self.assertEqual(self.js(tab, "typeof window.wrappedJSObject.__kitsunePointerCapture"),
+                                 "undefined" if path == "/board-csp" else "function")
+                dragged = self.assert_ok(self.call("/api/drag", {
+                    "tabId": tab, "from": "#board", "to": "#board", "fromOffset": {"x": 100, "y": 50},
+                    "toOffset": {"x": 300, "y": 250}, "includeSnapshot": False}))
+                self.assertEqual(dragged["via"], "pointer")
+                report = self.report(tab)
+                self.assertEqual(report["errors"], [])
+                self.assertEqual(report["status"], "Board 100,50,300,250")
+                types = [event[0] for event in report["events"]]
+                # The capture shows as a browser shows it: got before the first move, lost after the up.
+                self.assertEqual(types[:2], ["pointerdown", "gotpointercapture"])
+                self.assertEqual(types[-2:], ["pointerup", "lostpointercapture"])
+                self.assertEqual(types.count("pointermove"), 10)
+                self.assertTrue(all(captured for kind, _, captured in report["events"]
+                                    if kind in ("pointerdown", "gotpointercapture", "pointermove", "pointerup")))
+                self.assertIs(report["events"][-1][2], False, "released at the up")
+                self.assertIs(report["native"], True, "the native method is back after the drag")
+
+                # A click's pointerdown may capture too (#721 saw a click on Penpot's canvas fail the same way).
+                self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "#board", "includeSnapshot": False}))
+                report = self.report(tab)
+                self.assertEqual(report["errors"], [])
+                self.assertEqual(report["status"], "Board 300,200,300,200")
+                self.assertIs(report["native"], True)
+                # Another pointer id still reaches the native method, which rejects an unknown one.
+                self.assertEqual(self.js(tab, "window.wrappedJSObject.probe()"), "NotFoundError")

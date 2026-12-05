@@ -789,6 +789,29 @@ class AdapterTests(unittest.TestCase):
                          ("extension_version_mismatch", {"reason": "sustained_hover_unsupported", "moves": 1}))
         self.assertEqual(playwright_tools.browser_hover(target="e5"), self.post.return_value)
 
+    def test_drag_takes_unpublished_offsets_for_a_drag_between_two_points(self):
+        # A board drawn on one canvas element (#721).
+        playwright_tools._current_tab = 4
+        playwright_tools.browser_drag(startTarget="e5", endTarget="e5", from_offset=[100, 50], to_offset=[300.5, 250])
+        playwright_tools.browser_drag(startTarget="#a", endTarget="#b")
+        self.assertEqual(self.posted(), [
+            ("/api/drag", {"from": "e5", "to": "e5", "toRef": None, "fromOffset": {"x": 100, "y": 50},
+                           "toOffset": {"x": 300.5, "y": 250}, "tabId": 4}),
+            ("/api/drag", {"from": "#a", "to": "#b", "toRef": None, "tabId": 4}),
+        ])
+        self.post.reset_mock()
+        self.assertEqual(playwright_tools.browser_drag(startTarget="e5", endTarget="e5", to_offset=[1, 2, 3]),
+                         {"error": "to_offset must be [dx, dy], pixels from the element's top-left corner",
+                          "code": "invalid_argument", "retryable": False})
+        self.post.assert_not_called()
+        for name in ("from_offset", "to_offset"):
+            self.assertNotIn(name, playwright_tools.SCHEMAS["browser_drag"]["inputSchema"]["properties"])
+        with patch.object(server, "SCRIPTING", False):  # browser_drag is a legacy direct tool (#525)
+            result = asyncio.run(server.mcp.call_tool("browser_drag", {"startTarget": "e5", "endTarget": "e5",
+                                                                       "from_offset": [1, 2]}))
+        self.assertFalse(result.isError)
+        self.assertEqual(self.posted()[-1][1]["fromOffset"], {"x": 1, "y": 2})
+
     def test_fill_form_slider_and_type_fill_the_same_way(self):
         # Routing guard: both reach /api/fill, where the extension steps an ARIA slider with keys (#311).
         playwright_tools.browser_fill_form(fields=[{"target": "e4", "name": "Volume", "type": "slider",

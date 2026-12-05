@@ -278,9 +278,11 @@ extension older than `repeat` presses once and answers without it, which the MCP
 reports as `extension_version_mismatch` (`state.reason: "repeat_unsupported"`).
 
 In the same way, the core `browser_click` accepts `hold_ms` and the core `browser_hover`
-accepts `duration_ms` and `steps`, for long-press and hover-intent controls (#351). They are
-not listed in the schemas either, and Kitsune's Python `browser_click` and `browser_hover` take
-them too; see [POST /api/click](#post-apiclick) and [POST /api/hover](#post-apihover).
+accepts `duration_ms` and `steps`, for long-press and hover-intent controls (#351), and the
+core `browser_drag` accepts `from_offset` and `to_offset` (`[dx, dy]`), for a drag between two
+points (#721). They are not listed in the schemas either, and Kitsune's Python `browser_click`,
+`browser_hover` and `browser_drag` take them too; see [POST /api/click](#post-apiclick),
+[POST /api/hover](#post-apihover) and [POST /api/drag](#post-apidrag).
 
 Synthetic key events have no browser default, so in an input, textarea or editor
 keypress applies the key's default edit itself (#267), unless the page cancels
@@ -3421,12 +3423,13 @@ key), so prefer `browser_type` and `browser_press_key` unless the page ignores t
 ### `browser_trusted_drag(selector, to_selector, tab_id=None, steps=10, first=False)`
 
 `browse` group. Drags with the real OS mouse pointer (#351), via POST `/api/trusted-drag`, for
-pointer-capture handles such as custom sliders, resizers and canvases. Such a handle calls
-`setPointerCapture` on `pointerdown`, which accepts only a pointer the browser tracks: for
-`browser_drag`'s synthetic pointer, Firefox throws `NotFoundError` ("Invalid pointer id"), and the
-handle never moves. It is implemented on macOS only, with pyobjc Quartz and Accessibility
-permission for the bridge. Elsewhere, or without them, it returns `unsupported_platform` or
-`permission_required` and drags nothing.
+pointer-capture handles such as custom sliders, resizers and canvases that ignore synthetic
+input. Such a handle calls `setPointerCapture` on `pointerdown`, which accepts only a pointer
+the browser tracks. `browser_drag`, `browser_click` and `browser_hover` now let the page capture
+their synthetic pointer (see [POST /api/drag](#post-apidrag), #721), so try `browser_drag` first;
+this tool is for a page that still ignores it. It is implemented on macOS only, with pyobjc
+Quartz and Accessibility permission for the bridge. Elsewhere, or without them, it returns
+`unsupported_platform` or `permission_required` and drags nothing.
 
 Each call:
 
@@ -4066,10 +4069,31 @@ is replayed as a pointer drag (`via: "pointer"`) for libraries that build drag o
 pointer events: ten `pointermove`/`mousemove` steps from the source's center to the
 destination's, so a drag threshold is crossed, each in a new task so the page can
 render in between; then `pointerup` and `mouseup`. Pointer events (`pointerId: 1`,
-`buttons: 1`, `isPrimary`) go to the source, where `setPointerCapture` routes them;
-the page's capture itself is not visible to Kitsune, and Firefox can throw
-`NotFoundError` from `setPointerCapture` for a pointer it has not seen, such as this
-synthetic one. `mouseup` lands on the destination.
+`buttons: 1`, `isPrimary`) go to the source, or to the element the page captured the
+pointer to; `mouseup` lands on the destination.
+
+`"fromOffset": {"x": 100, "y": 50}` and `"toOffset"` (MCP and Python `from_offset` and
+`to_offset`, as `[dx, dy]` and `(dx, dy)`) press and release at that many pixels from the
+element's top-left corner, as Playwright's `sourcePosition` and `targetPosition`, instead of
+at its center (#721). `from` and `to` may then be one element, to draw a box or a selection
+on a canvas: `{ "from": "canvas", "to": "canvas", "fromOffset": {"x": 100, "y": 100},
+"toOffset": {"x": 300, "y": 300} }`. An offset that is not two finite numbers returns
+`invalid_argument` and dispatches nothing. A target that is not a string, such as
+`{"x": 400, "y": 150}`, returns `invalid_argument` too (#722).
+
+**Pointer capture (#721).** A page's `pointerdown` handler often calls
+`setPointerCapture(event.pointerId)`, and Firefox threw `NotFoundError` ("Invalid pointer
+id") for the synthetic pointer, which it does not track, so the handler stopped. During a
+`drag`, `click` or `hover` the page's `Element.prototype` `setPointerCapture`,
+`releasePointerCapture` and `hasPointerCapture` accept that id: the page captures the
+pointer to an element, `gotpointercapture` fires on it before the next pointer event,
+that element receives the pointer events until the `pointerup`, and `lostpointercapture`
+follows the `pointerup`. Other pointer ids go to the browser's own methods, and after the
+action the page has its own methods again. Kitsune installs these from a page script; under
+a CSP that blocks it, Firefox installs them as `exportFunction` exports for the action only.
+The Chrome build installs them from its main-world script (not checked in a real Chrome). A
+page that checks `event.isTrusted` still ignores synthetic input; for that, use
+[`browser_trusted_drag`](#browser_trusted_dragselector-to_selector-tab_idnone-steps10-firstfalse) (macOS).
 
 ### POST /api/find
 `{ "query": "search text" }` or `{ "selector": "a.link" }`

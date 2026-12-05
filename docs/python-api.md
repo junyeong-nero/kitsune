@@ -249,7 +249,7 @@ report `matches` ([Strict selectors](api-reference.md#strict-selectors)).
 | `submit_form(target=None)` | Submit a form |
 | `handle_dialogs(accept=True, prompt_text=None)` | Answer future dialogs |
 | `focus(target)`, `blur(target=None)` | Focus |
-| `drag(source, destination)` | HTML5 drag, else pointer events |
+| `drag(source, destination, from_offset=None, to_offset=None)` | HTML5 drag, else pointer events; offsets `(dx, dy)` from each element's top-left corner drag between two points, also on one canvas ([details](api-reference.md#post-apidrag)) |
 | `insert(target, text, html=False, clear=False)` | Insert at an editor's caret |
 | `upload_files(paths, target=None)`, `drop(target, paths=None, data=None)` | Files into an input; drop files and data |
 | `trusted_click(target=None, …, restore_pointer=True, button="left", click_count=1, modifiers=None, hold_ms=0)` | A real OS click; moves your cursor ([details](api-reference.md#browser_trusted_clickselector-x0-y0-coordinate_spaceviewport-focusfalse-tab_idnone-firstfalse-restore_pointertrue-buttonleft-click_count1-modifiersnone-hold_ms0)) |

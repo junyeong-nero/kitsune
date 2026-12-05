@@ -133,6 +133,10 @@
   // Chrome's content scripts cannot reach the page's window (#589): there the page answers this
   // script's calls through a DOM event, whose string details cross between the two worlds.
   const PAGE_CALL_EVENT = '__kitsunePageCall';
+  // The pointerId of Kitsune's synthetic pointer events, and the event the page's capture shim
+  // (installPointerCapture) announces a capture with.
+  const SYNTHETIC_POINTER_ID = 1;
+  const POINTER_CAPTURE_EVENT = '__kitsunePointerCaptured';
   function installPageCalls(W, eventName) {
     if (W.__kitsunePageCalls) return;
     W.__kitsunePageCalls = true;
@@ -150,17 +154,28 @@
   // them nor add an inline script that would.
   if (KITSUNE_MAIN_WORLD) {
     try { installWindowOpenWatch(window, WINDOW_OPEN_CALL_LIMIT, WINDOW_OPEN_URL_LIMIT); } catch {}
+    try {
+      window.__kitsunePointerCapture ||= installPointerCapture(window, f => f, SYNTHETIC_POINTER_ID, POINTER_CAPTURE_EVENT);
+    } catch {}
     installDialogs(window, f => f);
     installPageCalls(window, PAGE_CALL_EVENT);
     return;
   }
-  // Both page-world installs share one <script>, so a strict CSP blocks (and reports) one script,
-  // not two; a failed window.open watch still leaves the dialogs installed.
+  // The page-world installs share one <script>, so a strict CSP blocks (and reports) one script,
+  // not several; a failed window.open watch or capture shim still leaves the dialogs installed.
   if (KITSUNE_BUILD !== 'chrome') injectPageScript('try { (' + installWindowOpenWatch.toString() + ')(window, ' + WINDOW_OPEN_CALL_LIMIT + ', ' +
-    WINDOW_OPEN_URL_LIMIT + '); } catch {}\n(' + installDialogs.toString() + ')(window, f => f);');
+    WINDOW_OPEN_URL_LIMIT + '); } catch {}\ntry { window.__kitsunePointerCapture ||= (' + installPointerCapture.toString() +
+    ')(window, f => f, ' + SYNTHETIC_POINTER_ID + ', ' + JSON.stringify(POINTER_CAPTURE_EVENT) + '); } catch {}\n(' +
+    installDialogs.toString() + ')(window, f => f);');
   if (!pageWindow.__kitsuneDialogSnapshot && typeof exportFunction === 'function') {
     installDialogs(pageWindow, fn => exportFunction(fn, pageWindow));
   }
+  // Under a CSP that blocked that script, Firefox exports the capture shims instead. They are in
+  // the page only while a sequence runs, so a reloaded extension leaves no dead export there.
+  const localPointerCapture = !pageWindow.__kitsunePointerCapture && typeof exportFunction === 'function'
+    ? installPointerCapture(pageWindow, fn => exportFunction(fn, pageWindow), SYNTHETIC_POINTER_ID,
+      POINTER_CAPTURE_EVENT)
+    : null;
   // Calls a page-world function: { value } with its result, or null if the page has none.
   function pageCall(name, arg) {
     if (KITSUNE_BUILD !== 'chrome') {
@@ -221,6 +236,63 @@
       return opened;
     };
     W.__kitsuneWindowOpenCalls = () => JSON.stringify(calls);
+  }
+
+  // #721: a page's pointerdown handler calls setPointerCapture(event.pointerId), and for a
+  // synthetic pointer the browser threw NotFoundError (Invalid pointer id), since it tracks no
+  // such pointer: the handler stopped, and pointer-capture sliders and canvas editors broke.
+  // This returns the page's switch for one synthetic pointer sequence. 'start' puts shims in
+  // Element.prototype that accept pointerId: setPointerCapture records the element and announces
+  // it with eventName on it (detail 'set'; 'release' when releasePointerCapture drops it), and
+  // hasPointerCapture answers from that record. Every other id goes to the native method, kept
+  // from install time. 'release' drops the capture silently, as a pointerup does; 'end' puts
+  // back what Element.prototype had. It runs in the page like the dialogs (page code, so the
+  // page's calls keep their this and their errors), and builds its events with the global
+  // CustomEvent and DOMException of the world it runs in.
+  function installPointerCapture(W, expose, pointerId, eventName) {
+    const proto = W.Element?.prototype;
+    const names = ['setPointerCapture', 'releasePointerCapture', 'hasPointerCapture'];
+    if (!proto || names.some(name => typeof proto[name] !== 'function')) return null;
+    // mine is each shim as Element.prototype gives it back: a Firefox export read back from the
+    // page is another wrapper than the one exportFunction returned.
+    const native = {}, previous = {}, mine = {};
+    for (const name of names) native[name] = proto[name];
+    let active = false, captured = null;
+    const synthetic = id => active && Number(id) === pointerId;
+    const announce = (el, detail) => el.dispatchEvent(new CustomEvent(eventName, { detail, composed: true }));
+    const shims = {
+      setPointerCapture: expose(function setPointerCapture(id) {
+        if (!synthetic(id)) return native.setPointerCapture.apply(this, arguments);
+        if (!this.isConnected) throw new DOMException('The element is not connected', 'InvalidStateError');
+        captured = this;
+        announce(this, 'set');
+      }),
+      releasePointerCapture: expose(function releasePointerCapture(id) {
+        if (!synthetic(id)) return native.releasePointerCapture.apply(this, arguments);
+        if (captured !== this) return;
+        captured = null;
+        announce(this, 'release');
+      }),
+      hasPointerCapture: expose(function hasPointerCapture(id) {
+        if (!synthetic(id)) return native.hasPointerCapture.apply(this, arguments);
+        return captured === this;
+      }),
+    };
+    return state => {
+      captured = null;
+      if (state === 'release') return true;
+      active = state === 'start';
+      try {
+        for (const name of names) {
+          if (active && proto[name] !== mine[name]) {
+            previous[name] = proto[name];
+            proto[name] = shims[name];
+            mine[name] = proto[name];
+          } else if (!active && proto[name] === mine[name]) proto[name] = previous[name];
+        }
+      } catch {}
+      return !active || names.every(name => proto[name] === mine[name] && mine[name] !== previous[name]);
+    };
   }
 
   // The record is page data a page can replace, so this reads a bounded, type-checked copy.
@@ -714,16 +786,16 @@
       'getAccessibilityTree':  () => getAccessibilityTree(msg.depth ?? 6, msg.ref || msg.selector,
                                      Number.isFinite(msg.limit) ? msg.limit : DOM_TREE_LIMIT),
       'getFormFields':         () => getFormFields(msg.full === true),
-      'click':                 () => withPopupWatch(withScriptPopupCheck(() =>
+      'click':                 () => withPopupWatch(withScriptPopupCheck(() => withSyntheticPointer(() =>
                                      clickElement(msg.selector, msg.coords, msg.first, msg.button, msg.modifiers,
-                                       msg.holdMs)),
+                                       msg.holdMs))),
                                      msg.reportPopup !== false),
       'type':                  () => typeText(msg.selector, msg.text, msg.clear, msg.first),
       'setEditableContent':    () => setEditableContent(msg.selector, msg.value, msg.format || 'text', msg.clear !== false,
                                      msg.first),
       'scroll':                () => scrollPage(msg.direction, msg.amount, msg.selector, msg.first),
-      'hover':                 () => withPopupWatch(hoverElement(msg.selector, msg.coords, msg.first, msg.durationMs,
-                                     msg.steps)),
+      'hover':                 () => withPopupWatch(withSyntheticPointer(() => hoverElement(msg.selector, msg.coords,
+                                     msg.first, msg.durationMs, msg.steps))),
       'openedPopup':           () => takeOpenedPopup(),
       'fill':                  () => fillFieldSafe(msg.selector, msg.value, msg.first),
       'find':                  () => findElements(msg.query),
@@ -773,7 +845,8 @@
       'describeTarget':        () => describeTarget(msg.selector, msg.coords, msg.key, msg.first, msg.equivalent),
       'formFill':              () => formFill(msg.fields, msg.first),
       'media':                 () => controlMedia(msg.selector, msg.op, msg.time, msg.first),
-      'drag':                  () => dragElement(msg.from, msg.to, msg.first),
+      'drag':                  () => withSyntheticPointer(() => dragElement(msg.from, msg.to, msg.first, msg.fromOffset,
+                                     msg.toOffset)),
       'waitForUrl':            () => waitForUrl(msg.pattern, msg.timeout),
       'waitForTitle':          () => waitForTitle(msg.pattern, msg.timeout),
       'waitForNetworkIdle':    () => waitForNetworkIdle(msg.idleMs, msg.timeout),
@@ -2462,13 +2535,72 @@
       .then(reply => reply?.ok ? null : new Promise(resolve => setTimeout(resolve, ms)));
   }
 
+  // The synthetic pointer sequence (a click, hover or drag) running now, while the page can
+  // capture its pointer (#721): pending is the element the page's setPointerCapture last named,
+  // current the one the pointer events go to.
+  let pointerSequence = null;
+  document.addEventListener?.(POINTER_CAPTURE_EVENT, event => {
+    if (!pointerSequence) return;
+    const el = event.composedPath()[0];
+    if (event.detail === 'set') pointerSequence.pending = el;
+    else if (pointerSequence.pending === el) pointerSequence.pending = null;
+  }, { capture: true });
+
+  // 'start', 'release' or 'end' the page's capture shim (installPointerCapture); false when the
+  // page has none, or its Element.prototype took no shim.
+  function switchPointerCapture(state) {
+    try {
+      if (localPointerCapture) return localPointerCapture(state) === true;
+      return pageCall('__kitsunePointerCapture', state)?.value === true;
+    } catch { return false; }
+  }
+
+  // Runs act as one synthetic pointer sequence: meanwhile the page may capture the pointer, and
+  // its pointer events go to the capturing element, as a browser routes them. Mouse events keep
+  // their targets. Afterwards Element.prototype has the page's own capture methods again.
+  function withSyntheticPointer(act) {
+    const sequence = { capturable: switchPointerCapture('start'), pending: null, current: null };
+    pointerSequence = sequence;
+    const end = () => {
+      if (pointerSequence === sequence) pointerSequence = null;
+      switchPointerCapture('end');
+    };
+    let result;
+    try { result = act(); } catch (e) { end(); throw e; }
+    if (typeof result?.then !== 'function') { end(); return result; }
+    return result.finally(end);
+  }
+
+  // As a browser does before the next pointer event: lostpointercapture on the element that had
+  // the pointer, gotpointercapture on the one the page captured it to. Returns the capturing element.
+  function processPendingCapture(sequence, init) {
+    if (sequence.pending === sequence.current) return sequence.current;
+    const lost = sequence.current;
+    sequence.current = sequence.pending;
+    const capture = { ...init, bubbles: true, cancelable: false, composed: true,
+      pointerId: SYNTHETIC_POINTER_ID, pointerType: 'mouse', isPrimary: true };
+    const EventCtor = window.PointerEvent ? PointerEvent : MouseEvent;
+    if (lost) lost.dispatchEvent(new EventCtor('lostpointercapture', capture));
+    if (sequence.current) sequence.current.dispatchEvent(new EventCtor('gotpointercapture', capture));
+    return sequence.current;
+  }
+
   function dispatchPointerOrMouse(target, type, init) {
     // Browsers dispatch a mouse click as a PointerEvent where they support one.
     const pointer = type.startsWith('pointer') || type === 'click';
     const EventCtor = pointer && window.PointerEvent ? PointerEvent : MouseEvent;
-    return target.dispatchEvent(new EventCtor(type, {
-      ...init, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+    const sequence = pointerSequence?.capturable && type.startsWith('pointer') ? pointerSequence : null;
+    if (sequence) target = processPendingCapture(sequence, init) || target;
+    const proceed = target.dispatchEvent(new EventCtor(type, {
+      ...init, pointerId: SYNTHETIC_POINTER_ID, pointerType: 'mouse', isPrimary: true,
     }));
+    if (sequence && type === 'pointerup') {
+      // The release ends the capture.
+      sequence.pending = null;
+      switchPointerCapture('release');
+      processPendingCapture(sequence, init);
+    }
+    return proceed;
   }
 
   // MouseEvent.button and the held-buttons bit of left, middle and right.
@@ -5606,7 +5738,7 @@
       }
       try {
         // By its ref, so the click acts on this element and nothing else the selector matches.
-        const click = await clickElement(issueRef(el));
+        const click = await withSyntheticPointer(() => clickElement(issueRef(el)));
         if (click.error) return click;
         if (!reached() && !unloading) {
           observer.observe(el, { attributes: true, attributeFilter: ['aria-checked'] });
@@ -6441,15 +6573,27 @@
     });
   }
 
-  async function dragElement(fromSel, toSel, first) {
+  // A drag point: offset { x, y } from the element's top-left corner, as Playwright's
+  // sourcePosition and targetPosition, else the element's center (#721).
+  function dragPoint(el, offset) {
+    const r = el.getBoundingClientRect();
+    return offset ? [r.x + offset.x, r.y + offset.y] : [r.x + r.width / 2, r.y + r.height / 2];
+  }
+
+  // fromOffset and toOffset make it a drag between two points, also on one element such as a canvas.
+  async function dragElement(fromSel, toSel, first, fromOffset, toOffset) {
+    for (const [name, offset] of [['fromOffset', fromOffset], ['toOffset', toOffset]]) {
+      if (offset != null && !(Number.isFinite(offset.x) && Number.isFinite(offset.y))) {
+        return { error: `${name} must be {x, y} pixels from the element's top-left corner`, code: 'invalid_argument',
+          retryable: false };
+      }
+    }
     const from = resolveTarget(fromSel, null, { first, pointer: true });
     const to = resolveTarget(toSel, null, { first, pointer: true });
     if (!from) return notFound('from element not found');
     if (!to) return notFound('to element not found');
-    const fr = from.getBoundingClientRect();
-    const tr = to.getBoundingClientRect();
-    const fx = fr.x + fr.width/2, fy = fr.y + fr.height/2;
-    const tx = tr.x + tr.width/2, ty = tr.y + tr.height/2;
+    const [fx, fy] = dragPoint(from, fromOffset);
+    const [tx, ty] = dragPoint(to, toOffset);
     const dt = new DataTransfer();
     const dispatch = (target, type, x, y, related) => {
       const ev = new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: dt, relatedTarget: related || null });
@@ -6477,9 +6621,9 @@
       press(to, 'mouseup', tx, ty);
       return { ok: true, from: fromSel, to: toSel, via: 'html5' };
     }
-    // Pointer events stay on the source, where a pointerdown handler's setPointerCapture
-    // routes them (the page's capture is invisible here); they bubble to document listeners.
-    // The compat mouseup still lands on the destination.
+    // Pointer events stay on the source, or go to the element a pointerdown handler captured the
+    // pointer to (dispatchPointerOrMouse); they bubble to document listeners. The compat mouseup
+    // still lands on the destination.
     for (let step = 1; step <= DRAG_POINTER_STEPS; step++) {
       await nextTask();
       const x = fx + (tx - fx) * step / DRAG_POINTER_STEPS, y = fy + (ty - fy) * step / DRAG_POINTER_STEPS;

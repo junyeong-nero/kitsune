@@ -1300,10 +1300,10 @@ async def trusted_click(params):
 
 
 # ── Trusted drag (#351) ──
-# A page's setPointerCapture accepts only a pointer the browser tracks, which no synthetic event
-# creates, so pointer-capture handles (custom sliders, resizers) need a real OS drag. macOS only,
-# through Quartz: the press, the moves and the release go to the window under the pointer, so
-# both ends must be in the tab's own window.
+# Synthetic drags let a page capture their pointer (#721), but a pointer-capture handle that
+# checks isTrusted still ignores them and needs a real OS drag. macOS only, through Quartz: the
+# press, the moves and the release go to the window under the pointer, so both ends must be in
+# the tab's own window.
 
 TRUSTED_DRAG_DEFAULT_STEPS = 10
 TRUSTED_DRAG_MAX_STEPS = 50

@@ -105,6 +105,10 @@ class TabRequestTests(BridgeTestCase):
              {"selector": "text=Save", "button": "middle", "modifiers": ["Shift"], "first": True}),
             (lambda t: t.double_click("#row"), "/api/double-click", {"selector": "#row"}),
             (lambda t: t.hover("e5"), "/api/hover", {"selector": "", "ref": "e5"}),
+            (lambda t: t.drag("#a", "e2"), "/api/drag", {"from": "#a", "to": "e2", "toRef": None}),
+            (lambda t: t.drag("canvas", "canvas", from_offset=(100, 50), to_offset=[300.5, 250]), "/api/drag",
+             {"from": "canvas", "to": "canvas", "toRef": None, "fromOffset": {"x": 100, "y": 50},
+              "toOffset": {"x": 300.5, "y": 250}}),
             (lambda t: t.type("#q", "hi", clear=True), "/api/type", {"selector": "#q", "text": "hi", "clear": True}),
             (lambda t: t.fill("e1", "a@b.c"), "/api/fill", {"selector": "", "ref": "e1", "value": "a@b.c"}),
             (lambda t: t.fill_form({"email": "a@b.c"}), "/api/form-fill", {"fields": {"email": "a@b.c"}}),
@@ -378,8 +382,18 @@ class TabRequestTests(BridgeTestCase):
             message = str(raised.exception)
             self.assertIn("a CSS selector, a text= or role= selector, or a snapshot ref such as e12", message)
             if name.startswith("drag"):
+                # #721: the form for points on an element, ready to paste.
                 self.assertTrue(message.startswith(name.split()[1] + " must be a string"), message)
-                self.assertIn("does not take coordinates", message)
+                self.assertIn("drag takes elements, not coordinates", message)
+                self.assertIn("tab.drag('canvas', 'canvas', from_offset=(100, 100), to_offset=(300, 300))", message)
+        self.assertEqual(self.bridge.requests, [])
+
+    def test_a_drag_offset_that_is_not_two_numbers_raises_a_type_error_and_nothing_is_sent(self):
+        for offset in ((1,), (1, 2, 3), {"x": 1, "y": 2}, "10,20", (True, 1), (float("nan"), 1), (None, 1)):
+            with self.subTest(offset=offset), self.assertRaises(TypeError) as raised:
+                self.tab.drag("canvas", "canvas", to_offset=offset)
+            self.assertTrue(str(raised.exception).startswith(
+                "to_offset must be (dx, dy), two numbers of pixels from the element's top-left corner"))
         self.assertEqual(self.bridge.requests, [])
 
     def test_evaluate_calls_a_function_and_returns_its_json_value(self):

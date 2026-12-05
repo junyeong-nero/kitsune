@@ -25,9 +25,11 @@ browser_click and browser_hover add opened_popup to their result when they open 
 or dialog, also one a background tab did not paint, with its items' refs (#329). Like repeat,
 browser_click's hold_ms (0-10000 ms, a long press) and browser_hover's duration_ms and steps
 (moves across the target, for hover intent) are accepted but not published (#351), as are
-browser_wait_for's newOnly, which waits for text not on the page when the wait began (#402), and its
-content, which waits until the page is no longer empty, placeholder-only or busy and needs no text of
-it; the rendering hint of navigate and a new tab names it (#652). So is
+browser_drag's from_offset and to_offset ([dx, dy] px from each element's top-left corner, for a
+drag between two points, also on one canvas; #721), browser_wait_for's newOnly, which waits for
+text not on the page when the wait began (#402), and its content, which waits until the page is
+no longer empty, placeholder-only or busy and needs no text of it; the rendering hint of navigate
+and a new tab names it (#652). So is
 browser_find's load_more, which scrolls an infinite-scroll list until the query matches; a result
 without a match names it in its hint (#404).
 
@@ -730,10 +732,12 @@ def browser_click(target: str, element: str | None = None, doubleClick: bool | N
 
 @_core
 def browser_drag(startTarget: str, endTarget: str, startElement: str | None = None,
-                 endElement: str | None = None, confirm_token: str | None = None) -> dict:
+                 endElement: str | None = None, confirm_token: str | None = None,
+                 from_offset: list[float] | None = None, to_offset: list[float] | None = None) -> dict:
     # The extension reads refs given as the from/to selectors.
     return k.browser_drag(from_selector=startTarget, to_selector=endTarget, tab_id=_current_tab,
-                          element=startElement, confirm_token=confirm_token)
+                          element=startElement, confirm_token=confirm_token, from_offset=from_offset,
+                          to_offset=to_offset)
 
 
 @_core

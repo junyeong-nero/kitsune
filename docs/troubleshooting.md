@@ -54,7 +54,7 @@ actions of `browser_recover` ([Default tools](tools.md#default-tools)).
 | `Cannot access browser internal page` | `about:` pages are off-limits; use a normal tab |
 | Click dispatched but nothing happens (`outcome_not_observed`) | The page wants trusted input. Try one [`browser_trusted_click`](#trusted-clicks) and verify with a read |
 | Hover menu stays hidden | Synthetic hover cannot trigger CSS `:hover`. Use `browser_trusted_click` with `restore_pointer=False` on a harmless element, or ask the user |
-| Press-and-hold or hover-intent control does nothing | Pass `hold_ms` to the click or `duration_ms`/`steps` to the hover. Pointer-capturing handles need `browser_trusted_drag` (macOS) |
+| Press-and-hold or hover-intent control does nothing | Pass `hold_ms` to the click or `duration_ms`/`steps` to the hover. A pointer-capturing handle that ignores `browser_drag` needs `browser_trusted_drag` (macOS) |
 | Hidden tab renders nothing, or `hidden_or_covered` with `state.hiddenTab` | Some pages don't paint hidden tabs ([Snapshot readiness](api-reference.md#snapshot-readiness)). Showing the tab switches the user's view, so ask first |
 | `browser_not_at_point` (macOS) | Another window covers the point, usually full screen on another Space or Zen's full-screen top strip. Leave full screen or scroll the target down |
 | `tab_not_shown`, or tabs listed as `about:blank` (Zen) | Finish Zen's first-run welcome screen |
