@@ -1,11 +1,14 @@
 """Real OS keyboard and pointer input into an isolated, visible browser (issues #346, #347, #351).
 
 Opt-in twice: besides KITSUNE_E2E_BROWSER (see tests/real_browser_harness.py), it runs only on
-macOS with KITSUNE_E2E_TRUSTED_INPUT=1, because it sends real key events and clicks with the
-real pointer. Run it while nobody uses the machine, with Quartz and Accessibility permission:
+macOS and Windows with KITSUNE_E2E_TRUSTED_INPUT=1, because it sends real key events and clicks
+with the real pointer. Run it while nobody uses the machine; on macOS with Quartz and
+Accessibility permission:
 
     KITSUNE_E2E_BROWSER=/path/to/Firefox.app/Contents/MacOS/firefox KITSUNE_E2E_TRUSTED_INPUT=1 \\
         uv run --extra macos python -m unittest discover -s tests -p test_real_browser_trusted_keys.py -v
+
+On Windows (#718) the `Bridge platforms` workflow runs it in the hosted runner's desktop session.
 
 On a fresh headed profile, Zen's first-run welcome screen hides every page, so tabs report
 about:blank and have no size (#360). The harness sets zen.welcome-screen.seen; the suite passes on
@@ -21,10 +24,12 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import unittest
 
 import real_browser_harness as harness
+from test_real_browser_trusted_click import TRUSTED_INPUT, WINDOWS, front, other_window, windows_front
 from test_bridge_security import _request
 
 OTP = "482193"
@@ -77,6 +82,9 @@ field.addEventListener('input', () => { if (field.value.length >= 2) document.ge
 window.pastes = [];
 document.getElementById('box').addEventListener('paste', e => window.pastes.push(e.isTrusted));
 </script>""",
+    # A field whose suggestions open in a popup of the browser's while it is typed into.
+    "/suggest": """<!doctype html><title>suggest</title><input id=city list=cities>
+<datalist id=cities><option value="Seoul"><option value="Sejong"><option value="Suwon"></datalist>""",
     # The user's tab: records every key it receives.
     "/user": """<!doctype html><title>user</title><p>The user's page</p>
 <script>window.keys = []; addEventListener('keydown', e => window.keys.push(e.key), true);</script>""",
@@ -100,8 +108,26 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(sys.platform == "darwin" and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
-                     "sends real OS keys: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS")
+# A small window of another app in the screen's lower right corner, away from the page's fields.
+ASIDE = ("$form.StartPosition = 'Manual'; $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; "
+         "$form.SetBounds($area.Right - 260, $area.Bottom - 160, 240, 140)")
+# The chord that pastes: Meta is the Windows key there, which trusted keys never send.
+PASTE = "Control+V" if WINDOWS else "Meta+V"
+
+
+def clipboard(text=None):
+    """The clipboard's text, or set it to text."""
+    if text is None:
+        if not WINDOWS:
+            return subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+        read = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+                              capture_output=True, text=True)
+        return read.stdout.removesuffix("\n")  # the line end PowerShell prints after the text
+    subprocess.run(["clip"] if WINDOWS else ["pbcopy"], input=text, text=True, check=True)
+
+
+@unittest.skipUnless(TRUSTED_INPUT and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
+                     "sends real OS keys: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS or Windows")
 class RealBrowserTrustedKeysTests(harness.RealBrowserTestCase):
     HEADED = True
 
@@ -112,11 +138,7 @@ class RealBrowserTrustedKeysTests(harness.RealBrowserTestCase):
         super().setUpClass()
 
     def front(self):
-        """Bring this suite's browser (by pid) to the front, as a user would show it."""
-        script = (f'tell application "System Events" to set frontmost of '
-                  f'(first process whose unix id is {self.browser.process.pid}) to true')
-        subprocess.run(["osascript", "-e", script], check=True, capture_output=True, timeout=10)
-        time.sleep(0.8)
+        front(self.browser.process.pid)
 
     def post(self, path, body):
         """(status, reply) of a bridge request, without call()'s 200 assertion."""
@@ -170,12 +192,41 @@ class RealBrowserTrustedKeysTests(harness.RealBrowserTestCase):
         self.assertEqual(result["state"], {"reason": "target_not_focused", "keysSent": 2})
         self.assertEqual(self.js(agent, "document.getElementById('field').value"), "ab")
 
-    def test_pastes_with_a_real_key_chord(self):
-        saved = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
-        self.addCleanup(lambda: subprocess.run(["pbcopy"], input=saved, text=True))
-        subprocess.run(["pbcopy"], input=PASTED, text=True, check=True)
+    @unittest.skipUnless(WINDOWS, "brings a Windows Forms window to the front")
+    def test_stops_when_another_window_comes_to_the_front(self):
         _, agent = self.user_and_agent_tabs("/paste")
-        status, result = self.post("/api/trusted-press-key", {"tabId": agent, "selector": "#box", "keys": "Meta+V",
+        other = other_window(self, ASIDE)
+        self.front()
+        text = "a" * 60
+        timer = threading.Timer(3.0, windows_front, [other])
+        timer.start()
+        self.addCleanup(timer.cancel)
+        status, result = self.post("/api/trusted-type", {"tabId": agent, "selector": "#box", "text": text,
+                                                         "focus": False, "delayMs": 150})
+        timer.join()
+        self.assertEqual(result.get("code"), "keyboard_focus_lost", result)
+        # The page reports the lost focus first when the window changes between the two checks.
+        self.assertIn(result["state"]["reason"], ("not_frontmost", "target_not_focused"), result)
+        sent = result["state"]["keysSent"]
+        self.assertTrue(0 < sent < len(text), result)
+        # Every key sent reached the field, and none was sent once the other window was in front.
+        self.assertEqual(self.js(agent, "document.getElementById('box').value"), text[:sent])
+
+    def test_types_into_a_field_with_suggestions(self):
+        # Suggestions open in a popup window of the browser's; the tab's window stays the one in front.
+        _, agent = self.user_and_agent_tabs("/suggest")
+        status, result = self.post("/api/trusted-type", {"tabId": agent, "selector": "#city", "text": "Seo",
+                                                         "focus": False, "delayMs": 150})
+        self.assertTrue(result.get("ok"), result)
+        self.assertEqual(result["keysSent"], 3)
+        self.assertEqual(self.js(agent, "document.getElementById('city').value"), "Seo")
+
+    def test_pastes_with_a_real_key_chord(self):
+        saved = clipboard()
+        self.addCleanup(clipboard, saved)
+        clipboard(PASTED)
+        _, agent = self.user_and_agent_tabs("/paste")
+        status, result = self.post("/api/trusted-press-key", {"tabId": agent, "selector": "#box", "keys": PASTE,
                                                               "focus": False})
         self.assertTrue(result.get("ok"), result)
         self.assertEqual(self.js(agent, "document.getElementById('box').value"), PASTED)
@@ -190,6 +241,7 @@ class RealBrowserTrustedKeysTests(harness.RealBrowserTestCase):
         self.assertIn(agent, tabs, "the tab is still open")
         self.assertEqual(self.js(user, "page.keys"), [])
 
+    @unittest.skipUnless(sys.platform == "darwin", "browser_trusted_drag is macOS only")
     def test_drags_a_pointer_capture_knob_with_the_os_pointer(self):
         user, agent = self.user_and_agent_tabs("/capture")
         self.front()

@@ -83,15 +83,19 @@ $env:KITSUNE_E2E_BROWSER = 'C:\Program Files\Mozilla Firefox\firefox.exe'
 uv run --frozen python -m unittest discover -s tests -p test_real_browser_handoff.py -k test_popup_approval -k test_popup_decline -k test_take_back -k test_session_end -k test_client_disconnect -k test_a_bridge_reconnect -k test_an_extension_reload -k test_a_grant_to_one_client -v
 ```
 
-OS clicks need a visible browser and move the real pointer, so their suite is opt-in twice. Run it
-while nobody uses the machine:
+OS clicks and keys need a visible browser and use the real pointer and keyboard, so their suites
+are opt-in twice. Run them while nobody uses the machine:
 
 ```powershell
 $env:KITSUNE_E2E_TRUSTED_INPUT = '1'
 uv run --frozen python -m unittest discover -s tests -p test_real_browser_trusted_click.py -v
+uv run --frozen python -m unittest discover -s tests -p test_real_browser_trusted_keys.py -v
+uv run --frozen python -m unittest discover -s tests -p test_real_browser_terminal_sign_in.py -k RealBrowserTerminalSignInTrustedTests -v
 ```
 
-It clicks a page in a restored and in a maximized window, and checks that a click is refused under
-another app's window and in a headless browser. The workflow's `trusted-input` job runs it in the
-hosted runner's desktop session (one 1024×768 display at 100% scale). Other display scales and
-several monitors are not covered there.
+The first clicks a page in a restored and in a maximized window, and checks that a click is refused
+under another app's window and in a headless browser. The second types into a field that clears
+synthetic input, pastes with `Control+V`, and checks that typing stops when the page moves the
+focus or another window comes to the front. The third signs in on a page that clears a filled
+value. The workflow's `trusted-input` job runs them in the hosted runner's desktop session (one
+1024×768 display at 100% scale). Other display scales and several monitors are not covered there.

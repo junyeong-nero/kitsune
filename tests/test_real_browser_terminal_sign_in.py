@@ -8,8 +8,9 @@ The agent is an MCP server over stdio (a client without elicitation), or bridge 
 another owner id, for which a tab the harness opened is a user's tab.
 
 RealBrowserTerminalSignInTrustedTests types with the real OS keyboard into a visible browser, so it
-is opt-in twice, as tests/test_real_browser_trusted_keys.py is: macOS with KITSUNE_E2E_TRUSTED_INPUT=1,
-Quartz (uv run --extra macos) and Accessibility permission, while nobody uses the machine. It brings
+is opt-in twice, as tests/test_real_browser_trusted_keys.py is: macOS or Windows with
+KITSUNE_E2E_TRUSTED_INPUT=1, on macOS with Quartz (uv run --extra macos) and Accessibility
+permission, while nobody uses the machine. It brings
 its own browser to the front by pid and passes focus=false, so another browser of the same name is
 left alone.
 """
@@ -31,6 +32,7 @@ import real_browser_harness as harness
 import test_real_browser_user_tab_reads as reads
 from test_bridge_security import _request
 from test_real_browser_handoff import BADGE, POPUP, POPUP_CLOSES
+from test_real_browser_trusted_click import TRUSTED_INPUT, WINDOWS, front
 
 USER, PASSWORD, OTP = "fox@shop.example", "c0rrect-horse-battery", "731904"
 SECRETS = (USER, PASSWORD, OTP)
@@ -463,8 +465,8 @@ class RealBrowserTerminalSignInTests(harness.RealBrowserTestCase):
         self.assertEqual(self.sign_in_state(tab, code)["status"], "pending")
 
 
-@unittest.skipUnless(sys.platform == "darwin" and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
-                     "sends real OS keys: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS")
+@unittest.skipUnless(TRUSTED_INPUT and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
+                     "sends real OS keys: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS or Windows")
 class RealBrowserTerminalSignInTrustedTests(harness.RealBrowserTestCase):
     HEADED = True
 
@@ -479,6 +481,9 @@ class RealBrowserTerminalSignInTrustedTests(harness.RealBrowserTestCase):
         """Bring this suite's browser (by pid) to the front, as a user would show it, and fail before
         any key is sent unless its window is then the front one. AppKit needs no Automation permission,
         which System Events does."""
+        if WINDOWS:
+            front(self.browser.process.pid)
+            return
         import AppKit
         import Quartz
 

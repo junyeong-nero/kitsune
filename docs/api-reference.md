@@ -3660,8 +3660,8 @@ fill and submit. The terminal says `YOUR tab`. The agent's own writes there stay
 **Pages that ignore a filled value.** When a field does not keep the value (a page that accepts
 only trusted input clears it), the bridge types it with the OS keyboard, as `browser_trusted_type`
 does, checks that the page holds it, and submits. That needs what `browser_trusted_type` needs:
-macOS, pyobjc (`kitsune-browser-mcp[macos]`), Accessibility permission and the browser's window
-on screen. It shows the tab and moves the pointer for a moment. Without it nothing is submitted
+macOS with pyobjc (`kitsune-browser-mcp[macos]`) and Accessibility permission, or Windows, and the
+browser's window on screen. It shows the tab and moves the pointer for a moment. Without it nothing is submitted
 and the command says so (`credential_not_filled`). A page that keeps the value in the field but
 ignores it when it submits is not detected.
 
