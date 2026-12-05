@@ -202,7 +202,7 @@ value still cut ends with `…`, its row has `valueClipped: True`, and both call
 | Actions (`click`, `fill`, …) | Yes | Yes | Yes | Strict: ambiguous matches are refused |
 | `snapshot(target)` | Yes | Yes | Yes | First match |
 | `query(selector)` | Yes | No | No | Current document only |
-| `wait_for(target=)` | Yes | Yes | No | First visible match |
+| `wait_for(target=)` | Yes | Yes | Yes | CSS and refs: first visible match. Playwright-style: as actions, unless `first=True` |
 
 `tab.find(query)` is not `browser_find`: it has no `text`/`regex` arguments. For literal or regex
 matching, filter a scoped read in Python:
@@ -278,7 +278,7 @@ current focus. Check the result's `effect` and `prevented`, and read the page, r
 
 | Condition | Holds when |
 | --- | --- |
-| `target=` | The first CSS or ref match is visible |
+| `target=` | The first CSS or ref match is visible; a Playwright-style target (`role=button[name="New"]`, `text=Save`) resolves as `click` does, so several matches raise `ambiguous_target` unless `first=True`. `tab.click(target, wait=True)` waits and clicks in one call |
 | `text=`, `text_gone=` | Rendered text contains, or no longer contains, the literal text |
 | `url=`, `title=` | URL or title matches a JS regex |
 | `js=` | An expression returns a non-empty result (developer build) |

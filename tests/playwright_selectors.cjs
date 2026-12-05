@@ -865,19 +865,18 @@ async function testMethodSelectorContractMatrix() {
   assert.match(asAttribute.hint, /snapshot refs/);
   assert.deepEqual((await send({ action: 'query', selector: `${ref}, #p2`, fields: ['id'] })).items,
     [{ tag: 'button', id: 'p2' }], 'a list that matches is not refused');
-  for (const selector of ['#p2', ref]) {
+  // Element waits resolve what actions resolve (#723); query stays CSS only.
+  for (const selector of ['#p2', ref, ...extended, '#p2 >> nth=0']) {
     const waited = await send({ action: 'waitForElement', selector, timeout: 0 });
-    assert.equal(waited.ok, true, JSON.stringify(waited));
+    assert.equal(waited.ok, true, `${selector}: ${JSON.stringify(waited)}`);
     assert.equal(waited.ref, ref);
   }
-  for (const action of ['query', 'waitForElement']) {
-    for (const selector of [...extended, 'button:has-text("2")', '#p2 >> nth=0']) {
-      const rejected = await send({ action, selector, timeout: 0 });
-      assert.equal(rejected.code, 'unsupported_selector', `${action}: ${JSON.stringify(rejected)}`);
-      assert.equal(rejected.retryable, false);
-      assert.match(rejected.hint, /CSS/);
-      assert.match(rejected.hint, action === 'query' ? /tab\.query/ : /tab\.wait_for/);
-    }
+  for (const selector of [...extended, 'button:has-text("2")', '#p2 >> nth=0']) {
+    const rejected = await send({ action: 'query', selector, timeout: 0 });
+    assert.equal(rejected.code, 'unsupported_selector', JSON.stringify(rejected));
+    assert.equal(rejected.retryable, false);
+    assert.match(rejected.hint, /CSS/);
+    assert.match(rejected.hint, /tab\.query/);
   }
   assert.deepEqual(clicks(dom.pages), [0, 5, 0], 'rejected forms never click');
 
@@ -890,6 +889,81 @@ async function testMethodSelectorContractMatrix() {
     assert.ok(!(await other({ action: 'getSnapshot', selector: '#email' })).error);
     assert.equal((await other({ action: 'click', selector: waited.ref })).ok, true);
   }
+}
+
+// #723: wait_for(target=) takes the selectors click takes. CSS and refs keep the first visible
+// match; the Playwright forms wait while nothing matches and are as strict as a click.
+async function testElementWaitsResolveActionSelectors() {
+  const appendLater = (dom, el, ms) => setTimeout(() => {
+    el.parentElement = dom.body;
+    dom.body.childNodes.push(el);
+  }, ms);
+  for (const selector of ["role=button[name='New']", 'text=New folder', 'button:has-text("New")']) {
+    const dom = page();
+    const send = load(dom);
+    const button = h('button', { id: 'new' }, 'New folder');
+    // A role= name is the whole name; this one is "New".
+    if (selector.startsWith('role=')) button.attrs['aria-label'] = 'New';
+    appendLater(dom, button, 30);
+    const waited = await send({ action: 'waitForElement', selector, timeout: 2000, pollInterval: 10 });
+    assert.equal(waited.ok, true, `${selector}: ${JSON.stringify(waited)}`);
+    assert.equal(waited.found, true);
+    assert.equal(waited.tag, 'button');
+    assert.equal(waited.text, 'New folder');
+    assert.ok(waited.elapsed >= 20, `${selector} waited for the button: ${waited.elapsed}`);
+    assert.equal((await send({ action: 'click', selector: waited.ref })).ok, true);
+    assert.deepEqual(clicks([button]), [1]);
+  }
+
+  const dom = page();
+  const send = load(dom);
+  // Plain CSS matching several elements still resolves to the first, as before.
+  const css = await send({ action: 'waitForElement', selector: '.s', timeout: 0 });
+  assert.equal(css.ok, true, JSON.stringify(css));
+  assert.equal(css.ref, (await send({ action: 'waitForElement', selector: '.save > button', timeout: 0 })).ref);
+  // An extended form with several matches fails at once, as the click after it would.
+  for (const selector of ['text=저장', 'button:has-text("저장")']) {
+    const start = Date.now();
+    const ambiguous = await send({ action: 'waitForElement', selector, timeout: 2000, pollInterval: 10 });
+    assert.equal(ambiguous.code, 'ambiguous_target', `${selector}: ${JSON.stringify(ambiguous)}`);
+    assert.equal(ambiguous.retryable, false);
+    assert.equal(ambiguous.state.matches, 2);
+    assert.ok(Date.now() - start < 1000, 'an ambiguous wait does not run to its timeout');
+    assert.equal((await send({ action: 'click', selector })).code, 'ambiguous_target');
+    const first = await send({ action: 'waitForElement', selector, first: true, timeout: 0 });
+    assert.equal(first.ok, true, JSON.stringify(first));
+    assert.equal(first.ref, css.ref);
+  }
+  // A hidden match is not one of several, as for click; a hidden only match is not waited for.
+  dom.saves[0].attrs.hidden = '';
+  const visible = await send({ action: 'waitForElement', selector: 'text=저장', timeout: 0 });
+  assert.equal(visible.ok, true, JSON.stringify(visible));
+  assert.equal(visible.ref, (await send({ action: 'waitForElement', selector: '#last-save', timeout: 0 })).ref);
+  dom.saves[1].attrs.hidden = '';
+  const hidden = await send({ action: 'waitForElement', selector: 'text=저장', timeout: 0 });
+  assert.equal(hidden.found, false, JSON.stringify(hidden));
+  assert.deepEqual(clicks(dom.saves), [0, 0]);
+
+  // Malformed selectors fail at once with unsupported_selector, which repeating cannot fix.
+  for (const [selector, hint] of [['button:near(#p1)', /Playwright forms Kitsune resolves/],
+    ['text=저장 >> ', /Playwright forms Kitsune resolves/], ['button[', /tab\.wait_for.*wait=True/]]) {
+    const start = Date.now();
+    const rejected = await send({ action: 'waitForElement', selector, timeout: 2000, pollInterval: 10 });
+    assert.equal(rejected.code, 'unsupported_selector', `${selector}: ${JSON.stringify(rejected)}`);
+    assert.equal(rejected.retryable, false);
+    assert.match(rejected.hint, hint);
+    assert.ok(Date.now() - start < 1000, `${selector} failed at once`);
+  }
+
+  // A wait that runs out keeps its timed-out shape.
+  const timedOut = await send({ action: 'waitForElement', selector: "role=button[name='Missing']",
+    timeout: 50, pollInterval: 10 });
+  assert.equal(timedOut.ok, false, JSON.stringify(timedOut));
+  assert.equal(timedOut.found, false);
+  assert.equal(timedOut.selector, "role=button[name='Missing']");
+  assert.ok(timedOut.elapsed >= 50);
+  assert.match(timedOut.error, /^Timed out after 50ms waiting for "role=button\[name='Missing'\]"$/);
+  assert.equal(timedOut.code, undefined);
 }
 
 async function testPlainCssIsUnchanged() {
@@ -1004,6 +1078,7 @@ async function testEquivalentMatchesAreOneTarget() {
   await testUnsupportedSyntaxIsNotRetryable();
   await testPlainCssIsUnchanged();
   await testMethodSelectorContractMatrix();
+  await testElementWaitsResolveActionSelectors();
   await testImagesMatchByAlternativeName();
   await testRemainingPlaywrightForms();
   await testRefStartsChain();

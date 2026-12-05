@@ -250,7 +250,7 @@ class ScriptMcpTests(unittest.TestCase):
         self.assertIn("no text/regex arguments", doc(Tab.find))
         self.assertIn("no shadow/frame traversal, snapshot refs or Playwright forms", doc(Tab.query))
         self.assertIn("href and src are absolute URLs", doc(Tab.query))
-        self.assertIn("not Playwright forms (:has-text, text=, role=)", doc(Tab.wait_for))
+        self.assertIn("several matches raise ambiguous_target unless first=True", doc(Tab.wait_for))
         self.assertIn("Python uses max_depth, not depth, and has no boxes/filename arguments", doc(Tab.snapshot))
         self.assertIn("insert at the caret", doc(Tab.type))
         self.assertIn("not the last target", doc(Tab.press))

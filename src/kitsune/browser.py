@@ -1173,12 +1173,14 @@ class Tab:
     def wait_for(self, *, target: str | None = None, text: str | None = None, text_gone: str | None = None,
                  url: str | None = None, title: str | None = None, js: str | None = None,
                  network_idle: bool = False, content: bool = False, timeout: int = 10000,
-                 confirm: str | None = None) -> dict:
+                 first: bool = False, confirm: str | None = None) -> dict:
         """Wait up to timeout ms for exactly one condition, else raise TimedOut.
 
-        target: a snapshot ref or native CSS for a visible element, not Playwright forms
-        (:has-text, text=, role=). CSS can search shadow roots and same-origin frames; it checks
-        the first match, not strict action ambiguity. text, text_gone: a literal substring of the
+        target: a visible element named as actions name it: a snapshot ref, CSS (shadow roots and
+        same-origin frames too), or a Playwright form (text=, role=...[name=...], :has-text, >>).
+        A ref or CSS checks the first match. A Playwright form resolves as click does: several
+        matches raise ambiguous_target unless first=True. An action waits for its own target with
+        wait=True, as in tab.click(target, wait=True). text, text_gone: a literal substring of the
         rendered page text (snapshot names from placeholders or aria-labels are not page text). url, title: a
         JavaScript regex on the tab, which survives navigation. js: an expression with a
         non-empty result (developer build only). network_idle: 500 ms without new resources.
@@ -1194,10 +1196,14 @@ class Tab:
             raise ValueError("Pass exactly one of target, text, text_gone, url, title, js, network_idle, content")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
+        if first and target is None:
+            raise ValueError("first applies only to target")
         body = {"timeout": timeout}
         if target is not None:
             route = "/api/wait-for-element"
             body.update(_scope(target), pollInterval=200)
+            if first:
+                body["first"] = True
         elif text is not None or text_gone is not None:
             if (text if text is not None else text_gone) == "":
                 raise ValueError("text and text_gone must be non-empty")
