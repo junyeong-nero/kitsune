@@ -4213,7 +4213,14 @@
   }
 
   // Parts of a selector that needs this engine (separated by >>), or null for plain CSS.
+  // Every target is parsed here before it is resolved, so one that is not a string, such as
+  // {x, y} coordinates, is refused here rather than failing as a TypeError (#722).
   function parseTargetSelector(selector) {
+    if (typeof selector !== 'string') {
+      const type = Array.isArray(selector) ? 'array' : typeof selector;
+      throw new ActionError(`A target must be a string, not ${type}`, { code: 'invalid_argument',
+        retryable: false, hint: UNSUPPORTED_SELECTOR_HINT, state: { type } });
+    }
     const text = selector.trim();
     const parts = splitTopLevel(text, '>>').map(part => part.trim());
     if (parts.length === 1 && !SELECTOR_ENGINE.test(text) && !/^(?:\.\.|\/\/|["'])/.test(text) &&

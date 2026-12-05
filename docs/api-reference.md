@@ -167,6 +167,9 @@ inside `:has()`, a ref after the start of a chain, invalid CSS, XPath or regex) 
 with `unsupported_selector` (not retryable) before anything is dispatched. A valid
 selector that matches nothing is `not_found`, for scoped snapshots too, unless it uses a ref
 as CSS (`e12 > button`, or `[ref=e12]` as snapshots print it): that is `unsupported_selector`.
+A target is always a string. The Python `Tab` methods raise `TypeError` naming these forms
+for any other value, such as `{"x": 400, "y": 150}` coordinates, before anything is sent, and
+the extension answers a non-string target with `invalid_argument` (not retryable) (#722).
 
 Regular expressions and XPath run on the page's main thread, as in Playwright, and are
 not capped: a pathological pattern (such as `text=/(a+)+$/` on long text) can block the

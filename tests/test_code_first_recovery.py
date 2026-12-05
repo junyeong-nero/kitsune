@@ -264,6 +264,18 @@ class CodeFirstRecoveryTests(ElicitationTestCase):
                 self.assertNotRegex(payload["hint"], OLD_CALLS)
         self.assertNothingSent()
 
+    def test_a_drag_target_that_is_not_a_string_is_invalid_argument_and_nothing_is_sent(self):
+        # #722: as tab.drag's TypeError, browser_drag refuses {x, y} coordinates before the page sees them.
+        for name, arguments in (("browser_drag", {"startTarget": {"x": 400, "y": 150}, "endTarget": "e1"}),
+                                ("browser_recover", recover("browser_drag", {"startTarget": "e1", "endTarget": [1, 2]}))):
+            with self.subTest(name):
+                result, error = self.call(name, arguments)
+                self.assertTrue(result.isError)
+                self.assertEqual((error["code"], error["retryable"]), ("invalid_argument", False))
+                self.assertEqual([item["argument"] for item in error["state"]["invalid"]],
+                                 ["startTarget" if name == "browser_drag" else "endTarget"])
+        self.assertNothingSent()
+
     def test_a_script_stop_is_recovered_then_resumed_with_calls_the_surface_lists(self):
         # #698 acceptance: a needs_user stop can still be resumed, by the one tool tools/list has for it.
         self.extension.url = "https://example.test/form"
