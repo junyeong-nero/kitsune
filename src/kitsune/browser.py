@@ -14,6 +14,7 @@ This module imports no MCP code.
 
 import base64
 import json
+import math
 import re
 import warnings
 from datetime import datetime
@@ -37,8 +38,10 @@ if TYPE_CHECKING:
 _REF = re.compile(r"e\d+")
 # The target forms a TypeError names when a target is not a string (#722).
 _TARGET_FORMS = "a CSS selector, a text= or role= selector, or a snapshot ref such as e12"
-# What drag's TypeError adds: an agent passed {"x": 400, "y": 150} points (#722).
-_DRAG_TARGET_NOTE = "; drag goes from one element's center to another's and does not take coordinates"
+# What drag's TypeError adds: an agent passed {"x": 400, "y": 150} points (#722), which offsets express (#721).
+_DRAG_TARGET_NOTE = ("; drag takes elements, not coordinates. For points on an element, pass offsets in pixels "
+                     "from its top-left corner: tab.drag('canvas', 'canvas', from_offset=(100, 100), "
+                     "to_offset=(300, 300))")
 # tab.query rows without a limit, and the content script's ceiling (QUERY_LIMIT).
 _QUERY_DEFAULT_LIMIT = 50
 _QUERY_MAX_LIMIT = 500
@@ -49,6 +52,17 @@ def _target(target, name: str = "target", note: str = "") -> str:
     if not isinstance(target, str):
         raise TypeError(f"{name} must be a string ({_TARGET_FORMS}), not {type(target).__name__}{note}")
     return target
+
+
+def _drag_offset(offset, name: str) -> dict | None:
+    """A drag offset (dx, dy) as the extension reads it, or a TypeError raised before anything is sent."""
+    if offset is None:
+        return None
+    if not (isinstance(offset, (tuple, list)) and len(offset) == 2
+            and all(type(value) in (int, float) and math.isfinite(value) for value in offset)):
+        raise TypeError(f"{name} must be (dx, dy), two numbers of pixels from the element's top-left corner, "
+                        f"not {offset!r}")
+    return {"x": offset[0], "y": offset[1]}
 
 
 def _action_target(target: str) -> dict:
@@ -1075,12 +1089,24 @@ class Tab:
         """Remove focus from target, else from the focused element."""
         return self._action("/api/blur", _scope(target), first=first, confirm=confirm)
 
-    def drag(self, source: str, destination: str, *, wait: bool = False, timeout: int = 10000,
+    def drag(self, source: str, destination: str, *, from_offset: tuple[float, float] | None = None,
+             to_offset: tuple[float, float] | None = None, wait: bool = False, timeout: int = 10000,
              expect: dict | None = None, first: bool = False, confirm: str | None = None) -> dict:
-        """Drag source onto destination with HTML5 drag events, else pointer events (via says which)."""
+        """Drag source onto destination with HTML5 drag events, else pointer events (via says which).
+
+        The press is at source's center, or at from_offset, (dx, dy) pixels from source's top-left
+        corner (as Playwright's source_position); the release at destination's center, or at
+        to_offset from its top-left corner. With offsets, source and destination may be one
+        element: tab.drag('canvas', 'canvas', from_offset=(100, 100), to_offset=(300, 300)) draws
+        from (100, 100) to (300, 300) on it. A page may capture the synthetic pointer
+        (setPointerCapture); its pointer events then go to the capturing element.
+        """
         # The extension reads refs given as from/to, as the core browser_drag sends them.
         body = {"from": _target(source, "source", _DRAG_TARGET_NOTE),
                 "to": _target(destination, "destination", _DRAG_TARGET_NOTE), "toRef": None}
+        for key, offset, name in (("fromOffset", from_offset, "from_offset"), ("toOffset", to_offset, "to_offset")):
+            if offset is not None:
+                body[key] = _drag_offset(offset, name)
         return self._action("/api/drag", body, wait=wait, timeout=timeout, expect=expect, first=first,
                             confirm=confirm)
 

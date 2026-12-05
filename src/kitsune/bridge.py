@@ -1300,10 +1300,10 @@ async def trusted_click(params):
 
 
 # ── Trusted drag (#351) ──
-# A page's setPointerCapture accepts only a pointer the browser tracks, which no synthetic event
-# creates, so pointer-capture handles (custom sliders, resizers) need a real OS drag. macOS only,
-# through Quartz: the press, the moves and the release go to the window under the pointer, so
-# both ends must be in the tab's own window.
+# Synthetic drags let a page capture their pointer (#721), but a pointer-capture handle that
+# checks isTrusted still ignores them and needs a real OS drag. macOS only, through Quartz: the
+# press, the moves and the release go to the window under the pointer, so both ends must be in
+# the tab's own window.
 
 TRUSTED_DRAG_DEFAULT_STEPS = 10
 TRUSTED_DRAG_MAX_STEPS = 50
@@ -3629,6 +3629,13 @@ async def _send_to_extension_raw(action, params=None, timeout=30):
             if diagnosis["code"] == "extension_version_mismatch":
                 return _action_error(result["error"], diagnosis["code"], retryable=True,
                                      hint=diagnosis["hint"], **diagnosis["state"])
+        # An extension older than a drag's offsets (#721) ignores them and answers without points.
+        if (action == "drag" and (params.get("fromOffset") or params.get("toOffset")) and isinstance(result, dict)
+                and result.get("ok") is True and "points" not in result):
+            return _action_error("The extension dragged from center to center and ignored the offsets; it is "
+                                 "older than this bridge", "extension_version_mismatch", retryable=False,
+                                 hint="Update and reload the Kitsune extension. The drag already happened; check "
+                                      "the page before dragging again.", reason="drag_offsets_unsupported")
         # The extension cannot tell reads from writes; repeating a read is always safe.
         if (isinstance(result, dict) and result.get("code") and _safe_to_repeat(action)
                 and result["code"] not in _PERSISTENT_FAILURE_CODES):

@@ -295,6 +295,37 @@ class ExtensionStateTests(unittest.IsolatedAsyncioTestCase):
             await responder
             return result
 
+    async def drag(self, params, result):
+        """The bridge's reply to a drag the extension answered with result."""
+        async with connect(self.uri, origin=EXTENSION_ORIGIN, open_timeout=5) as client:
+            await client.send(json.dumps({"type": "hello", "version": bridge.BRIDGE_VERSION, "build": "dev"}))
+            await client.send(json.dumps({"type": "state", "windows": 1, "allSites": True}))
+            await self.wait_until(lambda: "browser" in bridge.extension_info)
+
+            async def answer():
+                command = json.loads(await client.recv())
+                await client.send(json.dumps({"id": command["id"], "result": result}))
+
+            responder = asyncio.create_task(answer())
+            reply = await bridge._send_to_extension_raw("drag", params, timeout=5)
+            await responder
+        await self.wait_until(lambda: bridge.extension_ws is None)
+        return reply
+
+    async def test_a_drag_whose_offsets_an_older_extension_ignored_is_an_error(self):
+        # #721: an extension older than the offsets drags center to center and answers without points.
+        offsets = {"from": "#c", "to": "#c", "fromOffset": {"x": 1, "y": 2}, "toOffset": {"x": 30, "y": 40}}
+        old = {"ok": True, "from": "#c", "to": "#c", "via": "pointer"}
+        result = await self.drag(offsets, old)
+        self.assertEqual((result["code"], result["retryable"], result["state"]),
+                         ("extension_version_mismatch", False, {"reason": "drag_offsets_unsupported"}))
+        self.assertIn("center to center", result["error"])
+        current = {**old, "points": [[1, 2], [30, 40]]}
+        self.assertEqual(await self.drag(offsets, current), current)
+        self.assertEqual(await self.drag({"from": "#a", "to": "#b"}, old), old, "a drag without offsets has no points")
+        missing = {"error": "from element not found", "code": "not_found"}
+        self.assertEqual((await self.drag(offsets, missing))["code"], "not_found")
+
     async def test_browser_runtime_info_is_sanitized_and_reset_on_reconnection(self):
         async with connect(self.uri, origin=EXTENSION_ORIGIN, open_timeout=5) as client:
             await client.send(json.dumps({"type": "hello", "version": bridge.BRIDGE_VERSION, "build": "dev"}))
