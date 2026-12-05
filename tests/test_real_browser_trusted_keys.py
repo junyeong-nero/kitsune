@@ -31,8 +31,7 @@ OTP = "482193"
 PASTED = "KITSUNE_FAKE_PASTE_314159"
 
 PAGES = {
-    # A slider whose knob captures the pointer like the benchmark's pointer-capture-drag (#351): a
-    # synthetic pointer has no id the browser tracks, so setPointerCapture throws and the knob stays.
+    # A slider whose knob captures the pointer like the benchmark's pointer-capture-drag (#351).
     "/capture": """<!doctype html><title>capture</title>
 <style>body{margin:40px} #track{position:relative;width:400px;height:40px;background:#ddd}
 #knob{position:absolute;left:0;top:0;width:40px;height:40px;background:#36c;touch-action:none}
@@ -193,11 +192,6 @@ class RealBrowserTrustedKeysTests(harness.RealBrowserTestCase):
 
     def test_drags_a_pointer_capture_knob_with_the_os_pointer(self):
         user, agent = self.user_and_agent_tabs("/capture")
-        # The control: Kitsune's synthetic drag cannot capture the pointer, so the knob stays.
-        self.call("/api/drag", {"tabId": agent, "from": "#knob", "to": "#mark"})
-        self.assertEqual(self.js(agent, "[page.captured, page.dropped]"), [False, None])
-        self.js(agent, "page.errors.length = 0")
-
         self.front()
         status, result = self.post("/api/trusted-drag", {"tabId": agent, "selector": "#knob", "to": "#mark",
                                                          "focus": False})

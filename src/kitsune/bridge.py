@@ -3380,6 +3380,13 @@ async def _send_to_extension_raw(action, params=None, timeout=30):
             if diagnosis["code"] == "extension_version_mismatch":
                 return _action_error(result["error"], diagnosis["code"], retryable=True,
                                      hint=diagnosis["hint"], **diagnosis["state"])
+        # An extension older than a drag's offsets (#721) ignores them and answers without points.
+        if (action == "drag" and (params.get("fromOffset") or params.get("toOffset")) and isinstance(result, dict)
+                and result.get("ok") is True and "points" not in result):
+            return _action_error("The extension dragged from center to center and ignored the offsets; it is "
+                                 "older than this bridge", "extension_version_mismatch", retryable=False,
+                                 hint="Update and reload the Kitsune extension. The drag already happened; check "
+                                      "the page before dragging again.", reason="drag_offsets_unsupported")
         # The extension cannot tell reads from writes; repeating a read is always safe.
         if (isinstance(result, dict) and result.get("code") and _safe_to_repeat(action)
                 and result["code"] not in _PERSISTENT_FAILURE_CODES):

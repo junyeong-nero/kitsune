@@ -6594,6 +6594,10 @@
     if (!to) return notFound('to element not found');
     const [fx, fy] = dragPoint(from, fromOffset);
     const [tx, ty] = dragPoint(to, toOffset);
+    // With an offset the result names the press and release points in the viewport. They also tell
+    // the bridge the offsets were read: an extension older than them drags center to center.
+    const points = fromOffset || toOffset
+      ? { points: [[fx, fy], [tx, ty]].map(point => point.map(Math.round)) } : {};
     const dt = new DataTransfer();
     const dispatch = (target, type, x, y, related) => {
       const ev = new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: dt, relatedTarget: related || null });
@@ -6619,7 +6623,7 @@
     if (draggable && started && accepted) {
       press(to, 'pointerup', tx, ty);
       press(to, 'mouseup', tx, ty);
-      return { ok: true, from: fromSel, to: toSel, via: 'html5' };
+      return { ok: true, from: fromSel, to: toSel, via: 'html5', ...points };
     }
     // Pointer events stay on the source, or go to the element a pointerdown handler captured the
     // pointer to (dispatchPointerOrMouse); they bubble to document listeners. The compat mouseup
@@ -6633,7 +6637,7 @@
     await nextTask();
     press(from, 'pointerup', tx, ty);
     press(to, 'mouseup', tx, ty);
-    return { ok: true, from: fromSel, to: toSel, via: 'pointer' };
+    return { ok: true, from: fromSel, to: toSel, via: 'pointer', ...points };
   }
 
   // ── waitForUrl / waitForTitle ──

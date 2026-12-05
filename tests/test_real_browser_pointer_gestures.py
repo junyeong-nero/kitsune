@@ -172,6 +172,8 @@ class RealBrowserPointerGestureTests(harness.RealBrowserTestCase):
                     "tabId": tab, "from": "#board", "to": "#board", "fromOffset": {"x": 100, "y": 50},
                     "toOffset": {"x": 300, "y": 250}, "includeSnapshot": False}))
                 self.assertEqual(dragged["via"], "pointer")
+                (x0, y0), (x1, y1) = dragged["points"]
+                self.assertEqual((x1 - x0, y1 - y0), (200, 200))
                 report = self.report(tab)
                 self.assertEqual(report["errors"], [])
                 self.assertEqual(report["status"], "Board 100,50,300,250")

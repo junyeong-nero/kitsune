@@ -641,7 +641,7 @@ only `error`. MCP tools return these failures with `isError: true` (see
 | `bridge_disconnected` | From the MCP server: the bridge closed the connection before its reply. `state.requestSent` is `false` when the request could not be sent in full, so the command did not run | true if not sent; false for writes (MCP: POST) after |
 | `token_mismatch` | The bridge rejected the MCP server's token (`state.port`, `state.tokenSource`) | true |
 | `port_conflict` | A port is held by another program, answers but not as a Kitsune bridge, or differs from the extension's (`state.port`, `state.reason`) | true |
-| `extension_version_mismatch` | The extension does not know the command, and its version differs from the bridge's (`state.extensionVersion`, `state.bridgeVersion`) or it is a developer build edited but not reloaded (`state.reason: "stale_developer_build"`). Also `browser_press_key` with `repeat` on an extension older than `repeat`: it pressed the key once and ignored the count (`state.reason: "repeat_unsupported"`, `state.pressed: 1`, `retryable: false`). Likewise `browser_click` with `hold_ms` clicked without holding (`"hold_unsupported"`, `retryable: false`), and `browser_hover` with `duration_ms` or `steps` moved once (`"sustained_hover_unsupported"`, `state.moves: 1`, `retryable: false`) | true, except `repeat_unsupported`, `hold_unsupported` and `sustained_hover_unsupported` |
+| `extension_version_mismatch` | The extension does not know the command, and its version differs from the bridge's (`state.extensionVersion`, `state.bridgeVersion`) or it is a developer build edited but not reloaded (`state.reason: "stale_developer_build"`). Also `browser_press_key` with `repeat` on an extension older than `repeat`: it pressed the key once and ignored the count (`state.reason: "repeat_unsupported"`, `state.pressed: 1`, `retryable: false`). Likewise `browser_click` with `hold_ms` clicked without holding (`"hold_unsupported"`, `retryable: false`), `browser_hover` with `duration_ms` or `steps` moved once (`"sustained_hover_unsupported"`, `state.moves: 1`, `retryable: false`), and a drag with offsets went from center to center (`"drag_offsets_unsupported"`, `retryable: false`) | true, except `repeat_unsupported`, `hold_unsupported`, `sustained_hover_unsupported` and `drag_offsets_unsupported` |
 | `browser_window_unavailable` | No active tab: the extension sees no normal window it can use | true |
 | `host_permission_denied` | Firefox does not let Kitsune script the tab's site (`state.reason`: `not_granted`, `restricted_domain`) | true |
 | `permission_required` | A [history or bookmark lookup](#history-and-bookmarks) needs an optional browser permission the user has not granted (`state.permission`: `history` or `bookmarks`). Only the user can grant it, on Kitsune's options page; the agent cannot. Also returned, with a reload hint, when the permission is granted but the running extension has not picked it up. `browser_trusted_click`, `browser_trusted_type`, `browser_trusted_press_key` and `browser_trusted_drag` return it when the bridge lacks macOS Accessibility permission (`state.permission: "accessibility"`, and `state.app`/`state.app_path` for the app macOS checks); nothing was sent, and the first refusal also shows macOS's own permission prompt | false |
@@ -4077,8 +4077,11 @@ pointer to; `mouseup` lands on the destination.
 element's top-left corner, as Playwright's `sourcePosition` and `targetPosition`, instead of
 at its center (#721). `from` and `to` may then be one element, to draw a box or a selection
 on a canvas: `{ "from": "canvas", "to": "canvas", "fromOffset": {"x": 100, "y": 100},
-"toOffset": {"x": 300, "y": 300} }`. An offset that is not two finite numbers returns
-`invalid_argument` and dispatches nothing. A target that is not a string, such as
+"toOffset": {"x": 300, "y": 300} }`. The result then has `points`, the press and release
+points in the viewport (`[[x, y], [x, y]]`). An extension older than the offsets ignores them
+and drags from center to center; the bridge reports that as `extension_version_mismatch`
+(`state.reason: "drag_offsets_unsupported"`, `retryable: false`: the drag already happened).
+An offset that is not two finite numbers returns `invalid_argument` and dispatches nothing. A target that is not a string, such as
 `{"x": 400, "y": 150}`, returns `invalid_argument` too (#722).
 
 **Pointer capture (#721).** A page's `pointerdown` handler often calls

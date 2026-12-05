@@ -97,7 +97,8 @@ async function testPointToPointDragOnACapturingCanvas() {
   canvas.addEventListener('pointerup', event => { drawn.push([...start, event.clientX, event.clientY]); });
   const send = page([canvas]);
   assert.deepEqual(await send({ action: 'drag', from: '#canvas', to: '#canvas', fromOffset: { x: 100, y: 50 },
-    toOffset: { x: 300, y: 250 } }), { ok: true, from: '#canvas', to: '#canvas', via: 'pointer' });
+    toOffset: { x: 300, y: 250 } }), { ok: true, from: '#canvas', to: '#canvas', via: 'pointer',
+    points: [[120, 70], [320, 270]] });
   assert.deepEqual(drawn, [[120, 70, 320, 270]]);
   const pointer = canvas.events.filter(([type]) => type.includes('pointer')).map(([type]) => type);
   // got before the first captured move, lost after the up, as a browser fires them.
