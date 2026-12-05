@@ -40,26 +40,30 @@ OS-level trusted input can still move focus. See the
 
 ## Benchmark: Firefox MCP servers and agentic browsers
 
-**On 13 realistic web tasks, pass rate did not separate Kitsune from the other tools; cost did.** In the 2026-12-03
-run, Kitsune used 36% of Playwright MCP's input and 21% of mozilla/firefox-mcp's.
+**On 20 realistic web tasks across 18 sites, pass rate did not rank Kitsune against the other tools; cost did.** In
+the 2026-12-04 run, Kitsune used 32% of Playwright MCP's input per attempt and 15% of mozilla/firefox-mcp's.
 
-The MCP servers ran 13 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks under Claude Code on 2026-12-03,
-graded by the sites' backend state and the agent's answer. The Aside and EgoLite numbers are the same 13 tasks in an
-earlier run, on 2026-11-20. In that run Kitsune used 100k input per attempt on these tasks, against 227k for Aside and 176k
-for EgoLite.
+Five tools ran 20 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks under Claude Code on 2026-12-04, graded by
+the sites' backend state and the agent's answer.
 
-- Playwright MCP passed 13/13; Kitsune, mozilla, Aside and EgoLite passed 12/13.
-- Every miss is the same task, whose check needs a flight number: each of those agents found the right flight but
-  left its number out.
+- **Passed:** EgoLite 12/20, Kitsune and mozilla 11/20, Playwright MCP 10/20, Aside 9/19. Sixteen of the 20 tasks
+  gave the same result on every tool.
+- **One task separated the tools, and Kitsune lost it:** drawing on Penpot's canvas. mozilla and EgoLite passed.
+  Kitsune scored 0, because the canvas rejects the synthetic pointer events an extension sends.
+- **Input per attempt:** Kitsune 209k, Aside 319k, EgoLite 532k, Playwright MCP 649k, mozilla 1,421k.
 
-[![WebArena-Pro, 13 tasks, Claude Code. MCP servers, 2026-12-03: Kitsune 12/13, 86k input tokens and 8.1 tool calls per attempt; Playwright MCP 13/13, 239k, 16.4; mozilla/firefox-mcp 12/13, 411k, 32.8. Agentic browsers, the same 13 tasks from the 2026-11-20 run: Aside 12/13, 227k, 11.6; EgoLite 12/13, 176k, 7.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-grouped.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
+[![WebArena-Pro, 20 tasks on 18 sites, Claude Code, 2026-12-04. MCP servers: Kitsune 11/20, 209k input tokens and 13.4 tool calls per attempt; Playwright MCP 10/20, 649k, 37.3; mozilla/firefox-mcp 11/20, 1,421k, 76.4. Agentic browsers, the same run: Aside 9/19, 319k, 14.9; EgoLite 12/20, 532k, 17.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-20.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
 
-<sub>claude-opus-5-5 on a Claude subscription, one attempt per task. MCP servers: 2026-12-03, Kitsune main `571ca21`
-(the code of the 0.9.0 release), headless Firefox on throwaway profiles. Aside and EgoLite: 2026-11-20, in their own
-apps on existing profiles. Both runs count calls and input the same way; an Aside or EgoLite call is one CLI command
-running a JavaScript snippet. Input includes cache and is not billed cost. These are tasks the tools already passed,
-so the set compares cost, not success. Grading has no LLM judge, so the scores are not comparable to the WebArena-Pro
-paper's. The full 2026-12-03 run (four MCP servers) and the 26-task comparison with Aside and EgoLite are on the <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">benchmark page</a>.
+<sub>claude-opus-5-5 on a Claude subscription, one attempt per task, all on 2026-12-04. Kitsune `1104bad` (0.9.0).
+MCP servers ran headless Firefox on a new profile per attempt; Aside and EgoLite ran in their own apps on one existing
+profile, with a Korean UI on two sites. An Aside or EgoLite call is one CLI command running a JavaScript snippet.
+Input and calls leave out one task for every tool: four tools timed out on it, and a timeout has no usage record.
+Aside is 9 of 19 because the benchmark could not sign it in for one task. Input includes cache and is not billed cost.
+The 20 tasks are a sample by site, drawn without any tool's results. Grading has no LLM judge, so the scores are not
+comparable to the WebArena-Pro paper's. The
+<a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-04-webarena-pro-six-arm-claude.md">full report</a>
+has every task and a sixth tool, <code>dh1011/firefox-mcp</code>; earlier runs are on the
+<a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">benchmark page</a>.
 <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">Results, methodology and limitations →</a></sub>
 
 ## Get started

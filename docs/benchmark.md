@@ -1,5 +1,62 @@
 # Benchmark and comparison
 
+## WebArena-Pro, six tools, 20 tasks on 18 sites (2026-12-04)
+
+Kitsune, [`dh1011/firefox-mcp`](https://github.com/dh1011/firefox-mcp),
+[Playwright MCP](https://github.com/microsoft/playwright-mcp),
+[`mozilla/firefox-mcp`](https://github.com/mozilla/firefox-mcp), Aside and EgoLite ran 20 tasks from
+[WebArena-Pro](https://arxiv.org/abs/2611.17955). Each tool got one attempt per task under Claude Code
+(`claude-opus-5-5`, subscription): 120 attempts with a 600 s budget each. An attempt passes only with a full score
+from the task's backend-state and answer checks.
+
+- **Tasks:** a sample over 18 of WebArena-Pro's 20 sites, one or two tasks per site, drawn with a fixed seed from the
+  85 single-site tasks the benchmark can grade without an LLM judge. No tool's results were used to choose them.
+- **Kitsune:** `1104bad`, the 0.9.0 release.
+- **Browsers:** the four MCP servers ran Playwright's Firefox, headless, on a new profile per attempt. Aside and
+  EgoLite ran in their own Chromium apps on one existing profile.
+
+![WebArena-Pro, 20 tasks on 18 sites, Claude Code, 2026-12-04. MCP servers: Kitsune 11/20, 209k input tokens and 13.4 tool calls per attempt; Playwright MCP 10/20, 649k, 37.3; mozilla/firefox-mcp 11/20, 1,421k, 76.4. Agentic browsers, the same run: Aside 9/19, 319k, 14.9; EgoLite 12/20, 532k, 17.8.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-20.svg)
+
+The figure shows five of the six tools; `dh1011/firefox-mcp` is in the table below. Its input and calls leave out one
+task (`wap-247`) for every tool, because four tools timed out on it and a timeout has no usage record.
+
+| Tool | Passed | Mean calls | Tool errors | Input on the 9 tasks every tool passed |
+| --- | ---: | ---: | ---: | ---: |
+| EgoLite 0.6.4 | **12/20** | 17.9 | 41 | 4,368k |
+| **Kitsune** `1104bad` | 11/20 | **13.7** | **23** | **1,427k** |
+| `mozilla/firefox-mcp` `a8e26ab` | 11/20 | 74.4 | 106 | 15,880k |
+| `dh1011/firefox-mcp` `64212a5` | 10/20 | 17.5 | 57 | 2,218k |
+| Playwright MCP 0.0.83 | 10/20 | 36.5 | 34 | 6,800k |
+| Aside 1.26 | 9/19 | 14.6 | 57 | 2,678k |
+
+- **Pass rate did not rank the tools.** Nine tasks passed on every tool and seven on none, so 16 of the 20 gave the
+  same result everywhere.
+- **One task separated the tools, and Kitsune lost it.** The task draws a board, shapes and text on Penpot's canvas.
+  - mozilla and EgoLite passed. Playwright MCP and Aside reached 0.67 of the score.
+  - Kitsune and dh1011 scored 0. Both send synthetic pointer events from an extension, and Penpot's canvas rejects
+    them. Kitsune's real-mouse click needs an OS helper and Accessibility permission that the benchmark runtime
+    does not have.
+- **Two other splits were not about the tool.**
+  - On a flight task all six agents chose the same flight, and only Kitsune's answer passed the check.
+  - On a Notion task all six built the two tables, and only the kind EgoLite's agent chose was accepted.
+- **Kitsune used the least input on the tasks every tool passed:** 64% of dh1011's, 53% of Aside's, 33% of
+  EgoLite's, 21% of Playwright MCP's and 9% of mozilla's. Most of the gap to dh1011 comes from two file-management
+  tasks, and there is one repeat, so read that order as provisional.
+- **The tasks nobody passed** include two that need the content of songs, which no agent could hear, and one that
+  four tools could not finish in 600 seconds.
+
+Limits:
+
+- One attempt per task.
+- Aside and EgoLite did not run under the same conditions as the MCP servers: another browser engine, one profile
+  shared by all 18 sites, and a Korean UI on two sites. Aside is 9 of 19 because the benchmark could not sign it in
+  for one task.
+- Input includes cache reads and is not billed cost.
+- Grading has no LLM judge, so the scores are not comparable to the WebArena-Pro paper's.
+
+Per-task results, setup and the problems found while running are in the
+[full report](https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-04-webarena-pro-six-arm-claude.md).
+
 ## WebArena-Pro, four Firefox MCP servers, 13 tasks (2026-12-03)
 
 Kitsune, [`dh1011/firefox-mcp`](https://github.com/dh1011/firefox-mcp),
