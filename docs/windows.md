@@ -32,11 +32,28 @@ covering the page, a minimized window, or a headless browser, which has no windo
 [`browser_trusted_click`](api-reference.md#browser_trusted_clickselector-x0-y0-coordinate_spaceviewport-focusfalse-tab_idnone-firstfalse-restore_pointertrue-buttonleft-click_count1-modifiersnone-hold_ms0)
 for the details.
 
+## OS keyboard input
+
+`browser_trusted_type` and `browser_trusted_press_key` type with `SendInput` (#718): text as
+Unicode characters, whatever the keyboard layout, and named keys and chords as virtual-key codes.
+They click the field first, as a trusted click does, and send each key only while the tab's own
+window is the foreground window and the field has the page's focus; otherwise they stop with
+`keyboard_focus_lost`. Windows' focus-stealing rules may stop the bridge from bringing the
+browser to the front, and the call then returns `browser_not_at_point` without typing, so leave
+the browser in front while they run.
+
+- `Meta` is the Windows key, so chords with it are refused (`key_denied`), as are `Alt+Tab`,
+  `Shift+Alt+Tab`, `Alt+Escape`, `Control+Escape`, `Alt+Space` and `Control+Shift+Escape`. Use
+  `Control+V`, `Control+A` and the other `Control` chords for editing; `clear` selects all with
+  `Control+A`.
+- A browser run as administrator ignores keys from a bridge that is not (UIPI). When `SendInput`
+  inserts fewer events than asked, the call returns `keyboard_input_blocked`; Windows may also
+  drop them without saying so, so check the field.
+
 ## Limitations
 
-- **OS-level input**: native keyboard and drag input (`browser_trusted_type`,
-  `browser_trusted_press_key`, `browser_trusted_drag`) are macOS only and return
-  `unsupported_platform` on Windows.
+- **OS-level drag**: `browser_trusted_drag` is macOS only and returns `unsupported_platform` on
+  Windows.
 
 ## Verifying a checkout
 

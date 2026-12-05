@@ -624,10 +624,11 @@ only `error`. MCP tools return these failures with `isError: true` (see
 | `ambiguous_target` | The command names no single target, so nothing was dispatched: a write action's selector matches several actionable elements (`state.selector`, `state.matches`; see [Strict selectors](#strict-selectors)), a `browser_form_fill` label or placeholder key matches several actionable fields (`state.field`, `state.matches`), or `browser_submit_form` without a target found several forms and no filled field naming one (`state.forms`). `state.candidates` lists up to 5 of them with a `ref` to target one | false |
 | `target_not_at_point` | `browser_trusted_click` found another element (`state.hit`, `null` for none) at its target's center (`state.viewportX`, `state.viewportY`), such as an overlay; no OS click was made. `browser_trusted_drag` checks both ends the same way, and a destination out of view has nothing at its point; nothing was dragged | true |
 | `browser_not_at_point` | On macOS and Windows, a viewport `browser_trusted_click` would land outside the browser: another app's window (`state.app`, `null` for the desktop) is at the desktop point (`state.screenX`, `state.screenY`; `state.reason: "other_window"`), another window or panel of the browser is there instead of the tab's window (`"other_browser_window"`, `state.window`, `state.targetWindow`), or the window at the point could not be read (`"unknown"`, `state.detail`). Also when `focus=True` could not bring the browser to the front (`"not_frontmost"`) on Windows, and on macOS without Quartz. Typically the browser is in full screen on another Space, or headless; no OS click was made. `browser_trusted_drag` checks both of its points the same way and drags nothing | true |
-| `keyboard_focus_lost` | `browser_trusted_type` or `browser_trusted_press_key` stopped before a key: another app came to the front (`state.reason: "not_frontmost"`) or the target lost the page's focus (`"target_not_focused"`); `state.keysSent` keys were sent. No key reached anything but the target | true |
+| `keyboard_focus_lost` | `browser_trusted_type` or `browser_trusted_press_key` stopped before a key: another app came to the front (`state.reason: "not_frontmost"`; on Windows also another window of the browser) or the target lost the page's focus (`"target_not_focused"`); `state.keysSent` keys were sent. No key reached anything but the target | true |
 | `tab_not_shown` | A trusted click, type, key press or drag found its tab with no size on screen, even after showing it and waiting up to 1 s: the window shows no page, as during Zen's first-run welcome screen (#360). `state` adds `width` and `height`. No OS input was sent and the user's tab is shown again; ask the user to finish or close what hides the page | true |
 | `drag_interrupted` | `browser_trusted_drag` failed after it began posting OS events; the error names the cause. The button was released where the drag stopped and the pointer moved back, but the page may have seen part of the drag or a drop there | false |
-| `unsupported_platform` | `browser_trusted_type`, `browser_trusted_press_key` or `browser_trusted_drag` on a platform other than macOS, or without pyobjc Quartz; nothing was sent | false |
+| `unsupported_platform` | `browser_trusted_type` or `browser_trusted_press_key` on a platform other than macOS and Windows, `browser_trusted_drag` on one other than macOS, or either on macOS without pyobjc Quartz; nothing was sent | false |
+| `keyboard_input_blocked` | On Windows, `browser_trusted_type` or `browser_trusted_press_key` stopped because `SendInput` inserted fewer key events than asked (`state.reason: "send_input_short"`, `state.inserted`, `state.requested`; `state.keysSent` keys were sent before it). Windows blocks input this way to a browser that runs as administrator when the bridge does not. The key-up events were sent again so no key stays down; check the field before typing again | false |
 | `key_denied` | `browser_trusted_press_key` was asked for a chord that closes, quits or leaves the browser (`Meta+Q`, `Meta+W`, `Meta+Tab`, ...); nothing was pressed | false |
 | `not_actionable` | An [actionability wait](#actionability-wait) timed out on a target that exists but never rendered (`state.reason: "not_rendered"`, `timeoutMs`, `elapsed`); nothing was dispatched | true |
 | `unsupported_selector` | Unsupported/invalid syntax was rejected before dispatch (see [Target selectors](#target-selectors)); `state.selector` echoes the selector and `hint` names that method's accepted forms. Actions, scoped snapshots, element screenshots and element waits use the shared target resolver; query rejects invalid native CSS without accepting the resolver's extended forms | false |
@@ -3400,9 +3401,10 @@ clients' requests are served while a trusted click waits for focus.
 
 `browse` group. These type with the real OS keyboard (#346, #347), via POST `/api/trusted-type` and
 `/api/trusted-press-key`. Use them for fields that reject synthetic input, such as one-time-code
-sign-in fields, and for browser commands that only a real keyboard runs: paste (`Meta+V`), copy,
-cut, find and undo. They are implemented on macOS only, with pyobjc Quartz and Accessibility
-permission for the bridge. Elsewhere, or without them, they return `unsupported_platform` or
+sign-in fields, and for browser commands that only a real keyboard runs: paste (`Meta+V` on macOS,
+`Control+V` on Windows), copy, cut, find and undo. They are implemented on macOS, with pyobjc
+Quartz and Accessibility permission for the bridge, and on Windows, with `SendInput` (#718).
+Elsewhere (Linux), or without them on macOS, they return `unsupported_platform` or
 `permission_required` and type nothing.
 
 Each call:
@@ -3414,26 +3416,35 @@ Each call:
 2. Requires the window at the click point to be the tab's own window
    ([`browser_not_at_point`](#action-errors), #336).
 3. Sends each key only while the browser that owns that window is the frontmost app and the
-   target has the page's focus.
+   target has the page's focus. On Windows the foreground window must be that very window
+   (`GetForegroundWindow`), so another window of the same browser coming to the front stops the
+   call too.
 4. Shows the user's tab again after the last key, not after the click, so the keys land in the
    target tab.
 
 If a check fails before a key, the call stops with `keyboard_focus_lost`, before that key could
-land elsewhere. `state.reason` is `not_frontmost` (another app came to the front) or
+land elsewhere. `state.reason` is `not_frontmost` (another app, or on Windows another window,
+came to the front) or
 `target_not_focused` (the user or the page moved the focus), and `state.keysSent` says how many
 keys were sent. During the call, the page counts the trusted keys and pastes as the agent's, not
 as the user's input (see `user_active`).
 
 `browser_trusted_type` types `text`, at most 1,000 characters (`\n` presses Enter, `\t` Tab), each
-as a key press carrying the character as Unicode text, so the keyboard layout does not matter.
-`clear` selects all and deletes first, `submit` presses Enter after the text, and `delay_ms`
+as a key press carrying the character as Unicode text (`KEYEVENTF_UNICODE` on Windows), so the
+keyboard layout does not matter. `clear` selects all (`Meta+A` on macOS, `Control+A` on Windows)
+and deletes first, `submit` presses Enter after the text, and `delay_ms`
 (0-1000) pauses between keys. The result reports `keysSent` and `typed` but never the text, and the
 audit log redacts it.
 
 `browser_trusted_press_key` presses one chord in Playwright form (`Meta+V`, `Control+Shift+T`,
 `Enter`). Chords that close, quit or leave the browser are refused with `key_denied` and press
 nothing: `Meta+Q`, `Meta+W`, `Meta+Shift+W`, `Meta+H`, `Meta+M`, `Meta+Tab`, `Meta+Space`,
-`Control+W`, `Alt+F4` and similar. In [ask mode](#ask-before-act), save, open and print chords
+`Control+W`, `Alt+F4` and similar. On Windows, where `Meta` is the Windows key, every chord with
+`Meta` (shell shortcuts such as `Meta+L`, which locks the session) is refused too, as are
+`Alt+Tab`, `Shift+Alt+Tab`, `Alt+Escape`, `Control+Escape`, `Alt+Space` and
+`Control+Shift+Escape`, also in writable mode; use the `Control` forms of the editing chords
+there. Named keys go as virtual-key codes with their scan codes, at their US-layout positions as
+on macOS. `Control+Alt+Delete` cannot be sent. In [ask mode](#ask-before-act), save, open and print chords
 (`Meta+S`, `Meta+O`, `Meta+P`, and the `Control` forms) are held as `outside_page_keys`, and
 `browser_trusted_type(submit=True)` is held as `submit`. Both tools also follow the page rules,
 such as `payment_page`.

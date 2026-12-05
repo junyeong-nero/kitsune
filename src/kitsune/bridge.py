@@ -444,6 +444,16 @@ def _mac_window_at(x, y):
 GA_ROOT = 2
 
 
+def _windows_root_window_at(x, y):
+    """The top-level window (HWND) at desktop point (x, y), or 0 when there is none."""
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    # The deepest child window at the point; its root is the top-level window that owns it.
+    child = user32.WindowFromPoint(wintypes.POINT(int(round(x)), int(round(y))))
+    return user32.GetAncestor(child, GA_ROOT) if child else 0
+
+
 def _windows_window_at(x, y):
     """(owner pid, owner process name without .exe, (left, top, width, height)) of the top-level
     window at desktop point (x, y), as _mac_window_at returns it, or (0, "", None) when there is
@@ -459,9 +469,7 @@ def _windows_window_at(x, y):
     from ctypes import wintypes
 
     user32 = ctypes.windll.user32
-    # The deepest child window at the point; its root is the top-level window that owns it.
-    child = user32.WindowFromPoint(wintypes.POINT(int(round(x)), int(round(y))))
-    hwnd = user32.GetAncestor(child, GA_ROOT) if child else 0
+    hwnd = _windows_root_window_at(x, y)
     if not hwnd:
         return 0, "", None
     pid = wintypes.DWORD()
@@ -1479,9 +1487,10 @@ async def trusted_drag(params):
 
 # ── Trusted keyboard (#346, #347) ──
 # Real OS key events, for pages that ignore synthetic input (one-time-code fields) and for
-# commands only a real keyboard runs (paste, copy, find). macOS only, through Quartz: OS keys go
-# to the frontmost app, so every key is sent only while the browser is frontmost and the target
-# field has the page's focus; the first key that would land elsewhere stops the command.
+# commands only a real keyboard runs (paste, copy, find). On macOS through Quartz, on Windows
+# through SendInput (#718): OS keys go to the frontmost app, so every key is sent only while the
+# browser is frontmost and the target field has the page's focus; the first key that would land
+# elsewhere stops the command.
 
 TRUSTED_TYPE_MAX_CHARS = 1000
 TRUSTED_KEY_DEFAULT_DELAY_MS = 30
@@ -1498,6 +1507,20 @@ _MAC_KEY_CODES = {
     "ArrowUp": 126, "F1": 122, "F2": 120, "F3": 99, "F4": 118, "F5": 96, "F6": 97, "F7": 98, "F8": 100,
     "F9": 101, "F10": 109, "F11": 103, "F12": 111,
 }
+# Windows virtual-key codes for the same keys (US layout positions for the punctuation, as above).
+_WIN32_KEY_CODES = {
+    **{key: ord(key.upper()) for key in "abcdefghijklmnopqrstuvwxyz0123456789"},
+    "=": 0xBB, "-": 0xBD, "]": 0xDD, "[": 0xDB, "'": 0xDE, ";": 0xBA, "\\": 0xDC, ",": 0xBC, "/": 0xBF,
+    ".": 0xBE, "`": 0xC0,
+    "Enter": 0x0D, "Tab": 0x09, "Space": 0x20, "Backspace": 0x08, "Escape": 0x1B, "Delete": 0x2E, "Home": 0x24,
+    "End": 0x23, "PageUp": 0x21, "PageDown": 0x22, "ArrowLeft": 0x25, "ArrowUp": 0x26, "ArrowRight": 0x27,
+    "ArrowDown": 0x28, **{f"F{n}": 0x6F + n for n in range(1, 13)},
+}
+# Keys outside the numeric keypad that share its scan codes, and the Windows key: sent as extended
+# keys, or Windows reads the arrows and the navigation keys as keypad keys.
+_WIN32_EXTENDED_KEYS = frozenset((0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E, 0x5B))
+
+
 def _parse_trusted_chord(keys):
     """(modifiers, key, canonical name) of a Playwright-style chord ("Meta+V"), or an {error}."""
     if not isinstance(keys, str) or not keys.strip():
@@ -1516,6 +1539,10 @@ def _parse_trusted_chord(keys):
 _TRUSTED_KEY_DENIED = frozenset(_parse_trusted_chord(c)[2] for c in (
     "Meta+Q", "Meta+W", "Meta+Shift+W", "Meta+Alt+W", "Meta+Alt+Escape", "Meta+H", "Meta+Alt+H", "Meta+M",
     "Meta+Tab", "Meta+Space", "Control+Space", "Control+Q", "Control+W", "Control+Shift+W", "Alt+F4"))
+# On Windows, Meta is the Windows key, whose chords are shell shortcuts (Win+L locks the session),
+# and these switch to another window, open the Start menu or the Task Manager: none is ever sent there.
+_TRUSTED_KEY_DENIED_WINDOWS = frozenset(_parse_trusted_chord(c)[2] for c in (
+    "Alt+Tab", "Shift+Alt+Tab", "Alt+Escape", "Control+Escape", "Alt+Space", "Control+Shift+Escape"))
 # Chords that act outside the page (save and open dialogs, printing): held in ask mode.
 TRUSTED_KEY_OUTSIDE_PAGE = frozenset(_parse_trusted_chord(c)[2] for c in (
     "Meta+S", "Meta+Shift+S", "Meta+P", "Meta+O", "Control+S", "Control+Shift+S", "Control+P", "Control+O"))
@@ -1530,6 +1557,10 @@ def _trusted_key_refusal(params):
     if name in _TRUSTED_KEY_DENIED:
         return {"error": f"{name} closes, quits or leaves the browser; trusted keys never send it",
                 "code": "key_denied", "retryable": False}
+    if sys.platform.startswith("win") and ("Meta" in modifiers or name in _TRUSTED_KEY_DENIED_WINDOWS):
+        return {"error": f"{name} is a Windows shortcut that may leave the browser; trusted keys never send it "
+                         "on Windows", "code": "key_denied", "retryable": False,
+                "hint": "Meta is the Windows key there; browser and editing shortcuts use Control (Control+V pastes)."}
     if _user_tabs_writable.get():
         return None
     mods = set(modifiers)
@@ -1560,10 +1591,15 @@ def _trusted_type_refusal(params):
     return None
 
 
+def _keyboard_unavailable():
+    """The {error} when this process cannot send OS keys, else None. Windows needs nothing more."""
+    return None if sys.platform.startswith("win") else _mac_keyboard_unavailable()
+
+
 def _mac_keyboard_unavailable():
-    """The {error} when this process cannot send OS keys, else None."""
+    """The {error} when this process cannot send OS keys on macOS, else None."""
     if sys.platform != "darwin":
-        return {"error": "Trusted keyboard input is only implemented on macOS; nothing was typed",
+        return {"error": "Trusted keyboard input is only implemented on macOS and Windows; nothing was typed",
                 "code": "unsupported_platform", "retryable": False}
     try:
         import AppKit  # noqa: F401
@@ -1612,6 +1648,90 @@ def _mac_post_char(char):
         _mac_post_key(0, 0, char)
 
 
+INPUT_KEYBOARD = 1
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_UNICODE = 0x0004
+MAPVK_VK_TO_VSC = 0
+
+
+class _Win32KeyboardInput(ctypes.Structure):
+    _fields_ = [("wVk", ctypes.c_uint16), ("wScan", ctypes.c_uint16), ("dwFlags", ctypes.c_uint32),
+                ("time", ctypes.c_uint32), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _Win32MouseInput(ctypes.Structure):
+    # Never sent: as the union's largest member it sets sizeof(INPUT), which SendInput checks.
+    _fields_ = [("dx", ctypes.c_int32), ("dy", ctypes.c_int32), ("mouseData", ctypes.c_uint32),
+                ("dwFlags", ctypes.c_uint32), ("time", ctypes.c_uint32), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _Win32InputUnion(ctypes.Union):
+    _fields_ = [("ki", _Win32KeyboardInput), ("mi", _Win32MouseInput)]
+
+
+class _Win32Input(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("u", _Win32InputUnion)]
+
+
+def _windows_foreground_window():
+    """The top-level window that receives OS key events, 0 when there is none."""
+    user32 = ctypes.windll.user32
+    hwnd = user32.GetForegroundWindow()
+    return user32.GetAncestor(hwnd, GA_ROOT) if hwnd else 0
+
+
+def _windows_send_keys(events):
+    """Send (virtual key, scan code, flags) key events in one SendInput call, which no other input
+    interleaves. None, or the {error} when Windows inserted fewer events than asked (UIPI blocks
+    input to a process of higher integrity, such as a browser run as administrator)."""
+    user32 = ctypes.windll.user32
+
+    def send(batch):
+        inputs = (_Win32Input * len(batch))(*(
+            _Win32Input(INPUT_KEYBOARD, _Win32InputUnion(ki=_Win32KeyboardInput(vk, scan, flags, 0, 0)))
+            for vk, scan, flags in batch))
+        return user32.SendInput(len(batch), inputs, ctypes.sizeof(_Win32Input))
+
+    inserted = send(events)
+    if inserted == len(events):
+        return None
+    # Best effort: never leave a modifier or key down that a partial insert pressed.
+    send([event for event in events if event[2] & KEYEVENTF_KEYUP])
+    return {"error": f"Windows accepted {inserted} of {len(events)} key events; the key was not typed",
+            "code": "keyboard_input_blocked", "retryable": False,
+            "hint": "Windows blocks OS input to a browser that runs as administrator when the Kitsune bridge "
+                    "does not; run both at the same level. Check the field before typing again.",
+            "state": {"reason": "send_input_short", "inserted": inserted, "requested": len(events)}}
+
+
+def _windows_post_chord(modifiers, key):
+    """Press the modifiers, press and release the key, release the modifiers; None or the {error}."""
+    user32 = ctypes.windll.user32
+    codes = [_WIN32_KEYS[modifier] for modifier in modifiers] + [_WIN32_KEY_CODES[key]]
+
+    def event(code, flags):
+        flags |= KEYEVENTF_EXTENDEDKEY if code in _WIN32_EXTENDED_KEYS else 0
+        # The scan code gives the page's KeyboardEvent.code.
+        return code, user32.MapVirtualKeyW(code, MAPVK_VK_TO_VSC), flags
+
+    return _windows_send_keys([event(code, 0) for code in codes] +
+                              [event(code, KEYEVENTF_KEYUP) for code in reversed(codes)])
+
+
+def _windows_post_char(char):
+    """A character as Unicode key events (one per UTF-16 unit), whatever the layout; Enter and Tab
+    as their keys. None or the {error}."""
+    if char == "\n":
+        return _windows_post_chord((), "Enter")
+    if char == "\t":
+        return _windows_post_chord((), "Tab")
+    data = char.encode("utf-16-le")
+    events = []
+    for unit in (int.from_bytes(data[i:i + 2], "little") for i in range(0, len(data), 2)):
+        events += [(0, unit, KEYEVENTF_UNICODE), (0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]
+    return _windows_send_keys(events)
+
+
 def _trusted_chord_name(keys):
     chord = _parse_trusted_chord(keys)
     return None if isinstance(chord, dict) else chord[2]
@@ -1633,13 +1753,14 @@ def _trusted_key_stopped(reason, sent, hint):
 
 async def _trusted_keys(params, units, post_unit):
     """Shows the target's tab, clicks the target with the OS pointer to focus it, then sends
-    each unit with post_unit (blocking, off the event loop) while the browser stays frontmost
-    and the target keeps the page's focus. Cleanup restores the previous tab only if the
-    temporarily shown tab is idle and its authenticated transition is still valid."""
+    each unit with post_unit (blocking, off the event loop; it returns None or an {error}) while
+    the browser stays frontmost and the target keeps the page's focus. Cleanup restores the
+    previous tab only if the temporarily shown tab is idle and its authenticated transition is
+    still valid."""
     selector = params.get("selector") or ""
     if not selector:
         return {"error": "Trusted keyboard input needs selector or ref: the field it focuses and types into"}
-    if refusal := _mac_keyboard_unavailable():
+    if refusal := _keyboard_unavailable():
         return refusal
     delay = params.get("delayMs", TRUSTED_KEY_DEFAULT_DELAY_MS)
     if type(delay) not in (int, float) or not 0 <= delay <= TRUSTED_KEY_MAX_DELAY_MS:
@@ -1665,22 +1786,29 @@ async def _trusted_keys(params, units, post_unit):
                                                    "", process, True)
         if "error" in clicked:
             return clicked
-        window = await asyncio.to_thread(_mac_window_at, point["screenX"], point["screenY"])
-        browser_pid = window[0] if window else 0
+        if sys.platform.startswith("win"):
+            # Stricter than the frontmost app on macOS: keys go to the foreground window, which must
+            # stay the tab's own window (the one the click checked), not another of the same browser.
+            front = await asyncio.to_thread(_windows_root_window_at, point["screenX"], point["screenY"])
+            frontmost = _windows_foreground_window
+        else:
+            window = await asyncio.to_thread(_mac_window_at, point["screenX"], point["screenY"])
+            front, frontmost = (window[0] if window else 0), _mac_frontmost_pid
         prepared = await send_to_extension("agentInput", {**target, "ms": 2000 + len(units) * (delay + 200)})
         if isinstance(prepared, dict) and prepared.get("error"):
             return prepared
         for unit in units:
-            if not browser_pid or await asyncio.to_thread(_mac_frontmost_pid) != browser_pid:
-                return _trusted_key_stopped("not_frontmost", sent, "Another app came to the front; nothing more "
-                                            "was typed. Ask the user to leave the browser in front, then retry.")
+            if not front or await asyncio.to_thread(frontmost) != front:
+                return _trusted_key_stopped("not_frontmost", sent, "Another app or window came to the front; nothing "
+                                            "more was typed. Ask the user to leave the browser in front, then retry.")
             state = await send_to_extension("focusState", target)
             if "error" in state:
                 return {**state, "state": {**(state.get("state") or {}), "keysSent": sent}}
             if not state.get("focused"):
                 return _trusted_key_stopped("target_not_focused", sent, "The target lost the page's focus (the "
                                             "user or the page moved it); nothing more was typed.")
-            await asyncio.to_thread(post_unit, unit)
+            if failed := await asyncio.to_thread(post_unit, unit):
+                return {**failed, "state": {**(failed.get("state") or {}), "keysSent": sent}}
             sent += 1
             if delay:
                 await asyncio.sleep(delay / 1000)
@@ -1704,8 +1832,14 @@ async def trusted_type(params):
     clear = [("select_all", None), ("key", "Backspace")] if params.get("clear") else []
     units = clear + [("char", c) for c in text] + ([("key", "Enter")] if params.get("submit") else [])
 
+    windows = sys.platform.startswith("win")
+
     def post(unit):
         kind, value = unit
+        if windows:
+            if kind == "char":
+                return _windows_post_char(value)
+            return _windows_post_chord(("Control",), "a") if kind == "select_all" else _windows_post_chord((), value)
         if kind == "char":
             _mac_post_char(value)
         elif kind == "select_all":
@@ -1727,7 +1861,8 @@ async def trusted_press_key(params):
     modifiers, key, name = chord
     if refusal := _trusted_key_refusal(params):
         return refusal
-    result = await _trusted_keys(params, [chord], lambda unit: _mac_post_chord(unit[0], unit[1]))
+    post_chord = _windows_post_chord if sys.platform.startswith("win") else _mac_post_chord
+    result = await _trusted_keys(params, [chord], lambda unit: post_chord(unit[0], unit[1]))
     if result.get("ok"):
         result["keys"] = name
     return result

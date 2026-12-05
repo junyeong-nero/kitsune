@@ -810,8 +810,8 @@ def browser_trusted_type(
     """Type into a field with the real OS keyboard, for fields that reject synthetic input
     (one-time-code sign-in fields); confirm_token and first work as in browser_check. The
     result counts keysSent and typed characters but never contains the text.
-    Only on macOS (pyobjc Quartz and Accessibility permission for the bridge); elsewhere it
-    returns unsupported_platform without typing. Kitsune clicks the target with the OS pointer
+    On macOS (pyobjc Quartz and Accessibility permission for the bridge) and Windows; elsewhere
+    it returns unsupported_platform without typing. Kitsune clicks the target with the OS pointer
     (as browser_trusted_click, showing a tab that is not shown and then the user's tab again)
     and sends each key only while the browser is frontmost and the target has the page's focus:
     keyboard_focus_lost (state.reason, state.keysSent) means it stopped before a key could land
@@ -825,7 +825,8 @@ def browser_trusted_type(
 
 @tool("browse", annotations=dict(title="Trusted press key", **ACT))
 def browser_trusted_press_key(
-    keys: Annotated[str, Field(description='One chord, e.g. "Meta+V" (paste on macOS), "Meta+C", "Meta+F".')],
+    keys: Annotated[str, Field(description='One chord, e.g. "Meta+V" (paste on macOS, Control+V on Windows), '
+                                           '"Meta+C", "Meta+F".')],
     selector: Annotated[str, Field(description="CSS selector or ref of the element to focus first.")],
     tab_id: TabId = None,
     confirm_token: str | None = None,
@@ -833,12 +834,12 @@ def browser_trusted_press_key(
 ) -> dict:
     """Press a key chord with the real OS keyboard, for browser commands only a real keyboard
     runs (paste, copy, cut, find, undo); confirm_token and first work as in browser_check.
-    Chords that close, quit or leave the browser (Meta+Q, Meta+W, Meta+Tab, ...) are refused
-    with key_denied. By default, browser tab/window/navigation shortcuts and trusted Tab
+    Chords that close, quit or leave the browser (Meta+Q, Meta+W, Meta+Tab, ...; on Windows any
+    Meta chord, Alt+Tab, ...) are refused with key_denied. By default, browser tab/window/navigation shortcuts and trusted Tab
     traversal are refused too; use explicit element focus or a tab-scoped API instead.
     Editing and tab-local find remain allowed; with ask-before-act, save/print need confirmation.
-    Only on macOS (pyobjc Quartz and Accessibility permission for the bridge); elsewhere it
-    returns unsupported_platform without typing. Kitsune clicks the target with the OS pointer
+    On macOS (pyobjc Quartz and Accessibility permission for the bridge) and Windows; elsewhere
+    it returns unsupported_platform without typing. Kitsune clicks the target with the OS pointer
     (as browser_trusted_click, showing a tab that is not shown and then the user's tab again)
     and sends each key only while the browser is frontmost and the target has the page's focus:
     keyboard_focus_lost (state.reason, state.keysSent) means it stopped before a key could land
