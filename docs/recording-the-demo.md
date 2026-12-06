@@ -1,6 +1,10 @@
 # Recording the README demo
 
-`assets/demo.gif` (scene `tokyo`) and `assets/demo-handoff.gif` (scene `handoff`) are real screen
+The README's picture, `assets/demo-overview.svg`, is an illustration, not a recording: see
+[The README overview](#the-readme-overview) below.
+
+`assets/demo.gif` (scene `tokyo`, on [Try it](try-it.md)) and `assets/demo-handoff.gif` (scene
+`handoff`, on [Your tabs and approvals](your-tabs.md)) are real screen
 recordings of Claude Code and Zen on live sites. `scripts/demo/` stages, records and edits them:
 idle stretches are sped up and the camera zooms. Only time and framing change; nothing is drawn
 over the recording except captions and a speed badge.
@@ -74,18 +78,39 @@ $R --preview /tmp/preview --cut short
 $R /tmp/demo-short.mp4 --cut short
 $R /tmp/demo.mp4 --cut full
 
-# README GIF: 800 px, 10 fps, under 5 MB
+# GIF for a docs page: 800 px, 10 fps, under 5 MB
 ffmpeg -i /tmp/demo-short.mp4 -vf "fps=10,scale=800:-1:flags=lanczos" -f yuv4mpegpipe - \
   | gifski --fps 10 --quality 85 --lossy-quality 60 --motion-quality 70 -o ../../assets/demo.gif -
 
 # Full video for the pull request and social posts
 ffmpeg -i /tmp/demo.mp4 -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart -an /tmp/kitsune-demo.mp4
+
+# Landing page video (scene handoff): the full cut at its 30 fps, and its first frame as the poster
+ffmpeg -i /tmp/demo.mp4 -vf "scale=800:558:flags=lanczos" -c:v libx264 -preset slow -crf 27 -pix_fmt yuv420p \
+  -movflags +faststart -an ../../landing/assets/demo-handoff.mp4
+ffmpeg -i /tmp/demo.mp4 -frames:v 1 -vf "scale=800:558:flags=lanczos" /tmp/poster.png
+cwebp -q 82 /tmp/poster.png -o ../../landing/assets/demo-handoff-poster.webp
 ```
 
-Keep the GIF under 5 MB. The README links it with an absolute URL so PyPI can show it, and
-GitHub's image proxy (Camo) refuses files larger than 5,242,880 bytes. Attach the full video to
+Keep the GIF under 5 MB. The docs pages link it with an absolute URL, and where GitHub shows them
+its image proxy (Camo) refuses files larger than 5,242,880 bytes. Attach the full video to
 the pull request with `gh pr create --attach /tmp/kitsune-demo.mp4` and link the uploaded URL from
 the caption. Squash-merge GIF changes so replaced versions do not stay in the history.
+
+## The README overview
+
+`assets/demo-overview.svg` is one SVG with CSS animations, drawn by `scripts/demo_svg.py` in the
+landing page's shapes and colours. It loops three scenes in 19 seconds: a background tab, a
+[terminal sign-in](api-reference.md#terminal-sign-in) and a handoff. Its site, order and terminal
+lines are made up and shortened, so say "illustration" wherever it is shown.
+
+```bash
+python3 scripts/demo_svg.py        # writes assets/demo-overview.svg
+```
+
+Every time in the script is in seconds from the loop's start. After a change, open the SVG in a
+Firefox-based browser, Chrome and Safari, and once more with reduced motion turned on in the
+system settings: it must then rest on the last scene.
 
 ## Notes
 
