@@ -27,6 +27,10 @@ action=new` on the legacy one) instead, or ask for yours:
 - An approved tab is the agent's until you press **Take back** or its session ends. It allows
   DOM actions, not your real mouse or keyboard, and does not switch your view.
 
+![Claude Code asks for the user's Wikipedia tab after researching in background tabs; the user approves in Kitsune's toolbar popup, the agent jumps the tab to the right section, and the user takes the tab back and closes the agent's tabs from the popup](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/demo-handoff.gif)
+
+<sub>A real screen recording, sped up while the agent thinks (<a href="https://github.com/user-attachments/assets/532e8a65-2801-4a4c-89b4-2ec8cec7322b">full 45-second video</a>).</sub>
+
 Reads don't move your view. Reads that scroll (`find load_more`, element or full-page screenshots)
 run on a protected tab only while it is not shown, and restore its scroll position. On the
 agent's own tabs, your input pauses writes with a retryable `user_active`.

@@ -19,9 +19,9 @@ MCP clients to a recent Firefox-based browser you already use. It's built for pe
 browser tasks—researching products, comparing pages, and drafting forms—rather than
 cross-browser testing. Your agent opens its own background tabs while you keep working in yours.
 
-![Claude Code asks for the user's Wikipedia tab after researching in background tabs; the user approves in Kitsune's toolbar popup, the agent jumps the tab to the right section, and the user takes the tab back and closes the agent's tabs from the popup](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/demo-handoff.gif)
+![An animated illustration in three scenes. The agent opens a shop in a background tab while your notes tab stays in front. The shop asks for a sign-in: you type your ID and password into your own terminal with kitsune login, and the agent never sees them. Then the agent asks for your notes tab, and you approve the handoff in Kitsune's toolbar popup](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/demo-overview.svg)
 
-<sub>Your agent asks for a tab. You approve, then take it back. <a href="https://github.com/user-attachments/assets/532e8a65-2801-4a4c-89b4-2ec8cec7322b">Watch the 45-second demo →</a></sub>
+<sub>An illustration: background tabs, a password the agent never sees, and a tab you hand over. <a href="https://github.com/user-attachments/assets/532e8a65-2801-4a4c-89b4-2ec8cec7322b">Watch a 45-second screen recording of a handoff →</a></sub>
 
 ## Why Kitsune?
 
