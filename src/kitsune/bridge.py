@@ -400,17 +400,22 @@ def _focus_mac_process(names):
 
 
 def _browser_processes(process=""):
-    return [process] if process else _env_names("KITSUNE_BROWSER_PROCESS", _DEFAULT_BROWSER_PROCESSES)
+    # Debian's Firefox runs as firefox-esr; a Linux window is matched by these names (_linux_window_at).
+    linux = ("firefox-esr",) if sys.platform.startswith("linux") else ()
+    return [process] if process else _env_names("KITSUNE_BROWSER_PROCESS", _DEFAULT_BROWSER_PROCESSES + linux)
 
 
-def _focus_browser_window(title="", process=""):
-    """Best-effort browser focus: window title on Windows, process name on macOS.
+def _focus_browser_window(title="", process="", window=None):
+    """Best-effort browser focus: window title on Windows, process name on macOS, and on Linux
+    the browser's window with the bounds `window` (the tab's window; any browser window without).
     True only when the browser then is in the foreground."""
     if sys.platform.startswith("win"):
         titles = [title] if title else _env_names("KITSUNE_BROWSER_WINDOW_TITLE", _DEFAULT_BROWSER_WINDOW_TITLES)
         return any(_focus_window_by_title(t) for t in titles)
     if sys.platform == "darwin":
         return _focus_mac_process(_browser_processes(process))
+    if sys.platform.startswith("linux"):
+        return _focus_linux_window(_browser_processes(process), window)
     return False
 
 
@@ -485,6 +490,201 @@ def _windows_window_at(x, y):
             (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
 
 
+# ── X11 windows (Linux, #731) ──
+# xdotool names a different window under each window manager (getmouselocation gives the client
+# window under xfwm4 and mutter, its frame under openbox and none without a window manager), so
+# the bridge asks the X server itself, through libX11. Reading a window does not move the pointer.
+
+_x11_library = _x11_error_handler = None
+# How many windows down from the root an application's window is looked for (openbox: three).
+X11_CLIENT_DEPTH = 4
+
+
+def _x11():
+    """libX11 with the argument types of the calls _X11Display makes; raises OSError without it."""
+    global _x11_library, _x11_error_handler
+    if _x11_library is None:
+        import ctypes.util
+        from ctypes import POINTER, c_char_p, c_int, c_long, c_uint, c_ulong, c_void_p
+
+        lib = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+        signatures = {  # windows and atoms are unsigned longs, the display a pointer
+            "XOpenDisplay": (c_void_p, [c_char_p]),
+            "XCloseDisplay": (c_int, [c_void_p]),
+            "XDefaultRootWindow": (c_ulong, [c_void_p]),
+            "XInternAtom": (c_ulong, [c_void_p, c_char_p, c_int]),
+            "XTranslateCoordinates": (c_int, [c_void_p, c_ulong, c_ulong, c_int, c_int, POINTER(c_int),
+                                              POINTER(c_int), POINTER(c_ulong)]),
+            "XGetWindowProperty": (c_int, [c_void_p, c_ulong, c_ulong, c_long, c_long, c_int, c_ulong,
+                                           POINTER(c_ulong), POINTER(c_int), POINTER(c_ulong), POINTER(c_ulong),
+                                           POINTER(c_void_p)]),
+            "XGetGeometry": (c_int, [c_void_p, c_ulong, POINTER(c_ulong), POINTER(c_int), POINTER(c_int),
+                                     POINTER(c_uint), POINTER(c_uint), POINTER(c_uint), POINTER(c_uint)]),
+            "XFree": (c_int, [c_void_p]),
+        }
+        for name, (result, arguments) in signatures.items():
+            getattr(lib, name).restype, getattr(lib, name).argtypes = result, arguments
+        # Xlib's own error handler prints the error and exits the process. A window that closed
+        # between two requests is an ordinary error here: with this handler the request just fails.
+        handler = ctypes.CFUNCTYPE(c_int, c_void_p, c_void_p)
+        _x11_error_handler = handler(lambda _display, _event: 0)  # kept: Xlib calls it from now on
+        lib.XSetErrorHandler.restype, lib.XSetErrorHandler.argtypes = c_void_p, [handler]
+        lib.XSetErrorHandler(_x11_error_handler)
+        _x11_library = lib
+    return _x11_library
+
+
+class _X11Display:
+    """A connection to the X server that DISPLAY names, to read its windows; a context manager."""
+
+    def __enter__(self):
+        self.lib = _x11()
+        self.display = self.lib.XOpenDisplay(None)
+        if not self.display:
+            raise OSError("the X display could not be opened")
+        self.root = self.lib.XDefaultRootWindow(self.display)
+        return self
+
+    def __exit__(self, *_):
+        self.lib.XCloseDisplay(self.display)
+
+    def property(self, window, name):
+        """A window property: the numbers of a 32-bit one, the strings of an 8-bit one (WM_CLASS is
+        an instance name and a class name), or None when the window does not have it."""
+        kind, size, count, rest = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        atom = self.lib.XInternAtom(self.display, name.encode(), False)
+        failed = self.lib.XGetWindowProperty(self.display, window, atom, 0, 1024, False, 0, ctypes.byref(kind),
+                                             ctypes.byref(size), ctypes.byref(count), ctypes.byref(rest),
+                                             ctypes.byref(data))
+        if failed or not data:
+            return None
+        try:
+            if size.value == 32:
+                # Xlib hands 32-bit items over as C longs, which are 8 bytes on a 64-bit system.
+                return list(ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))[:count.value])
+            if size.value == 8:
+                text = ctypes.string_at(data, count.value)
+                return [part.decode(errors="replace") for part in text.split(b"\0") if part]
+            return None
+        finally:
+            self.lib.XFree(data)
+
+    def rect(self, window):
+        """(left, top, width, height) of a window on the screen, with its border, or None."""
+        root, x, y, child = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+        width, height, border, depth = ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
+        if not self.lib.XGetGeometry(self.display, window, ctypes.byref(root), ctypes.byref(x), ctypes.byref(y),
+                                     ctypes.byref(width), ctypes.byref(height), ctypes.byref(border),
+                                     ctypes.byref(depth)):
+            return None
+        if not self.lib.XTranslateCoordinates(self.display, window, self.root, -border.value, -border.value,
+                                              ctypes.byref(x), ctypes.byref(y), ctypes.byref(child)):
+            return None
+        return x.value, y.value, width.value + 2 * border.value, height.value + 2 * border.value
+
+    def child_at(self, window, x, y):
+        """The child of `window` that the screen shows at desktop point (x, y): its front mapped
+        child there, or 0 when the point shows the window itself."""
+        left, top, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+        self.lib.XTranslateCoordinates(self.display, self.root, window, int(round(x)), int(round(y)),
+                                       ctypes.byref(left), ctypes.byref(top), ctypes.byref(child))
+        return child.value
+
+
+def _x11_client_at(display, x, y):
+    """The application's window that the screen shows at desktop point (x, y), or 0 for the bare
+    desktop. A window manager marks an application's window with WM_STATE and may hold it in a
+    frame, so this goes from the root down through the windows shown at the point to the first
+    with WM_STATE. A window in the frame that is not shown there, such as another tab of a
+    tabbed frame, is never it. Without WM_STATE on the way (no window manager, or a window of
+    the window manager itself) it is the root's child at the point."""
+    top = window = display.child_at(display.root, x, y)
+    for _ in range(X11_CLIENT_DEPTH):
+        if not window:
+            break
+        if display.property(window, "WM_STATE") is not None:
+            return window
+        window = display.child_at(window, x, y)
+    return top
+
+
+def _x11_window(display, client):
+    """(pid, class name, bounds) of an application's window, as _mac_window_at returns them.
+
+    The pid is _NET_WM_PID, which a sandboxed browser (Flatpak) sets to its pid inside the
+    sandbox, so the caller also matches the class name (WM_CLASS: "firefox"). The bounds are the
+    window's with the frame the window manager reports around it (_NET_FRAME_EXTENTS: left, right,
+    top, bottom). That is what Firefox reports as the window's bounds (browser.windows.get) under
+    openbox, xfwm4 and mutter, with Firefox's own title bar or the window manager's, and without
+    a window manager. The frame's own window does not do: mutter's is larger than what it shows."""
+    pid = (display.property(client, "_NET_WM_PID") or [0])[0]
+    names = display.property(client, "WM_CLASS") or [""]
+    bounds = display.rect(client)
+    frame = display.property(client, "_NET_FRAME_EXTENTS") or []
+    if bounds and len(frame) == 4:
+        left, right, top, bottom = frame
+        bounds = (bounds[0] - left, bounds[1] - top, bounds[2] + left + right, bounds[3] + top + bottom)
+    return pid, str(names[-1]), bounds
+
+
+def _linux_window_at(x, y):
+    """(owner pid, window class name, (left, top, width, height)) of the window X11 shows at
+    desktop point (x, y), as _mac_window_at returns it, or (0, "", None) for the bare desktop.
+    Raises when the X server cannot be asked.
+
+    A window of the window manager itself (a panel, mutter's guard window) has no pid and so is
+    no browser. Coordinates are X11 pixels, which are Firefox's only at scale 1: on a HiDPI
+    display the bounds differ and the check refuses rather than clicks."""
+    with _X11Display() as display:
+        client = _x11_client_at(display, x, y)
+        return _x11_window(display, client) if client else (0, "", None)
+
+
+def _linux_process_name(pid):
+    """The command name of a process ("firefox"), or ""."""
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as file:
+            return file.read().strip()
+    except OSError:
+        return ""
+
+
+LINUX_FOCUS_WAIT = 1.0
+
+
+def _focus_linux_window(processes, target_window=None):
+    """Activate the browser's window with the bounds target_window (the tab's window), or its
+    first window without them, and wait for the window manager to report it active. False when
+    there is no such window, no window manager that lists windows (_NET_CLIENT_LIST), or no X11."""
+    xdotool = None if _linux_click_unavailable() else shutil.which("xdotool")
+    if not xdotool:
+        return False
+    names = {name.lower() for name in processes}
+    try:
+        with _X11Display() as display:
+            windows = []
+            for client in display.property(display.root, "_NET_CLIENT_LIST") or []:
+                pid, owner, bounds = _x11_window(display, client)
+                if pid and (owner.lower() in names or _linux_process_name(pid).lower() in names):
+                    windows.append((client, bounds))
+            if target_window is not None:
+                windows = [(client, bounds) for client, bounds in windows if _same_window(bounds, target_window)]
+            if not windows:
+                return False
+            window = windows[0][0]
+            # windowactivate also switches to the window's workspace and restores a minimized window.
+            subprocess.run([xdotool, "windowactivate", str(window)], capture_output=True, timeout=5, check=True)
+            deadline = time.monotonic() + LINUX_FOCUS_WAIT
+            while (display.property(display.root, "_NET_ACTIVE_WINDOW") or [0])[0] != window:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.05)
+            return True
+    except Exception:  # no libX11 or display, an xdotool that failed or hung
+        return False
+
+
 def _mac_process_name(pid):
     """The executable name of a process ("zen"), as System Events names it, or ""."""
     try:
@@ -517,28 +717,34 @@ def _browser_not_frontmost(x, y):
 
 
 def _browser_not_at_point(x, y, process="", focused=None, wait=0.0, target_window=None):
-    """The {error} when macOS or Windows shows another app's window (or the desktop) at the desktop
+    """The {error} when the screen shows another app's window (or the desktop) at the desktop
     point a viewport click would land on, else None. The OS click goes to whatever is there, so a
     browser on another Space, under another window or headless would send it to that app (#322,
-    #720).
+    #720, #731).
 
     With target_window (the tab's window as (left, top, width, height)), the browser's window at
     the point must also be that window (#336). Another window of the same browser, or a panel of
     it covering the page, refuses with reason other_browser_window.
 
-    On macOS with Quartz, and on Windows (WindowFromPoint), the window at the point is checked,
-    for up to `wait` seconds while a Space switch finishes; a window list that cannot be read
-    refuses. A requested focus that failed (focused False; None when no focus was requested)
-    refuses on Windows, and on macOS without Quartz (cliclick), where it is the only thing known
-    to be unsafe. Linux checks nothing: it cannot focus the browser or read the window at the
-    point, so a refusal there would stop every focus=True click and make none safer."""
-    darwin = sys.platform == "darwin"
+    On macOS with Quartz, on Windows (WindowFromPoint) and on Linux (X11), the window at the
+    point is checked, for up to `wait` seconds while a Space switch finishes; a window list that
+    cannot be read refuses. A requested focus that failed (focused False; None when no focus was
+    requested) refuses on Windows and Linux, and on macOS without Quartz (cliclick), where it is
+    the only thing known to be unsafe. A Linux session that cannot send the click at all (no X11,
+    no xdotool) is left to the click, which answers with what is missing."""
+    darwin, linux = sys.platform == "darwin", sys.platform.startswith("linux")
     if darwin:
         window_at, window_list = _mac_window_at, "The macOS window list (Quartz)"
     elif sys.platform.startswith("win"):
         if focused is False:
             return _browser_not_frontmost(x, y)
         window_at, window_list = _windows_window_at, "The window at the point (user32)"
+    elif linux:
+        if _linux_click_unavailable():
+            return None
+        if focused is False:
+            return _browser_not_frontmost(x, y)
+        window_at, window_list = _linux_window_at, "The window at the point (X11)"
     else:
         return None
     names = {_re.sub(r"(?i)\.exe$", "", name).lower() for name in _browser_processes(process)}
@@ -557,8 +763,10 @@ def _browser_not_at_point(x, y, process="", focused=None, wait=0.0, target_windo
         pid, owner = window[:2]
         bounds = window[2] if len(window) > 2 else None
         if pid and owner.lower() not in names and pid not in process_names:
-            # A macOS owner can be the app's display name; a Windows owner already is the process name.
-            process_names[pid] = _mac_process_name(pid).lower() if darwin else ""
+            # A macOS owner can be the app's display name and a Linux owner is the window's class
+            # name; a Windows owner already is the process name.
+            name = _mac_process_name(pid) if darwin else _linux_process_name(pid) if linux else ""
+            process_names[pid] = name.lower()
         browser = pid and (owner.lower() in names or process_names[pid] in names)
         if browser and (target_window is None or _same_window(bounds, target_window)):
             return None
@@ -1126,14 +1334,20 @@ _XDOTOOL_BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 _XDOTOOL_KEYS = {"Shift": "shift", "Control": "ctrl", "Alt": "alt", "Meta": "super"}
 
 
-def _linux_click_screen(x, y, restore_pointer=True, button="left", click_count=1, modifiers=(), hold=0.0):
+def _linux_click_unavailable():
+    """The {error} when this session cannot send an OS click (no X11, no xdotool), else None."""
     # xdotool cannot move the pointer in a native Wayland session; refuse rather than misclick.
     if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
         return {"error": "trustedClick on Linux needs an X11 session (DISPLAY set); Wayland is not supported"}
-
-    xdotool = shutil.which("xdotool")
-    if not xdotool:
+    if not shutil.which("xdotool"):
         return {"error": "trustedClick on Linux needs xdotool on PATH (for example sudo apt install xdotool)"}
+    return None
+
+
+def _linux_click_screen(x, y, restore_pointer=True, button="left", click_count=1, modifiers=(), hold=0.0):
+    if unavailable := _linux_click_unavailable():
+        return unavailable
+    xdotool = shutil.which("xdotool")
     keys = "+".join(_XDOTOOL_KEYS[m] for m in modifiers)
     command = [xdotool, "mousemove", "--sync", str(int(round(x))), str(int(round(y)))]
     command += ["keydown", keys] if keys else []
@@ -1227,9 +1441,10 @@ def _target_window(point):
 def _focus_check_click(point, focus, title, process, restore_pointer, button="left", click_count=1, modifiers=(),
                        hold=0.0):
     """(focused, click result or refusal) for an OS click at a screenPoint result; blocking."""
-    focused = _focus_browser_window(title or point.get("title", ""), process) if focus else None
+    window = _target_window(point)
+    focused = _focus_browser_window(title or point.get("title", ""), process, window) if focus else None
     refusal = _browser_not_at_point(point["screenX"], point["screenY"], process, focused,
-                                    BROWSER_AT_POINT_WAIT if focus else 0.0, _target_window(point))
+                                    BROWSER_AT_POINT_WAIT if focus else 0.0, window)
     return focused, refusal or _native_click_screen(point["screenX"], point["screenY"], restore_pointer,
                                                     button, click_count, modifiers, hold)
 

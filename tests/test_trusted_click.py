@@ -651,8 +651,17 @@ class BrowserFocusTests(unittest.TestCase):
             with patch.object(bridge.subprocess, "run", side_effect=OSError("no osascript")):
                 self.assertFalse(bridge._focus_browser_window())
 
-    def test_other_platforms_do_not_focus(self):
+    def test_linux_activates_the_window_with_the_tabs_bounds(self):
         with patch.object(bridge.sys, "platform", "linux"), \
+             patch.object(bridge, "_focus_linux_window", return_value=True) as focus:
+            self.assertTrue(bridge._focus_browser_window("Page title", "", (0, 0, 1280, 1009)))
+            bridge._focus_browser_window(process="librewolf")
+        # Debian's Firefox runs as firefox-esr.
+        self.assertEqual(focus.call_args_list, [
+            call(["zen", "firefox", "librewolf", "firefox-esr"], (0, 0, 1280, 1009)), call(["librewolf"], None)])
+
+    def test_other_platforms_do_not_focus(self):
+        with patch.object(bridge.sys, "platform", "freebsd14"), \
              patch.object(bridge.subprocess, "run") as run:
             self.assertFalse(bridge._focus_browser_window("x"))
         run.assert_not_called()
@@ -755,16 +764,16 @@ class BrowserAtPointTests(unittest.TestCase):
             refused = bridge._browser_not_at_point(1, 2, focused=False, wait=1.0)
         self.assertEqual((refused["code"], refused["state"]["reason"]), ("browser_not_at_point", "not_frontmost"))
 
-    def test_linux_checks_nothing(self):
-        # Linux cannot focus the browser, so focus=True always arrives as a failed focus: refusing it
-        # would stop every such click, and the click without focus is not checked either.
-        with patch.object(bridge.sys, "platform", "linux"), patch.object(bridge, "_mac_window_at") as mac, \
-             patch.object(bridge, "_windows_window_at") as windows:
+    def test_other_platforms_check_nothing(self):
+        with patch.object(bridge.sys, "platform", "freebsd14"), patch.object(bridge, "_mac_window_at") as mac, \
+             patch.object(bridge, "_windows_window_at") as windows, \
+             patch.object(bridge, "_linux_window_at") as linux:
             self.assertIsNone(bridge._browser_not_at_point(1, 2))
             self.assertIsNone(bridge._browser_not_at_point(1, 2, focused=True))
             self.assertIsNone(bridge._browser_not_at_point(1, 2, focused=False, wait=1.0))
         mac.assert_not_called()
         windows.assert_not_called()
+        linux.assert_not_called()
 
     def test_window_at_is_the_front_visible_window_containing_the_point(self):
         windows = [
@@ -940,6 +949,302 @@ class WindowsBrowserAtPointTests(unittest.TestCase):
         user32.SetCursorPos.assert_not_called()
 
 
+class FakeX11:
+    """A stand-in for bridge._X11Display. windows: id -> {"parent": id, "rect": (left, top, width,
+    height), "hidden": not shown at the point, and its properties by name}; at: the root's child
+    at the point (0: the bare desktop), or a list of them to answer one look each; root: the root
+    window's properties, a list of values to answer one read each."""
+    root = 1
+
+    def __init__(self, windows, at=0, **root):
+        self.windows, self.at, self.root_properties, self.points = windows, at, root, []
+
+    def __call__(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def property(self, window, name):
+        if window != self.root:
+            return self.windows[window].get(name)
+        values = self.root_properties.get(name)
+        return values.pop(0) if isinstance(values, list) and len(values) > 1 else values and values[0]
+
+    def rect(self, window):
+        return self.windows[window].get("rect")
+
+    def child_at(self, window, x, y):
+        if window == self.root:
+            self.points.append((x, y))
+            return self.at.pop(0) if isinstance(self.at, list) else self.at
+        return next((child for child, facts in self.windows.items()
+                     if facts.get("parent") == window and not facts.get("hidden")), 0)
+
+
+def x11_browser(rect, frame=None, pid=3343, names=("Navigator", "firefox"), **more):
+    """A browser's own window as a window manager keeps it."""
+    facts = {"rect": rect, "WM_STATE": [1, 0], "_NET_WM_PID": [pid], "WM_CLASS": list(names), **more}
+    return {**facts, "_NET_FRAME_EXTENTS": list(frame)} if frame else facts
+
+
+# The windows of a Firefox as measured under Xvfb (#731): the root's child at a point in the page
+# first, and the bounds the extension reported for the window (browser.windows.get).
+X11_SESSIONS = {
+    # openbox draws a frame around the window and reports its sides (left, right, top, bottom).
+    "openbox": ({2097525: {"rect": (319, 41, 1282, 997)}, 2097526: {"parent": 2097525, "rect": (320, 61, 1280, 972)},
+                 4194308: x11_browser((320, 61, 1280, 972), (1, 1, 20, 5), parent=2097526)}, (319, 41, 1282, 997)),
+    "xfwm4": ({2103582: {"rect": (0, 0, 1290, 1006)},
+               4194307: x11_browser((5, 29, 1280, 972), (5, 5, 29, 5), parent=2103582)}, (0, 0, 1290, 1006)),
+    # mutter's frame window is larger than the frame it draws (invisible resize borders).
+    "mutter, its title bar": ({6291460: {"rect": (-14, -12, 1308, 1038)},
+                               8388972: x11_browser((0, 37, 1280, 972), (0, 0, 37, 0), parent=6291460)},
+                              (0, 0, 1280, 1009)),
+    # Firefox's own title bar: no frame, and the window includes its shadow, as Firefox's bounds do.
+    "mutter, Firefox's title bar": ({8388630: x11_browser((293, 12, 1332, 1024),
+                                                          _GTK_FRAME_EXTENTS=[26, 26, 23, 29])},
+                                    (293, 12, 1332, 1024)),
+    "maximized": ({2103582: {"rect": (0, 0, 1920, 1080)},
+                   4194307: x11_browser((0, 24, 1920, 1056), (0, 0, 24, 0), parent=2103582)}, (0, 0, 1920, 1080)),
+    # Without a window manager nothing marks or frames the window.
+    "no window manager": ({4194308: {"rect": (0, 0, 1280, 972), "_NET_WM_PID": [3343],
+                                     "WM_CLASS": ["Navigator", "firefox"]}}, (0, 0, 1280, 972)),
+}
+# A window of another app over the whole screen (Tk sets no _NET_WM_PID), and mutter's own
+# window over the desktop, which a headless browser's click point lands on.
+X11_COVER = {2098171: {"rect": (0, 0, 1922, 1105)},
+             6291461: {"parent": 2098171, "rect": (1, 20, 1920, 1080), "WM_STATE": [1, 0], "WM_CLASS": ["tk", "Tk"],
+                       "_NET_FRAME_EXTENTS": [1, 1, 20, 5]}}
+X11_GUARD = {4194311: {"rect": (0, 0, 1920, 1080)}}
+
+
+class LinuxBrowserAtPointTests(unittest.TestCase):
+    """#731: on Linux the window at the point is the one X11 shows there, owned by the browser
+    and with the tab's window bounds."""
+
+    def setUp(self):
+        for target in (patch.object(bridge.sys, "platform", "linux"), patch.object(bridge.time, "sleep"),
+                       patch.dict(os.environ, {"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}),
+                       patch.object(bridge.shutil, "which", return_value="/usr/bin/xdotool"),
+                       patch.object(bridge, "_linux_process_name", return_value="firefox")):
+            target.start()
+            self.addCleanup(target.stop)
+        os.environ.pop("KITSUNE_BROWSER_PROCESS", None)
+
+    def desktop(self, windows, at=None, **root):
+        display = FakeX11(windows, next(iter(windows)) if at is None else at, **root)
+        target = patch.object(bridge, "_X11Display", display)
+        target.start()
+        self.addCleanup(target.stop)
+        return display
+
+    def test_the_tabs_window_at_the_point_allows_the_click(self):
+        for session, (windows, tab_window) in X11_SESSIONS.items():
+            with self.subTest(session=session):
+                display = self.desktop(windows)
+                self.assertEqual(bridge._linux_window_at(459.6, 200.4), (3343, "firefox", tab_window))
+                self.assertEqual(display.points, [(459.6, 200.4)])
+                self.assertIsNone(bridge._browser_not_at_point(459, 200, focused=True, target_window=tab_window))
+                self.assertIsNone(bridge._browser_not_at_point(459, 200))
+
+    def test_another_apps_window_or_the_desktop_refuses(self):
+        tab_window = X11_SESSIONS["openbox"][1]
+        # The bare desktop is the root window itself: a headless browser's click point, or a covered one.
+        for windows, at, app in ((X11_COVER, None, "Tk"), (X11_GUARD, None, None), ({}, 0, None)):
+            with self.subTest(app=app, at=at):
+                self.desktop(windows, at)
+                refused = bridge._browser_not_at_point(460, 226, target_window=tab_window)
+            self.assertEqual((refused["code"], refused["retryable"]), ("browser_not_at_point", True))
+            self.assertEqual(refused["state"], {"screenX": 460, "screenY": 226, "reason": "other_window", "app": app})
+
+    def test_a_window_the_frame_does_not_show_is_not_the_window_at_the_point(self):
+        # A tabbed frame holds several apps' windows and shows one: the browser's hidden one is
+        # not what a click there would reach.
+        frame, tab_window = {50: {"rect": (0, 0, 1290, 1006)}}, (0, 0, 1290, 1006)
+        browser = x11_browser((5, 29, 1280, 972), (5, 5, 29, 5), parent=50)
+        terminal = x11_browser((5, 29, 1280, 972), (5, 5, 29, 5), parent=50, pid=77, names=("xterm", "XTerm"))
+        with patch.object(bridge, "_linux_process_name", side_effect={3343: "firefox", 77: "xterm"}.get):
+            self.desktop({**frame, 51: {**browser, "hidden": True}, 52: terminal})
+            refused = bridge._browser_not_at_point(145, 194, target_window=tab_window)
+            self.assertEqual((refused["state"]["reason"], refused["state"]["app"]), ("other_window", "XTerm"))
+            self.desktop({**frame, 51: browser, 52: {**terminal, "hidden": True}})
+            self.assertIsNone(bridge._browser_not_at_point(145, 194, target_window=tab_window))
+
+    def test_another_browser_window_refuses(self):
+        windows, _ = X11_SESSIONS["xfwm4"]
+        self.desktop(windows)
+        refused = bridge._browser_not_at_point(145, 194, target_window=(700, 0, 1220, 1006))
+        self.assertEqual(refused["state"], {
+            "screenX": 145, "screenY": 194, "reason": "other_browser_window", "app": "firefox",
+            "window": [0, 0, 1290, 1006], "targetWindow": [700, 0, 1220, 1006]})
+
+    def test_a_browser_is_known_by_its_window_class_or_its_process(self):
+        windows = {7: x11_browser((0, 0, 1280, 972), names=("Navigator", "Navigator"))}
+        self.desktop(windows)
+        # The class names no browser; the process (/proc/<pid>/comm) does.
+        self.assertIsNone(bridge._browser_not_at_point(1, 2))
+        bridge._linux_process_name.assert_called_once_with(3343)
+        with patch.object(bridge, "_linux_process_name", return_value="bwrap"):
+            self.assertEqual(bridge._browser_not_at_point(1, 2)["state"]["app"], "Navigator")
+            # A sandboxed browser's pid is the one inside its sandbox: the class is all there is.
+            windows[7]["WM_CLASS"] = ["Navigator", "firefox"]
+            self.assertIsNone(bridge._browser_not_at_point(1, 2))
+            windows[7]["WM_CLASS"] = ["Navigator", "firefox-esr"]
+            self.assertIsNone(bridge._browser_not_at_point(1, 2))
+            self.assertEqual(bridge._browser_not_at_point(1, 2, process="zen")["state"]["reason"], "other_window")
+            os.environ["KITSUNE_BROWSER_PROCESS"] = "Floorp"
+            self.assertEqual(bridge._browser_not_at_point(1, 2)["state"]["app"], "firefox-esr")
+            windows[7]["WM_CLASS"] = ["Navigator", "floorp"]
+            self.assertIsNone(bridge._browser_not_at_point(1, 2))
+
+    def test_a_failed_focus_refuses_before_the_window_is_read(self):
+        windows, tab_window = X11_SESSIONS["openbox"]
+        display = self.desktop(windows)
+        refused = bridge._browser_not_at_point(460, 226, focused=False, wait=1.0, target_window=tab_window)
+        self.assertEqual((refused["code"], refused["state"]["reason"]), ("browser_not_at_point", "not_frontmost"))
+        self.assertEqual(display.points, [])
+
+    def test_an_x_server_that_cannot_be_asked_refuses(self):
+        with patch.object(bridge, "_X11Display", side_effect=OSError("the X display could not be opened")):
+            refused = bridge._browser_not_at_point(460, 226, focused=True)
+        self.assertEqual(refused["state"], {"screenX": 460, "screenY": 226, "reason": "unknown",
+                                            "detail": "the X display could not be opened"})
+        self.assertIn("X11", refused["hint"])
+
+    def test_rechecks_while_the_browser_comes_to_the_front(self):
+        windows, tab_window = X11_SESSIONS["openbox"]
+        self.desktop({**X11_COVER, **windows}, [2098171, 2097525])
+        with patch.object(bridge.time, "monotonic", side_effect=[0, 0.1]):
+            self.assertIsNone(bridge._browser_not_at_point(460, 226, focused=True, wait=1.0, target_window=tab_window))
+
+    def test_a_session_that_cannot_click_answers_with_what_is_missing(self):
+        point = {"screenX": 460, "screenY": 226, "viewportX": 140, "viewportY": 80, "title": "Docs"}
+        token = bridge._user_tabs_writable.set(True)
+        self.addCleanup(bridge._user_tabs_writable.reset, token)
+        for environment, xdotool, message in (({"XDG_SESSION_TYPE": "wayland"}, "/usr/bin/xdotool", "Wayland"),
+                                              ({"DISPLAY": ""}, "/usr/bin/xdotool", "Wayland"),
+                                              ({}, None, "sudo apt install xdotool")):
+            for focus in (False, True):
+                with self.subTest(environment=environment, xdotool=xdotool, focus=focus), \
+                     patch.dict(os.environ, environment), patch.object(bridge.shutil, "which", return_value=xdotool), \
+                     patch.object(bridge, "_X11Display") as display, patch.object(bridge.subprocess, "run") as run, \
+                     patch.object(bridge, "send_to_extension", new_callable=AsyncMock, return_value=point):
+                    result = asyncio.run(bridge.trusted_click({"x": 140, "y": 80, "focus": focus}))
+                self.assertIn(message, result["error"])
+                self.assertNotIn("code", result)
+                display.assert_not_called()
+                run.assert_not_called()
+
+    def test_a_headless_or_covered_browser_takes_no_os_click(self):
+        # A headless browser has no window: focus finds none, and the desktop is at the point.
+        point = {"screenX": 140, "screenY": 166, "viewportX": 140, "viewportY": 80, "title": "Docs",
+                 "window": {"left": 0, "top": 0, "width": 1366, "height": 768}}
+        token = bridge._user_tabs_writable.set(True)
+        self.addCleanup(bridge._user_tabs_writable.reset, token)
+        for windows, at in ((X11_GUARD, None), ({}, 0), (X11_COVER, None)):
+            for focus, reason in ((True, "not_frontmost"), (False, "other_window")):
+                self.desktop(windows, at, _NET_CLIENT_LIST=[[w for w in windows if "WM_STATE" in windows[w]]])
+                with self.subTest(windows=windows, focus=focus), patch.object(bridge.subprocess, "run") as run, \
+                     patch.object(bridge, "send_to_extension", new_callable=AsyncMock, return_value=point):
+                    result = asyncio.run(bridge.trusted_click({"x": 140, "y": 80, "focus": focus}))
+                self.assertNotIn("ok", result)
+                self.assertEqual((result["code"], result["state"]["reason"]), ("browser_not_at_point", reason))
+                run.assert_not_called()
+
+    def test_a_click_with_focus_reports_the_focus_that_succeeded(self):
+        windows, tab_window = X11_SESSIONS["mutter, its title bar"]
+        point = {"screenX": 140, "screenY": 202, "viewportX": 140, "viewportY": 80, "title": "Docs",
+                 "window": dict(zip(("left", "top", "width", "height"), tab_window))}
+        token = bridge._user_tabs_writable.set(True)
+        self.addCleanup(bridge._user_tabs_writable.reset, token)
+        self.desktop(windows, _NET_CLIENT_LIST=[[8388972]], _NET_ACTIVE_WINDOW=[[8388972]])
+        with patch.object(bridge.subprocess, "run", return_value=completed()) as run, \
+             patch.object(bridge, "send_to_extension", new_callable=AsyncMock, return_value=point):
+            result = asyncio.run(bridge.trusted_click({"x": 140, "y": 80, "focus": True}))
+        self.assertEqual((result.get("ok"), result["focused"], result["clickBackend"]), (True, True, "xdotool"))
+        self.assertEqual([command.args[0][1] for command in run.call_args_list], ["windowactivate", "mousemove"])
+
+
+class LinuxFocusTests(unittest.TestCase):
+    """#731: focus=True on Linux activates the tab's window and counts only one that became active."""
+
+    NAMES = ["zen", "firefox", "librewolf"]
+    TAB_WINDOW = (700, 0, 1220, 1006)
+
+    def setUp(self):
+        for target in (patch.object(bridge.sys, "platform", "linux"), patch.object(bridge.time, "sleep"),
+                       patch.dict(os.environ, {"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}),
+                       patch.object(bridge.shutil, "which", return_value="/usr/bin/xdotool"),
+                       patch.object(bridge, "_linux_process_name", return_value="firefox")):
+            target.start()
+            self.addCleanup(target.stop)
+        run = patch.object(bridge.subprocess, "run", return_value=completed())
+        self.run = run.start()
+        self.addCleanup(run.stop)
+
+    def desktop(self, active, clients=(11, 12, 13)):
+        # Two windows of the browser and one of another app, none in a frame.
+        windows = {11: x11_browser((0, 0, 700, 1006)), 12: x11_browser(self.TAB_WINDOW),
+                   13: {"rect": (0, 0, 1920, 1080), "WM_STATE": [1, 0], "WM_CLASS": ["tk", "Tk"]}}
+        display = FakeX11(windows, _NET_CLIENT_LIST=[list(clients)] if clients is not None else None,
+                          _NET_ACTIVE_WINDOW=active)
+        target = patch.object(bridge, "_X11Display", display)
+        target.start()
+        self.addCleanup(target.stop)
+
+    def test_activates_the_tabs_window_and_waits_for_it_to_be_active(self):
+        self.desktop([[13], [13], [12]])
+        with patch.object(bridge.time, "monotonic", side_effect=[0, 0.05, 0.1]):
+            self.assertTrue(bridge._focus_linux_window(self.NAMES, self.TAB_WINDOW))
+        self.run.assert_called_once_with(["/usr/bin/xdotool", "windowactivate", "12"], capture_output=True,
+                                         timeout=5, check=True)
+
+    def test_without_the_tabs_bounds_it_activates_the_first_browser_window(self):
+        self.desktop([[11]])
+        self.assertTrue(bridge._focus_linux_window(self.NAMES))
+        self.assertEqual(self.run.call_args.args[0], ["/usr/bin/xdotool", "windowactivate", "11"])
+
+    def test_a_window_that_did_not_become_active_is_not_focused(self):
+        # Another workspace's window that the window manager only marks as demanding attention.
+        self.desktop([[13]])
+        with patch.object(bridge.time, "monotonic", side_effect=[0, 0.5, 1.0]):
+            self.assertFalse(bridge._focus_linux_window(self.NAMES, self.TAB_WINDOW))
+
+    def test_no_window_to_activate_is_not_focused(self):
+        for clients, target, names in (
+            ((13,), self.TAB_WINDOW, self.NAMES),            # a headless browser has no window
+            ((11, 13), self.TAB_WINDOW, self.NAMES),         # the tab's window is not among the browser's
+            ((11, 12, 13), self.TAB_WINDOW, ["librewolf"]),  # another browser's windows
+            (None, self.TAB_WINDOW, self.NAMES),             # no window manager lists the windows
+        ):
+            with self.subTest(clients=clients, names=names):
+                self.desktop([[12]], clients)
+                self.assertFalse(bridge._focus_linux_window(names, target))
+        self.run.assert_not_called()
+
+    def test_failures_are_not_focused(self):
+        self.desktop([[12]])
+        for failure in (subprocess.CalledProcessError(1, "xdotool"), subprocess.TimeoutExpired("xdotool", 5),
+                        OSError("no xdotool")):
+            with self.subTest(failure=failure):
+                self.run.side_effect = failure
+                self.assertFalse(bridge._focus_linux_window(self.NAMES, self.TAB_WINDOW))
+        self.run.reset_mock(side_effect=True)
+        with patch.object(bridge, "_X11Display", side_effect=OSError("libX11.so.6: cannot open shared object file")):
+            self.assertFalse(bridge._focus_linux_window(self.NAMES, self.TAB_WINDOW))
+        # A session the click cannot be sent in is not asked at all.
+        for environment, xdotool in (({"XDG_SESSION_TYPE": "wayland"}, "/usr/bin/xdotool"), ({}, None)):
+            with self.subTest(environment=environment, xdotool=xdotool), patch.dict(os.environ, environment), \
+                 patch.object(bridge.shutil, "which", return_value=xdotool), \
+                 patch.object(bridge, "_X11Display") as display:
+                self.assertFalse(bridge._focus_linux_window(self.NAMES, self.TAB_WINDOW))
+                display.assert_not_called()
+        self.run.assert_not_called()
+
+
 class TrustedClickTests(unittest.TestCase):
     def setUp(self):
         # Exercise backend mechanics in writable compatibility too; raw screen is still refused.
@@ -980,14 +1285,16 @@ class TrustedClickTests(unittest.TestCase):
         self.activity.assert_not_called()
 
     def test_viewport_click_focuses_page_title_and_process(self):
-        point = {"screenX": 110, "screenY": 220, "viewportX": 10, "viewportY": 20, "title": "Docs"}
+        point = {"screenX": 110, "screenY": 220, "viewportX": 10, "viewportY": 20, "title": "Docs",
+                 "window": {"left": 0, "top": 0, "width": 1920, "height": 1080}}
         with patch.object(bridge, "send_to_extension", new_callable=AsyncMock, return_value=point), \
              patch.object(bridge, "_focus_browser_window", return_value=False) as focus, \
              patch.object(bridge, "_native_click_screen",
                           return_value={"ok": True, "backend": "cliclick"}) as click:
             result = asyncio.run(bridge.trusted_click(
                 {"selector": "#go", "focus": True, "process": "firefox"}))
-        focus.assert_called_once_with("Docs", "firefox")
+        # The tab's window, which Linux looks the browser's window up by (#731).
+        focus.assert_called_once_with("Docs", "firefox", (0, 0, 1920, 1080))
         click.assert_called_once_with(110, 220, True, "left", 1, (), 0.0)
         self.assertEqual(result["clickBackend"], "cliclick")
 
@@ -1230,13 +1537,14 @@ class TrustedClickTests(unittest.TestCase):
         with patch.object(bridge.sys, "platform", "linux"), \
              patch.dict(os.environ, {"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}), \
              patch.object(bridge.shutil, "which", return_value="/usr/bin/xdotool"), \
+             patch.object(bridge, "_focus_linux_window", return_value=True), \
              patch.object(bridge.subprocess, "run",
                           return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             result = asyncio.run(bridge.trusted_click(
                 {"coords": {"x": 5, "y": 6}, "coordinateSpace": "viewport", "focus": True}))
         run.assert_called_once()
         self.assertEqual((result["focused"], result["clickBackend"], result["pointerRestored"]),
-                         (False, "xdotool", True))
+                         (True, "xdotool", True))
 
     def test_click_errors_are_returned(self):
         error = {"error": "trustedClick needs macOS Accessibility permission: ..."}
