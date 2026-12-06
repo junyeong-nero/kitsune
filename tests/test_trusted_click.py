@@ -951,8 +951,9 @@ class WindowsBrowserAtPointTests(unittest.TestCase):
 
 class FakeX11:
     """A stand-in for bridge._X11Display. windows: id -> {"parent": id, "rect": (left, top, width,
-    height), and its properties by name}; at: the root's child at the point (0: the bare desktop);
-    root: the root window's properties, a list of values to answer one read each."""
+    height), "hidden": not shown at the point, and its properties by name}; at: the root's child
+    at the point (0: the bare desktop), or a list of them to answer one look each; root: the root
+    window's properties, a list of values to answer one read each."""
     root = 1
 
     def __init__(self, windows, at=0, **root):
@@ -973,16 +974,15 @@ class FakeX11:
         values = self.root_properties.get(name)
         return values.pop(0) if isinstance(values, list) and len(values) > 1 else values and values[0]
 
-    def parent_and_children(self, window):
-        return (self.windows.get(window, {}).get("parent", 0),
-                [child for child, facts in self.windows.items() if facts.get("parent") == window])
-
     def rect(self, window):
         return self.windows[window].get("rect")
 
-    def top_at(self, x, y):
-        self.points.append((x, y))
-        return self.at
+    def child_at(self, window, x, y):
+        if window == self.root:
+            self.points.append((x, y))
+            return self.at.pop(0) if isinstance(self.at, list) else self.at
+        return next((child for child, facts in self.windows.items()
+                     if facts.get("parent") == window and not facts.get("hidden")), 0)
 
 
 def x11_browser(rect, frame=None, pid=3343, names=("Navigator", "firefox"), **more):
@@ -1060,6 +1060,19 @@ class LinuxBrowserAtPointTests(unittest.TestCase):
             self.assertEqual((refused["code"], refused["retryable"]), ("browser_not_at_point", True))
             self.assertEqual(refused["state"], {"screenX": 460, "screenY": 226, "reason": "other_window", "app": app})
 
+    def test_a_window_the_frame_does_not_show_is_not_the_window_at_the_point(self):
+        # A tabbed frame holds several apps' windows and shows one: the browser's hidden one is
+        # not what a click there would reach.
+        frame, tab_window = {50: {"rect": (0, 0, 1290, 1006)}}, (0, 0, 1290, 1006)
+        browser = x11_browser((5, 29, 1280, 972), (5, 5, 29, 5), parent=50)
+        terminal = x11_browser((5, 29, 1280, 972), (5, 5, 29, 5), parent=50, pid=77, names=("xterm", "XTerm"))
+        with patch.object(bridge, "_linux_process_name", side_effect={3343: "firefox", 77: "xterm"}.get):
+            self.desktop({**frame, 51: {**browser, "hidden": True}, 52: terminal})
+            refused = bridge._browser_not_at_point(145, 194, target_window=tab_window)
+            self.assertEqual((refused["state"]["reason"], refused["state"]["app"]), ("other_window", "XTerm"))
+            self.desktop({**frame, 51: browser, 52: {**terminal, "hidden": True}})
+            self.assertIsNone(bridge._browser_not_at_point(145, 194, target_window=tab_window))
+
     def test_another_browser_window_refuses(self):
         windows, _ = X11_SESSIONS["xfwm4"]
         self.desktop(windows)
@@ -1103,9 +1116,8 @@ class LinuxBrowserAtPointTests(unittest.TestCase):
 
     def test_rechecks_while_the_browser_comes_to_the_front(self):
         windows, tab_window = X11_SESSIONS["openbox"]
-        display = self.desktop({**X11_COVER, **windows})
-        with patch.object(display, "top_at", side_effect=[2098171, 2097525]), \
-             patch.object(bridge.time, "monotonic", side_effect=[0, 0.1]):
+        self.desktop({**X11_COVER, **windows}, [2098171, 2097525])
+        with patch.object(bridge.time, "monotonic", side_effect=[0, 0.1]):
             self.assertIsNone(bridge._browser_not_at_point(460, 226, focused=True, wait=1.0, target_window=tab_window))
 
     def test_a_session_that_cannot_click_answers_with_what_is_missing(self):

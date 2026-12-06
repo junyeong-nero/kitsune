@@ -3352,9 +3352,10 @@ with alpha 0 and the pointer's own window are skipped, and no Screen Recording
 permission is needed). On Windows it checks the top-level window there (`WindowFromPoint`,
 then `GetAncestor` and `GetWindowThreadProcessId` for its process, whose name is compared
 without `.exe`). On Linux it asks the X server for the window at the point
-(`XTranslateCoordinates` on the root window, which does not move the pointer), then for the
-application's window in it (the one with `WM_STATE`; a window manager may hold it in a
-frame) and that window's process and class name, as `focus=True` does: a browser in a
+(`XTranslateCoordinates` on the root window, which does not move the pointer), then in the
+same way for the application's window shown there inside it (the first with `WM_STATE`; a
+window manager may hold it in a frame, and a tabbed frame shows one of several) and that
+window's process and class name, as `focus=True` does: a browser in a
 sandbox (Flatpak) can report its pid inside the sandbox, so the class name counts too
 (#731). Unless that
 window belongs to the browser process (`KITSUNE_BROWSER_PROCESS`, or `process`), it

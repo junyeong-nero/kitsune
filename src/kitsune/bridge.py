@@ -496,7 +496,7 @@ def _windows_window_at(x, y):
 # the bridge asks the X server itself, through libX11. Reading a window does not move the pointer.
 
 _x11_library = _x11_error_handler = None
-# How far below the root's child at a point its client window may be (openbox: two windows down).
+# How many windows down from the root an application's window is looked for (openbox: three).
 X11_CLIENT_DEPTH = 4
 
 
@@ -515,8 +515,6 @@ def _x11():
             "XInternAtom": (c_ulong, [c_void_p, c_char_p, c_int]),
             "XTranslateCoordinates": (c_int, [c_void_p, c_ulong, c_ulong, c_int, c_int, POINTER(c_int),
                                               POINTER(c_int), POINTER(c_ulong)]),
-            "XQueryTree": (c_int, [c_void_p, c_ulong, POINTER(c_ulong), POINTER(c_ulong),
-                                   POINTER(POINTER(c_ulong)), POINTER(c_uint)]),
             "XGetWindowProperty": (c_int, [c_void_p, c_ulong, c_ulong, c_long, c_long, c_int, c_ulong,
                                            POINTER(c_ulong), POINTER(c_int), POINTER(c_ulong), POINTER(c_ulong),
                                            POINTER(c_void_p)]),
@@ -572,18 +570,6 @@ class _X11Display:
         finally:
             self.lib.XFree(data)
 
-    def parent_and_children(self, window):
-        root, parent, count = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
-        children = ctypes.POINTER(ctypes.c_ulong)()
-        if not self.lib.XQueryTree(self.display, window, ctypes.byref(root), ctypes.byref(parent),
-                                   ctypes.byref(children), ctypes.byref(count)):
-            return 0, []
-        try:
-            return parent.value, list(children[:count.value])
-        finally:
-            if children:
-                self.lib.XFree(children)
-
     def rect(self, window):
         """(left, top, width, height) of a window on the screen, with its border, or None."""
         root, x, y, child = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
@@ -597,23 +583,29 @@ class _X11Display:
             return None
         return x.value, y.value, width.value + 2 * border.value, height.value + 2 * border.value
 
-    def top_at(self, x, y):
-        """The root's child that the screen shows at desktop point (x, y); 0 for the bare root."""
+    def child_at(self, window, x, y):
+        """The child of `window` that the screen shows at desktop point (x, y): its front mapped
+        child there, or 0 when the point shows the window itself."""
         left, top, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
-        self.lib.XTranslateCoordinates(self.display, self.root, self.root, int(round(x)), int(round(y)),
+        self.lib.XTranslateCoordinates(self.display, self.root, window, int(round(x)), int(round(y)),
                                        ctypes.byref(left), ctypes.byref(top), ctypes.byref(child))
         return child.value
 
 
-def _x11_client(display, top):
-    """The window an application made, in the root's child `top` or below it. A window manager
-    marks it with WM_STATE and may hold it in a frame; without one, top is that window."""
-    windows = [top]
+def _x11_client_at(display, x, y):
+    """The application's window that the screen shows at desktop point (x, y), or 0 for the bare
+    desktop. A window manager marks an application's window with WM_STATE and may hold it in a
+    frame, so this goes from the root down through the windows shown at the point to the first
+    with WM_STATE. A window in the frame that is not shown there, such as another tab of a
+    tabbed frame, is never it. Without WM_STATE on the way (no window manager, or a window of
+    the window manager itself) it is the root's child at the point."""
+    top = window = display.child_at(display.root, x, y)
     for _ in range(X11_CLIENT_DEPTH):
-        for window in windows:
-            if display.property(window, "WM_STATE") is not None:
-                return window
-        windows = [child for window in windows for child in display.parent_and_children(window)[1]]
+        if not window:
+            break
+        if display.property(window, "WM_STATE") is not None:
+            return window
+        window = display.child_at(window, x, y)
     return top
 
 
@@ -645,8 +637,8 @@ def _linux_window_at(x, y):
     no browser. Coordinates are X11 pixels, which are Firefox's only at scale 1: on a HiDPI
     display the bounds differ and the check refuses rather than clicks."""
     with _X11Display() as display:
-        top = display.top_at(x, y)
-        return _x11_window(display, _x11_client(display, top)) if top else (0, "", None)
+        client = _x11_client_at(display, x, y)
+        return _x11_window(display, client) if client else (0, "", None)
 
 
 def _linux_process_name(pid):
