@@ -64,3 +64,47 @@ jobs:
       - run: uv run --frozen python -m unittest discover -s tests -p test_real_browser_trusted_click.py -v
       - run: uv run --frozen python -m unittest discover -s tests -p test_real_browser_trusted_keys.py -v
       - run: uv run --frozen python -m unittest discover -s tests -p test_real_browser_terminal_sign_in.py -k RealBrowserTerminalSignInTrustedTests -v
+
+  trusted-input-linux:
+    # OS clicks into a visible Firefox in an X11 session (Xvfb), and the window check before them
+    # (#731). Each window manager keeps the browser's window differently: openbox and xfwm4 in a
+    # frame, mutter in a frame larger than what it draws or, with Firefox's own title bar, in none.
+    # mutter is an X11 window manager only up to Ubuntu 24.04.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, wm: openbox}
+          - {os: ubuntu-latest, wm: xfwm4}
+          - {os: ubuntu-24.04, wm: mutter}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      KITSUNE_TOKEN: synthetic-ci-token-not-a-real-secret
+      KITSUNE_HOME: ${{ github.workspace }}/.ci-bridge-home
+      KITSUNE_E2E_BROWSER: /usr/bin/firefox
+      KITSUNE_E2E_TRUSTED_INPUT: "1"
+      DISPLAY: ":99"
+      WINDOW_MANAGER: ${{ matrix.wm }}
+      # Firefox draws its own title bar by default only on desktops it knows, such as GNOME.
+      XDG_CURRENT_DESKTOP: ${{ matrix.wm == 'mutter' && 'GNOME' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xdotool dbus-x11 ${{ matrix.wm }}
+      - run: uv run --frozen python -m unittest discover -s tests -p test_trusted_click.py -q
+      - name: test_real_browser_trusted_click.py under ${{ matrix.wm }}
+        run: |
+          Xvfb :99 -screen 0 1920x1080x24 &
+          sleep 2
+          dbus-run-session -- bash -c '
+            case "$WINDOW_MANAGER" in
+              mutter) (mutter --x11 --replace --sm-disable || mutter --replace --sm-disable) & ;;
+              *) "$WINDOW_MANAGER" & ;;
+            esac
+            sleep 4
+            uv run --frozen python -m unittest discover -s tests -p test_real_browser_trusted_click.py -v'

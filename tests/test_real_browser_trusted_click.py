@@ -1,9 +1,10 @@
-"""Real OS clicks into an isolated browser, and the window check before them (issues #322, #336, #720).
+"""Real OS clicks into an isolated browser, and the window check before them (issues #322, #336, #720,
+#731).
 
 Opt-in twice, as tests/test_real_browser_trusted_keys.py is: besides KITSUNE_E2E_BROWSER it runs
-only on macOS and Windows with KITSUNE_E2E_TRUSTED_INPUT=1, because it clicks with the real
-pointer. Run it while nobody uses the machine: a window check that failed to refuse would click
-whatever the desktop shows at that point.
+only with KITSUNE_E2E_TRUSTED_INPUT=1, on macOS, Windows or Linux (an X11 session with a window
+manager and xdotool), because it clicks with the real pointer. Run it while nobody uses the
+machine: a window check that failed to refuse would click whatever the desktop shows at that point.
 
     KITSUNE_E2E_BROWSER=/path/to/firefox KITSUNE_E2E_TRUSTED_INPUT=1 \\
         uv run python -m unittest discover -s tests -p test_real_browser_trusted_click.py -v
@@ -24,7 +25,10 @@ import real_browser_harness as harness
 from test_bridge_security import _request
 
 WINDOWS = sys.platform.startswith("win")
+LINUX = sys.platform.startswith("linux")
 TRUSTED_INPUT = sys.platform == "darwin" or WINDOWS
+# Linux has OS clicks, but no OS keys.
+TRUSTED_CLICK = TRUSTED_INPUT or LINUX
 
 
 def windows_browser_window(pid):
@@ -92,6 +96,12 @@ def front(pid):
     """Bring the browser started as pid to the front, as a user would show it."""
     if WINDOWS:
         windows_front(windows_browser_window(pid))
+    elif LINUX:
+        # Every visible window of the process: the window manager activates the one it manages.
+        found = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(pid)], capture_output=True,
+                               text=True, timeout=10)
+        for window in found.stdout.split():
+            subprocess.run(["xdotool", "windowactivate", window], capture_output=True, timeout=10)
     else:
         script = f'tell application "System Events" to set frontmost of (first process whose unix id is {pid}) to true'
         subprocess.run(["osascript", "-e", script], check=True, capture_output=True, timeout=10)
@@ -129,6 +139,28 @@ def other_window(test, layout):
         time.sleep(0.2)
     time.sleep(1)
     return hwnd
+
+
+# A window of another app over the whole screen, above every other window, on X11: a Tk window
+# of another Python process.
+X11_COVERING = ("import tkinter; root = tkinter.Tk(); root.title('{title}'); "
+                "root.geometry('%dx%d+0+0' % (root.winfo_screenwidth(), root.winfo_screenheight())); "
+                "root.attributes('-topmost', True); root.mainloop()")
+
+
+def x11_covering_window(test):
+    """Open a window of another process over the whole screen for the test, once it is shown."""
+    title = f"kitsune-test-window-{os.getpid()}-{time.monotonic_ns()}"
+    process = subprocess.Popen([sys.executable, "-c", X11_COVERING.format(title=title)])
+    test.addCleanup(process.wait)
+    test.addCleanup(process.kill)
+    deadline = time.monotonic() + 30
+    search = ["xdotool", "search", "--onlyvisible", "--name", title]
+    while not subprocess.run(search, capture_output=True, text=True, timeout=10).stdout.strip():
+        test.assertIsNone(process.poll(), "the other app's window needs tkinter in this Python")
+        test.assertLess(time.monotonic(), deadline, "the other app's window did not open")
+        time.sleep(0.2)
+    time.sleep(1)
 
 
 # Maximizes or restores the browser window; answers its windowState (1 maximized, 3 normal).
@@ -178,8 +210,8 @@ class _TrustedClickCase(harness.RealBrowserTestCase):
         self.assertEqual(self.clicks(tab), [], "a refused click reached the page")
 
 
-@unittest.skipUnless(TRUSTED_INPUT and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
-                     "clicks with the real pointer: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS or Windows")
+@unittest.skipUnless(TRUSTED_CLICK and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
+                     "clicks with the real pointer: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS, Windows or Linux")
 class RealBrowserTrustedClickTests(_TrustedClickCase):
     HEADED = True
 
@@ -212,7 +244,8 @@ class RealBrowserTrustedClickTests(_TrustedClickCase):
 
     def test_clicks_in_a_maximized_window(self):
         # The bounds the extension reports and the window at the point must agree there too: a
-        # maximized Windows window reaches past the screen's edges by its invisible borders.
+        # maximized Windows window reaches past the screen's edges by its invisible borders, and
+        # an X11 window manager's frame changes with the window's state.
         tab = self.shown_tab()
         self.addCleanup(self.parent, MAXIMIZE % "restore")
         self.assertEqual(self.parent(MAXIMIZE % "maximize"), 1, "the window is maximized")
@@ -221,10 +254,13 @@ class RealBrowserTrustedClickTests(_TrustedClickCase):
         self.assertTrue(result.get("ok"), result)
         self.assertEqual(self.clicks(tab), [True])
 
-    @unittest.skipUnless(WINDOWS, "covers the screen with a Windows Forms window")
+    @unittest.skipUnless(WINDOWS or LINUX, "covers the screen with a Windows Forms or a Tk window")
     def test_refuses_under_another_apps_window(self):
         tab = self.shown_tab()
-        other_window(self, COVERING)
+        if WINDOWS:
+            other_window(self, COVERING)
+        else:
+            x11_covering_window(self)
         for focus in (False, True):
             with self.subTest(focus=focus):
                 result = self.click(tab, focus=focus)
@@ -232,11 +268,11 @@ class RealBrowserTrustedClickTests(_TrustedClickCase):
                 self.assertIn(result["state"]["reason"], ("other_window", "not_frontmost"), result)
 
 
-@unittest.skipUnless(TRUSTED_INPUT and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
-                     "clicks with the real pointer: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS or Windows")
+@unittest.skipUnless(TRUSTED_CLICK and os.environ.get("KITSUNE_E2E_TRUSTED_INPUT") == "1",
+                     "clicks with the real pointer: set KITSUNE_E2E_TRUSTED_INPUT=1 on macOS, Windows or Linux")
 class RealBrowserHeadlessTrustedClickTests(_TrustedClickCase):
     def test_a_headless_browser_has_no_window_to_click(self):
-        # #720: the click went to whatever the desktop showed at that point, and answered ok.
+        # #720, #731: the click went to whatever the desktop showed at that point, and answered ok.
         tab = self.open_tab(self.site.origin + "/")
         for focus in (False, True):
             with self.subTest(focus=focus):
