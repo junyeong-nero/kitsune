@@ -87,6 +87,9 @@ hint with `reason: "sign_in"`. Two ways through:
   `KITSUNE_BROWSER_WINDOW_TITLE` if yours differs. The browser's window must be at the click
   point (`browser_not_at_point` otherwise); set `KITSUNE_BROWSER_PROCESS` if its process is not
   `firefox`, `zen` or `librewolf`.
-- **Linux**: `xdotool` in an X11 session (not Wayland). HiDPI scaling is not compensated.
+- **Linux**: `xdotool` in an X11 session (not Wayland). The browser's window must be at the click
+  point (`browser_not_at_point` otherwise); set `KITSUNE_BROWSER_PROCESS` if `state.app` names your
+  browser and it is not `firefox`, `zen`, `librewolf` or `firefox-esr`. `focus=True` needs a window
+  manager. HiDPI scaling is not compensated, so clicks there are refused.
 
 A target covered by another element returns `target_not_at_point` without clicking.

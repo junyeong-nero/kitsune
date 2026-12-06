@@ -95,7 +95,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --frozen
-      - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xdotool dbus-x11 ${{ matrix.wm }}
+      # python3-tk: the test's window of another app, where uv runs the system's Python (24.04).
+      - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xdotool dbus-x11 python3-tk ${{ matrix.wm }}
       - run: uv run --frozen python -m unittest discover -s tests -p test_trusted_click.py -q
       - name: test_real_browser_trusted_click.py under ${{ matrix.wm }}
         run: |

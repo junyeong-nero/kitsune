@@ -623,7 +623,7 @@ only `error`. MCP tools return these failures with `isError: true` (see
 | `wrong_element_type` | `browser_check` (`/api/check`) targets an element that is neither a native checkbox or radio nor has role `checkbox`, `switch` or `radio`. `state.tag` and, when it has one, `state.role` say what the element is. Nothing was dispatched; click it instead | false |
 | `ambiguous_target` | The command names no single target, so nothing was dispatched: a write action's selector matches several actionable elements (`state.selector`, `state.matches`; see [Strict selectors](#strict-selectors)), a `browser_form_fill` label or placeholder key matches several actionable fields (`state.field`, `state.matches`), or `browser_submit_form` without a target found several forms and no filled field naming one (`state.forms`). `state.candidates` lists up to 5 of them with a `ref` to target one | false |
 | `target_not_at_point` | `browser_trusted_click` found another element (`state.hit`, `null` for none) at its target's center (`state.viewportX`, `state.viewportY`), such as an overlay; no OS click was made. `browser_trusted_drag` checks both ends the same way, and a destination out of view has nothing at its point; nothing was dragged | true |
-| `browser_not_at_point` | On macOS and Windows, a viewport `browser_trusted_click` would land outside the browser: another app's window (`state.app`, `null` for the desktop) is at the desktop point (`state.screenX`, `state.screenY`; `state.reason: "other_window"`), another window or panel of the browser is there instead of the tab's window (`"other_browser_window"`, `state.window`, `state.targetWindow`), or the window at the point could not be read (`"unknown"`, `state.detail`). Also when `focus=True` could not bring the browser to the front (`"not_frontmost"`) on Windows, and on macOS without Quartz. Typically the browser is in full screen on another Space, or headless; no OS click was made. `browser_trusted_drag` checks both of its points the same way and drags nothing | true |
+| `browser_not_at_point` | On macOS, Windows and Linux (X11), a viewport `browser_trusted_click` would land outside the browser: another app's window (`state.app`, `null` for the desktop) is at the desktop point (`state.screenX`, `state.screenY`; `state.reason: "other_window"`), another window or panel of the browser is there instead of the tab's window (`"other_browser_window"`, `state.window`, `state.targetWindow`), or the window at the point could not be read (`"unknown"`, `state.detail`). Also when `focus=True` could not bring the browser to the front (`"not_frontmost"`) on Windows and Linux, and on macOS without Quartz. Typically the browser is in full screen on another Space, or headless; no OS click was made. `browser_trusted_drag` checks both of its points the same way and drags nothing | true |
 | `keyboard_focus_lost` | `browser_trusted_type` or `browser_trusted_press_key` stopped before a key: another app came to the front (`state.reason: "not_frontmost"`; on Windows also another window of the browser) or the target lost the page's focus (`"target_not_focused"`); `state.keysSent` keys were sent. No key reached anything but the target | true |
 | `tab_not_shown` | A trusted click, type, key press or drag found its tab with no size on screen, even after showing it and waiting up to 1 s: the window shows no page, as during Zen's first-run welcome screen (#360). `state` adds `width` and `height`. No OS input was sent and the user's tab is shown again; ask the user to finish or close what hides the page | true |
 | `drag_interrupted` | `browser_trusted_drag` failed after it began posting OS events; the error names the cause. The button was released where the drag stopped and the pointer moved back, but the page may have seen part of the drag or a drop there | false |
@@ -3305,7 +3305,7 @@ once more so no key stays pressed.
 |---|---|---|
 | Windows | `user32` `SetCursorPos` + `mouse_event` | `GetCursorPos` before the click, `SetCursorPos` 100 ms after it |
 | macOS | Quartz `CGEventCreateMouseEvent` when pyobjc is importable (`uvx --from 'kitsune-browser-mcp[macos]' kitsune`), else [`cliclick`](https://github.com/BlueM/cliclick) on `PATH` | Quartz: `CGEventGetLocation` before the click, `CGWarpMouseCursorPosition` 100 ms after it (no mouse event is posted), then `CGAssociateMouseAndMouseCursorPosition` so the user's mouse does not freeze for the 0.25 s macOS applies after a warp. cliclick: `cliclick p c:x,y` prints the position in the same run as the click, then `cliclick m:x,y` 100 ms later |
-| Linux (X11) | [`xdotool`](https://github.com/jordansissel/xdotool) on `PATH` (`sudo apt install xdotool`). Wayland sessions (`XDG_SESSION_TYPE=wayland`, or no `DISPLAY`) are not supported and return `{error}`. Coordinates are not scaled for HiDPI X11 (`GDK_SCALE`, `layout.css.devPixelsPerPx`), so clicks there may land off by the scale factor | `mousemove restore` at the end of the same `xdotool` command, after the click |
+| Linux (X11) | [`xdotool`](https://github.com/jordansissel/xdotool) on `PATH` (`sudo apt install xdotool`). Wayland sessions (`XDG_SESSION_TYPE=wayland`, or no `DISPLAY`) are not supported and return `{error}`. The window check reads the X server through libX11 (`libX11.so.6`), which an X11 desktop has. Coordinates are not scaled for HiDPI X11 (`GDK_SCALE`, `layout.css.devPixelsPerPx`): the tab's window bounds then are not the window's in X11 pixels, and the window check refuses the click (`other_browser_window`) | `mousemove restore` at the end of the same `xdotool` command, after the click |
 
 On macOS, the app running the bridge (your terminal or MCP client) needs
 Accessibility permission (System Settings > Privacy & Security > Accessibility);
@@ -3333,7 +3333,15 @@ command, so a failure there fails the whole call.
   permission) and waits up to 1 s for it to become the frontmost process. A browser in
   full screen on another Space may never do so. Set `KITSUNE_BROWSER_PROCESS` (comma
   list) to change the defaults.
-- Linux does not focus the browser; `focused` is `false`.
+- Linux (X11) looks through the windows the window manager lists (`_NET_CLIENT_LIST`) for
+  the browser's window with the tab's window bounds, activates it with
+  `xdotool windowactivate`, which also switches to its workspace and restores it when
+  minimized, and waits up to 1 s for the window manager to report it active
+  (`_NET_ACTIVE_WINDOW`). A window is the browser's when its class name (`WM_CLASS`) or its
+  process (`_NET_WM_PID`, `/proc/<pid>/comm`) is `zen`, `firefox`, `librewolf` or
+  `firefox-esr`; set `KITSUNE_BROWSER_PROCESS` to change the defaults. Without a window
+  manager that lists its windows, as in a bare Xvfb session, no window is found and
+  `focused` is `false`.
 
 The bridge endpoint also accepts `title` and `process` to override these per call.
 
@@ -3343,7 +3351,12 @@ front on-screen window at the desktop point (`CGWindowListCopyWindowInfo`; windo
 with alpha 0 and the pointer's own window are skipped, and no Screen Recording
 permission is needed). On Windows it checks the top-level window there (`WindowFromPoint`,
 then `GetAncestor` and `GetWindowThreadProcessId` for its process, whose name is compared
-without `.exe`). Unless that
+without `.exe`). On Linux it asks the X server for the window at the point
+(`XTranslateCoordinates` on the root window, which does not move the pointer), then for the
+application's window in it (the one with `WM_STATE`; a window manager may hold it in a
+frame) and that window's process and class name, as `focus=True` does: a browser in a
+sandbox (Flatpak) can report its pid inside the sandbox, so the class name counts too
+(#731). Unless that
 window belongs to the browser process (`KITSUNE_BROWSER_PROCESS`, or `process`), it
 returns `browser_not_at_point` with `state.app` (the owning app's name, `null` for the
 desktop) and makes no click; the tab shown for the click is shown again as usual. With
@@ -3355,9 +3368,10 @@ the user to show the browser there (switch to its Space, or leave full screen), 
 retry. A headless browser has no window on screen, so its clicks are refused the same way
 instead of landing on the desktop (#720). With only cliclick on macOS the point cannot be
 checked, so a viewport click refuses only when `focus=True` was asked and the browser did not
-come to the front (`state.reason: "not_frontmost"`). On Windows that refusal comes before the
-window check, so a click there never returns `ok: true` with `focused: false`. Linux checks
-neither: it cannot focus the browser or read the window at the point. Raw
+come to the front (`state.reason: "not_frontmost"`). On Windows and Linux that refusal comes
+before the window check, so a click there never returns `ok: true` with `focused: false`. A
+Linux session that cannot send the click at all (Wayland, no `DISPLAY`, no `xdotool`) answers
+with that `{error}` instead. Raw
 `coordinate_space="screen"` clicks are refused altogether.
 
 The browser's window at the point must also be the tab's own window (#336). The extension
@@ -3365,7 +3379,11 @@ reports that window's bounds (`browser.windows.get`), and the bridge compares th
 window at the point, within 4 points. On Windows that is the root window's `GetWindowRect`,
 which, like Firefox's bounds, includes the invisible resize borders. Both are in the scaled
 desktop coordinates the bridge also clicks in; with monitors at different display scales they
-may not match, and the click is refused rather than made. Another window of the same browser
+may not match, and the click is refused rather than made. On Linux it is the application's
+window with the frame its window manager reports around it (`_NET_FRAME_EXTENTS`), in X11
+pixels. That is what Firefox reports under openbox, xfwm4 and mutter, with the window
+manager's title bar or Firefox's own, restored and maximized, and without a window manager
+(Firefox 161, Xvfb). Another window of the same browser
 (for example the user's second Zen window, or a Firefox window in front of the Zen window
 Kitsune drives) or a browser panel or menu covering the page refuses with `state.reason: "other_browser_window"`,
 `state.window` (the window at the point, `[left, top, width, height]`) and `state.targetWindow`.
