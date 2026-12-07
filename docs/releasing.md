@@ -79,12 +79,16 @@ Releases run from [`.github/workflows/release.yml`](../.github/workflows/release
 
    Automated signing usually takes minutes; the job waits up to 30 minutes. If
    AMO selects the version for manual review and the job times out, nothing is
-   published. Once AMO approves it, download the signed XPI from the
-   [Developer Hub](https://addons.mozilla.org/developers/addons), then run the
-   remaining jobs manually or attach the XPI to the release yourself. In that
-   case, rename it to `kitsune-<version>.xpi`, run
-   `python3 scripts/update_manifest.py kitsune-<version>.xpi`, and attach the
-   resulting `updates.json` too.
+   published. Once the [Developer Hub](https://addons.mozilla.org/developers/addons)
+   shows the version approved, finish the release from `main`:
+   ```bash
+   gh workflow run release.yml --ref main -f tag=v<version>
+   ```
+   This rebuilds and tests the tag, and `scripts/amo_signed_xpi.py` downloads the
+   approved XPI instead of uploading the version again (AMO accepts it only once), so the
+   remaining jobs run as for a pushed tag. Re-running the failed run does not do this:
+   a re-run uses the workflow of the tagged commit. While the version is still awaiting
+   review, the manual run fails at signing and publishes nothing.
 5. Verify:
    ```bash
    uvx --refresh --from kitsune-browser-mcp==<version> kitsune-bridge status

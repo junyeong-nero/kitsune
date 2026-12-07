@@ -4,7 +4,8 @@
 #   extension on AMO (unlisted), publish to PyPI, and create a GitHub release with
 #   the dist files, the signed XPI, its updates.json, and the developer-build zip,
 #   and publish server.json to the MCP Registry.
-# - Run manually (workflow_dispatch) to publish the current ref to TestPyPI.
+# - Run manually (workflow_dispatch) to publish the current ref to TestPyPI, or with
+#   `tag` to release an existing tag again, such as after AMO's manual review.
 # See docs/releasing.md.
 name: Release
 
@@ -12,23 +13,34 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release this existing tag (vX.Y.Z), e.g. after AMO's manual review. Empty: publish the ref to TestPyPI."
+        required: false
+        default: ""
+
+env:
+  # The tag being released: the pushed tag, or the `tag` input of a manual run.
+  TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: astral-sh/setup-uv@v6
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Check tag matches project version
-        if: github.ref_type == 'tag'
+        if: env.TAG != ''
         run: |
           version=$(uv run --no-project python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match pyproject.toml version $version" >&2
+          if [ "v$version" != "$TAG" ]; then
+            echo "Tag $TAG does not match pyproject.toml version $version" >&2
             exit 1
           fi
 
@@ -69,11 +81,13 @@ jobs:
           path: build/extension-signed/
 
   sign-extension:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.tag
     needs: build
     runs-on: ubuntu-latest
     environment: amo
     steps:
+      # This workflow's own scripts: an older tag may not have amo_signed_xpi.py.
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: extension-signed-source
@@ -85,17 +99,26 @@ jobs:
         env:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        # AMO accepts a version only once: if it is already there (a run after a manual
+        # review), take its signed file; sign only a version AMO does not have.
         run: |
-          npx --yes web-ext@10 sign --channel unlisted --source-dir extension-signed \
-            --artifacts-dir signed --approval-timeout 1800000
-          mv signed/*.xpi "kitsune-${GITHUB_REF_NAME#v}.xpi"
+          xpi="kitsune-${TAG#v}.xpi"
+          status=0
+          python3 scripts/amo_signed_xpi.py extension-signed "$xpi" || status=$?
+          if [ "$status" = 3 ]; then
+            npx --yes web-ext@10 sign --channel unlisted --source-dir extension-signed \
+              --artifacts-dir signed --approval-timeout 1800000
+            mv signed/*.xpi "$xpi"
+          elif [ "$status" != 0 ]; then
+            exit "$status"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: extension-xpi
           path: kitsune-*.xpi
 
   testpypi:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.tag
     needs: build
     runs-on: ubuntu-latest
     environment: testpypi
@@ -110,7 +133,7 @@ jobs:
       - run: uv publish --trusted-publishing always --publish-url https://test.pypi.org/legacy/
 
   pypi:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.tag
     needs: [build, sign-extension]
     runs-on: ubuntu-latest
     environment: pypi
@@ -127,13 +150,15 @@ jobs:
   # The registry checks the published PyPI README for `mcp-name:`, so this runs
   # after the PyPI publish. GitHub OIDC grants the io.github.junyeong-nero namespace.
   mcp-registry:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.tag
     needs: pypi
     runs-on: ubuntu-latest
     permissions:
       id-token: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - name: Install mcp-publisher
         run: |
           curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
@@ -143,7 +168,7 @@ jobs:
         run: ./mcp-publisher publish
 
   github-release:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.tag
     needs: pypi
     runs-on: ubuntu-latest
     permissions:
@@ -158,7 +183,7 @@ jobs:
       # Signed installs fetch releases/latest/download/updates.json, so this release
       # must be marked latest. It is created only after the PyPI publish succeeds.
       - name: Generate update manifest
-        run: python3 scripts/update_manifest.py "artifacts/kitsune-${GITHUB_REF_NAME#v}.xpi" --out artifacts/updates.json
+        run: python3 scripts/update_manifest.py "artifacts/kitsune-${TAG#v}.xpi" --out artifacts/updates.json
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --generate-notes --latest
+        run: gh release create "$TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --generate-notes --latest
