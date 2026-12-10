@@ -160,6 +160,7 @@ src/kitsune/        The kitsune-browser package
   browser.py        Python API (kitsune.connect, Browser, Tab); errors.py has its exceptions
   bridge_client.py  Bridge requests and connection errors; starts the bridge on demand
   bridge.py         Bridge daemon (HTTP API + WebSocket)
+  setup.py          `kitsune setup`: client registration and the agent skill (skill/SKILL.md)
   workflows/        Named workflows for browser_workflow
 docs/               Documentation site (mkdocs.yml), served under /docs/
 landing/            Landing page at the site root; scripts/build_site.py builds both

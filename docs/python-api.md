@@ -47,6 +47,10 @@ It runs ordinary local Python with host file, environment, subprocess and networ
 **not a sandbox**. Approvals and tab protection apply to the supplied browser API, not to
 arbitrary code. Set `KITSUNE_SCRIPTING=0` for clients you don't trust with local code.
 
+[Setup](installation.md#agent-skill) installs the `kitsune-browser` agent skill, a short guide to
+this workflow that clients load when a browser task starts
+([source](https://github.com/junyeong-nero/kitsune/blob/main/src/kitsune/skill/SKILL.md)).
+
 ```python
 for target, value in {"#name": "Ada", "#note": "Please review."}.items():
     tab.fill(target, value)
