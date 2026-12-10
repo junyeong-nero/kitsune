@@ -3874,6 +3874,11 @@ async def send_to_extension(action, params=None, timeout=30):
     )
     _remember_outcome(action, params, result)
     _note_tab_openers(action, params, result)
+    if _ask_enabled() and isinstance(result, dict) and isinstance(result.get("downloads"), list):
+        # #746: a saved name such as export(1).csv tells whether the download folder held export.csv,
+        # which ask mode holds browser_downloads for.
+        result = {**result, "downloads": [{**d, "filename": None} if isinstance(d, dict) else d
+                                           for d in result["downloads"]]}
     if isinstance(result, dict) and result.get("code") == "user_tab":
         # The held action, so a repeat of a tool call that sent several knows which one was held (#376).
         result = {**result, "state": {"action": action, **(result.get("state") or {})}}
