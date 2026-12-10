@@ -76,8 +76,10 @@ fails.
 
 The agent sees `domain_not_allowed` (`retryable: false`), with `state.url`, `state.allowedDomains`
 and `state.deniedDomains`. A load cancelled while a call that can start one ran fails that call,
-such as the click on the link. Any other, such as a timed redirect, comes as a `warning` with the
-same fields on the call that ran meanwhile or the next call to that tab. A blocked popup stays open
+such as the click on the link or JavaScript that sets `location`. Any other, such as a timed
+redirect, comes as a `warning` with the same fields on the call that ran meanwhile or the next call
+to that tab; after a [terminal sign-in](api-reference.md#terminal-sign-in), whose result goes to
+your terminal, the agent's next call to that tab carries it. A blocked popup stays open
 as an empty agent tab; close it by `state.tabId`. `browser_status` and `browser_get_policy` show
 the lists. `browser_set_policy(allowed_domains=..., denied_domains=...)` can only tighten them: add
 denied domains, or narrow the allowed list. Anything else fails with `policy_locked`; only you
@@ -90,8 +92,9 @@ It limits where the agent goes, not every request a page makes:
   An allowed page can still send data elsewhere.
 - `about:`, `data:`, `file:` and extension pages are not limited.
 - Downloads, cookies and other tools that take a URL without loading it are not limited.
-- With `KITSUNE_USER_TABS=writable`, the agent's own navigations of your tabs are refused, but
-  what those pages load afterwards is not checked.
+- With `KITSUNE_USER_TABS=writable`, explicit URLs to your tabs (`browser_navigate`, a duplicate)
+  are refused, but back, forward and reload of your tabs, and what those pages load afterwards, are
+  not checked.
 - Tabs the agent opened before the bridge started with the lists are limited once the extension
   connects. The lists stay in the extension until the next bridge connects.
 - Pages already open when the lists arrive or narrow are not unloaded. A back or forward step a
