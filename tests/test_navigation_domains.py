@@ -56,6 +56,9 @@ class NavigationDomainPolicyTests(unittest.TestCase):
             {"url": "https://example.com/cat.png"})))
         self.assertIsNotNone(bridge._navigation_domain_error(
             "newTab", {"url": "https://other.test/", "wrappedImage": "https://example.com/cat.png"}), "url decides")
+        view = f"http://127.0.0.1:{bridge.HTTP_PORT}/view?"
+        self.assertEqual(bridge._navigation_domain_error("newTab", {"url": view})["state"]["url"], view,
+                         "without src the /view page itself decides")
         # createWindow takes a list of URLs.
         self.assertEqual(bridge._navigation_domain_error(
             "createWindow", {"url": ["https://example.com/", "https://other.test/"]})["state"]["url"], "https://other.test/")

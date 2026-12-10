@@ -2515,8 +2515,8 @@ def _navigation_domain_error(action, params):
     urls = params.get("url") if isinstance(params.get("url"), list) else [params.get("url")]  # createWindow: a list
     # A bare image URL opens in the bridge's /view page (_wrap_image_url); the image's URL decides.
     view = f"http://127.0.0.1:{HTTP_PORT}/view?"
-    urls = [parse_qs(url[len(view):]).get("src", [""])[0] if isinstance(url, str) and url.startswith(view) else url
-            for url in urls]
+    urls = [(parse_qs(url[len(view):]).get("src") or [url])[0] if isinstance(url, str) and url.startswith(view)
+            else url for url in urls]
     url = next((url for url in urls if not _navigation_allowed(url)), None)
     if url is None:
         return None
