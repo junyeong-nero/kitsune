@@ -107,7 +107,51 @@ async function testExplicitUrlsAreRefusedBeforeTheirTabExists() {
     assert.equal(result.state.tabId, undefined);
   }
   assert.deepEqual(h.calls.filter(([name]) => ['tabs.create', 'windows.create'].includes(name)), [], 'nothing opened');
-  assert.ok((await h.send({ action: 'newTab', url: 'https://docs.example.com/' })).tabId);
+  // A navigation, also of the user's tab a writable client may navigate (blockNavigation skips user tabs).
+  for (const tabId of [(await h.send({ action: 'newTab', url: 'https://docs.example.com/' })).tabId, 1]) {
+    const result = await h.send({ action: 'navigate', tabId, url: 'http://other.test\\@example.com/', userTabsWritable: true });
+    assert.equal(result.code, 'domain_not_allowed', `navigate tab ${tabId}`);
+  }
+  assert.deepEqual(h.calls.filter(([name, , props]) => name === 'tabs.update' && props?.url), [], 'nothing navigated');
+  // A duplicate of a tab on an excluded site, the user's too: the copy would load before it is the agent's.
+  h.tabs[1].url = 'https://bank.example.com/account';
+  const duplicate = await h.send({ action: 'duplicateTab', tabId: 1 });
+  assert.equal(duplicate.code, 'domain_not_allowed');
+  assert.equal(duplicate.state.url, 'https://bank.example.com/account');
+  assert.deepEqual(h.calls.filter(([name]) => name === 'tabs.duplicate'), [], 'nothing duplicated');
+}
+
+async function testAHistoryStepToAnExcludedPageIsUndone() {
+  // A step the page cache serves sends no request, so blockNavigation never sees it.
+  const h = await limited();
+  const agent = (await h.send({ action: 'newTab', url: 'https://example.com/' })).tabId;
+  const steps = [];
+  h.browser.tabs.goBack = async id => { steps.push('back'); h.tabs[id].url = 'https://other.test/cached'; };
+  h.browser.tabs.goForward = async id => { steps.push('forward'); h.tabs[id].url = 'https://example.com/'; };
+  const result = await h.send({ action: 'goBack', tabId: agent });
+  assert.equal(result.code, 'domain_not_allowed');
+  assert.equal(result.state.url, 'https://other.test/cached');
+  assert.deepEqual(steps, ['back', 'forward']);
+  assert.equal(h.tabs[agent].url, 'https://example.com/');
+  assert.equal((await h.send({ action: 'getPageInfo', tabId: agent })).warning, undefined, 'reported once');
+  // An allowed step stays.
+  h.browser.tabs.goBack = async id => { steps.push('back'); h.tabs[id].url = 'https://docs.example.com/'; };
+  assert.equal((await h.send({ action: 'goBack', tabId: agent })).ok, true);
+  assert.equal(h.tabs[agent].url, 'https://docs.example.com/');
+}
+
+async function testAReadKeepsItsResultWhenALoadIsCancelledMeanwhile() {
+  const h = await limited();
+  const agent = (await h.send({ action: 'newTab', url: 'https://example.com/' })).tabId;
+  h.browser.tabs.sendMessage = (original => async (id, msg) => {
+    if (msg.action === 'getSnapshot') h.request(id, 'https://other.test/bounce');
+    return msg.action === 'getSnapshot' ? { snapshot: '- heading "Shop"' } : original(id, msg);
+  })(h.browser.tabs.sendMessage);
+  const result = await h.send({ action: 'getSnapshot', tabId: agent });
+  assert.equal(result.error, undefined);
+  assert.equal(result.snapshot, '- heading "Shop"');
+  assert.equal(result.warning.code, 'domain_not_allowed');
+  assert.equal(result.warning.state.url, 'https://other.test/bounce');
 }
 
 async function testAHandedOverTabIsLimitedUntilTheUserTakesItBack() {
@@ -128,6 +172,8 @@ async function testAHandedOverTabIsLimitedUntilTheUserTakesItBack() {
   await testTheListenerFollowsTheLists();
   await testAHandedOverTabIsLimitedUntilTheUserTakesItBack();
   await testExplicitUrlsAreRefusedBeforeTheirTabExists();
+  await testAHistoryStepToAnExcludedPageIsUndone();
+  await testAReadKeepsItsResultWhenALoadIsCancelledMeanwhile();
   await testOnlyAgentTabsHttpLoadsOutsideTheListsAreCancelled();
   await testACancelledLoadIsReportedOnceByTheNextCommand();
   console.log('navigation_domains: ok');

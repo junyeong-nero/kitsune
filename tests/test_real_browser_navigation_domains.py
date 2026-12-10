@@ -197,6 +197,12 @@ class RealBrowserNavigationDomainTests(_NavigationDomainCase):
             self.assertLess(time.monotonic(), deadline, "the user's tab did not load")
             time.sleep(0.1)
         self.assertIn("/users-own", self.localhost_requests())
+        # The agent cannot copy the user's tab there: the copy would be its own (review B1).
+        user_tab = next(t["id"] for t in self.call("/api/tabs")["tabs"] if t["url"] == url)
+        before = {t["id"] for t in self.call("/api/tabs")["tabs"]}
+        refused = self.call("/api/duplicate-tab", {"tabId": user_tab})
+        self.assert_blocked(refused, "/users-own")
+        self.assertEqual({t["id"] for t in self.call("/api/tabs")["tabs"]}, before, "no copy opened")
 
     def test_set_policy_cannot_widen_the_lists(self):
         for body in ({"allowedDomains": ["127.0.0.1", "localhost"]}, {"allowedDomains": []}):

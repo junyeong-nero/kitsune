@@ -1415,15 +1415,16 @@ function domainNotAllowed(tabId, url) {
       deniedDomains: navigationDomains.deniedDomains } };
 }
 // A cancelled load is reported once, by the next command on its tab (or the tab a command opened):
-// as that command's error when it was cancelled while the command ran (a link it clicked, a redirect
-// of the page it loaded), else as a warning on the command's result.
+// as the error of a command that can start a load when it was cancelled while that command ran (a
+// link it clicked, a redirect of the page it loaded), else as a warning on the command's result.
+const NAVIGATING_ACTIONS = new Set([...OPENER_ACTIONS, 'newTab', 'duplicateTab']);
 function reportBlockedNavigation(params, result, since) {
   if (!result || typeof result !== 'object' || NAVIGATION_REPORT_SKIP.has(params.action)) return result;
   const opened = Array.isArray(result.opened_tabs) ? result.opened_tabs.map(tab => tab?.tabId) : [];
   for (const tabId of [params.tabId, result.tabId, ...opened]) {
     const blocked = blockedNavigations.get(tabId);
     if (!blocked) continue;
-    if (blocked.at >= since) {
+    if (blocked.at >= since && NAVIGATING_ACTIONS.has(params.action)) {
       blockedNavigations.delete(tabId);
       return { error: `The tab's navigation to ${redactHistoryUrl(blocked.url)} was blocked: the domain is not allowed`,
         ...domainNotAllowed(tabId, blocked.url) };
@@ -1997,8 +1998,8 @@ async function openBlockedLink(tabId, link, result, ownerId, authorization) {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   if (opened()) return;
-  // Its tab would load before markAgentTab could limit it (#745).
-  if (agentTabs.has(tabId) && !navigationAllowed(link.url)) {
+  // Its tab is the agent's, and would load before markAgentTab could limit it (#745).
+  if (!navigationAllowed(link.url)) {
     blockedNavigations.set(tabId, { url: link.url, at: Date.now() });
     return;
   }
@@ -2050,7 +2051,7 @@ async function dispatchCommand(command) {
     case 'waitForUrl':   return await waitForTabProperty('url', params);
     case 'waitForTitle': return await waitForTabProperty('title', params);
     case 'getOpenedTabs': return await getOpenedTabs(params.tabId);
-    case 'navigate':     return invalidNavigateUrl(params.url) || await navigateTab(params.url, params.tabId, params.expectTitle, params);
+    case 'navigate':     return invalidNavigateUrl(params.url) || refusedNavigation([params.url]) || await navigateTab(params.url, params.tabId, params.expectTitle, params);
     case 'switchTab':    return await switchTab(params.tabId, params);
     case 'newTab':       return await createTab(params.url, params);
     case 'closeTab':     return await closeTab(params.tabId, { ...params, userTabApproved: true });
@@ -3866,6 +3867,9 @@ const updateTab = (tabId, props, authorization) => onTab(tabId, async id => {
 });
 
 const duplicateTab = (tabId, ownerId = null) => onTab(tabId, async id => {
+  // The copy loads the source's URL before markAgentTab can limit it (#745).
+  const refused = refusedNavigation([(await browser.tabs.get(id)).url]);
+  if (refused) return refused;
   const dup = await browser.tabs.duplicate(id, { active: false });
   markAgentTab(dup.id, ownerId);
   return { ok: true, tabId: dup.id, sourceTabId: id };
@@ -3882,6 +3886,15 @@ const reloadTabBrowser = (tabId, bypassCache, authorization) => onTab(tabId, asy
 const goInHistory = (tabId, direction, authorization) => onTab(tabId, async id => {
   requireTabAdmission(authorization);
   await browser.tabs[direction](id);
+  // A step the page cache serves sends no request for blockNavigation to cancel (#745): step back.
+  const { url } = await browser.tabs.get(id);
+  if (agentTabs.has(id) && !navigationAllowed(url)) {
+    await browser.tabs[direction === 'goBack' ? 'goForward' : 'goBack'](id)
+      .catch(() => browser.tabs.update(id, { url: 'about:blank' }));
+    blockedNavigations.set(id, { url, at: Date.now() });
+    return { error: `The tab's navigation to ${redactHistoryUrl(url)} was blocked: the domain is not allowed`,
+      ...domainNotAllowed(id, url) };
+  }
   return { ok: true, tabId: id };
 });
 
