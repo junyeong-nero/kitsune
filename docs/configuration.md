@@ -15,6 +15,8 @@
 | `KITSUNE_OWNER_ID` | The MCP client's process | Tab owner id (up to 64 of `[A-Za-z0-9._:-]`). Set it when the server runs through a launcher other than `uv`/`uvx`. Clients with the same value share tabs ([Tab owners](api-reference.md#tab-owners)) |
 | `KITSUNE_USER_TABS` | `read-only` | `writable` lets this client write your tabs ([Protecting your tabs](your-tabs.md#protecting-your-tabs)) |
 | `KITSUNE_ASK_BEFORE_ACT` | Unset | `1` starts the bridge with [ask-before-act](your-tabs.md#ask-before-act) locked on |
+| `KITSUNE_ALLOWED_DOMAINS` | Unset (all) | Bridge: comma-separated domains agent tabs may load ([Navigation domains](security.md#navigation-domains)) |
+| `KITSUNE_DENIED_DOMAINS` | Unset | Bridge: domains agent tabs never load; wins over the allowed list. `browser_set_policy` can only tighten both |
 | `KITSUNE_HISTORY_ALLOW_DOMAINS` | Unset (all) | Comma-separated domains the `history` tools may return ([History and bookmarks](api-reference.md#history-and-bookmarks)) |
 | `KITSUNE_HISTORY_DENY_DOMAINS` | Unset | Domains the `history` tools never return; wins over the allow list |
 | `KITSUNE_HISTORY_MAX_DAYS` | `30` | How far back `history` tools may look. `browser_set_policy` can only tighten these three |
