@@ -153,6 +153,7 @@ async function testContent() {
     tabsCreated: 0, openedTabs: [], actionStarts: new Map(), tabLoads: new Map(), mainFrameStatus: new Map(),
     tabDocuments: new Map(),
     userActiveError: async () => null, guardedTabId: async () => null, touchStart() {}, touchEnd() {},
+    watchDownloads: async () => null,
     // The top frame (#343): no ref here belongs to a cross-origin frame.
     expandShortRefs: params => ({ params }), targetFrame: () => 0,
     dispatchCommand: send,
@@ -551,6 +552,7 @@ async function testBackground() {
     tabsCreated: 0, openedTabs: [], actionStarts: new Map(), tabLoads: new Map(), mainFrameStatus: new Map(),
     tabDocuments: new Map(),
     userActiveError: async () => null, guardedTabId: async () => null, touchStart() {}, touchEnd() {},
+    watchDownloads: async () => null,
     // The top frame (#343): no ref here belongs to a cross-origin frame.
     expandShortRefs: params => ({ params }), targetFrame: () => 0,
     dispatchCommand: async params => { calls.push(params); return actionError ? { error: 'stale ref' } : { ok: true }; },

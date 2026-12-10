@@ -192,6 +192,7 @@ async function testBackgroundCopiesVisibility() {
     tabsCreated: 0, openedTabs: [], actionStarts: new Map(), tabLoads: new Map(), mainFrameStatus: new Map(),
     tabDocuments: new Map(),
     userActiveError: async () => null, guardedTabId: async () => null, touchStart() {}, touchEnd() {},
+    watchDownloads: async () => null,
     // The top frame (#343): no ref here belongs to a cross-origin frame.
     expandShortRefs: params => ({ params }), targetFrame: () => 0,
     getOpenedTabs: async () => ({ opened_tabs: [] }),
