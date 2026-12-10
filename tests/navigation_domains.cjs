@@ -110,8 +110,23 @@ async function testExplicitUrlsAreRefusedBeforeTheirTabExists() {
   assert.ok((await h.send({ action: 'newTab', url: 'https://docs.example.com/' })).tabId);
 }
 
+async function testAHandedOverTabIsLimitedUntilTheUserTakesItBack() {
+  const h = await limited();
+  const who = { ownerId: 'owner', sessionId: 'session', clientName: 'Client' };
+  await h.send({ action: 'openHandoffSession', ...who });
+  const pending = h.send({ action: 'requestTab', ...who, tabId: 1, reason: 'Compare prices' });
+  await h.tick(0);
+  const [prompt] = (await h.popup({ action: 'handoffs' })).requests;
+  await h.popup({ action: 'handoffDecision', id: prompt.id, decision: 'approve' });
+  assert.equal((await pending).ok, true);
+  assert.deepEqual(h.request(1, 'https://other.test/'), { cancel: true });
+  await h.popup({ action: 'takeBackHandoff', tabId: 1 });
+  assert.deepEqual(h.request(1, 'https://other.test/'), {}, 'the user\'s again');
+}
+
 (async () => {
   await testTheListenerFollowsTheLists();
+  await testAHandedOverTabIsLimitedUntilTheUserTakesItBack();
   await testExplicitUrlsAreRefusedBeforeTheirTabExists();
   await testOnlyAgentTabsHttpLoadsOutsideTheListsAreCancelled();
   await testACancelledLoadIsReportedOnceByTheNextCommand();
