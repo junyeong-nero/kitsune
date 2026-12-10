@@ -45,6 +45,10 @@ It does not protect against:
 Approvals, user-tab protection and `browser_set_policy` are checks, not a sandbox: local programs
 with the token are not restricted.
 
+**Recommended:** use a separate browser profile with only the accounts the agent needs (no
+banking, mail or work SSO), require approval for actions you want to see first, and treat saved
+sessions, screenshots and logs as sensitive. Never paste real secrets into bug reports.
+
 ## Navigation domains
 
 `KITSUNE_ALLOWED_DOMAINS` and `KITSUNE_DENIED_DOMAINS` limit where agent tabs go. Set them,
@@ -56,21 +60,26 @@ KITSUNE_ALLOWED_DOMAINS=shop-a.example,shop-b.example
 KITSUNE_DENIED_DOMAINS=bank.example
 ```
 
-A domain covers its subdomains (`example.com` covers `docs.example.com`), and a denied domain
-wins. An empty allowed list allows every domain but the denied ones. An invalid value stops the
-bridge at startup with the variable's name.
+An entry matches a host that is the entry or ends in `.` and the entry: `example.com` covers
+`docs.example.com`. IP addresses match the same way, so `0.1` covers `127.0.0.1`; write the whole
+address. A denied domain wins. An empty allowed list allows every domain but the denied ones. An
+invalid value stops the bridge at startup with the variable's name.
 
-The limit applies to top-level `http(s)` loads in the agent's tabs, and in your tabs while you
-have handed them over. `browser_tabs` new and `browser_navigate` to another domain are refused
-before anything is sent. Every other load is cancelled by the extension before its request
-leaves the browser: a link click, a form post, a server redirect, a script that changes
-`location`, a popup an agent tab opens. Nothing loads, and the tab stays on its page.
+The limit applies to top-level `http(s)` loads in the agent's tabs, and in your tabs while you have
+handed them over. `browser_tabs` new, `browser_navigate` and duplicating a tab to or of another
+domain are refused before anything is sent. Every other load is cancelled by the extension before
+its request leaves the browser: a link click, a form post, a server redirect, a script that changes
+`location`, a popup an agent tab opens. Nothing loads, and the tab stays on its page. A back or
+forward step that the browser serves from its page cache sends no request: when the agent's
+`browser_navigate_back` lands on another domain, Kitsune steps the other way again and the call
+fails.
 
 The agent sees `domain_not_allowed` (`retryable: false`), with `state.url`, `state.allowedDomains`
-and `state.deniedDomains`. A load cancelled while a call ran fails that call, such as the click
-on the link. One the page started later, such as a timed redirect, comes as a `warning` with the
-same fields on the next call to that tab. `browser_status` and `browser_get_policy` show the
-lists. `browser_set_policy(allowed_domains=..., denied_domains=...)` can only tighten them: add
+and `state.deniedDomains`. A load cancelled while a call that can start one ran fails that call,
+such as the click on the link. Any other, such as a timed redirect, comes as a `warning` with the
+same fields on the call that ran meanwhile or the next call to that tab. A blocked popup stays open
+as an empty agent tab; close it by `state.tabId`. `browser_status` and `browser_get_policy` show
+the lists. `browser_set_policy(allowed_domains=..., denied_domains=...)` can only tighten them: add
 denied domains, or narrow the allowed list. Anything else fails with `policy_locked`; only you
 widen them, through the environment.
 
@@ -85,7 +94,7 @@ It limits where the agent goes, not every request a page makes:
   what those pages load afterwards is not checked.
 - Tabs the agent opened before the bridge started with the lists are limited once the extension
   connects. The lists stay in the extension until the next bridge connects.
-
-**Recommended:** use a separate browser profile with only the accounts the agent needs (no
-banking, mail or work SSO), require approval for actions you want to see first, and treat saved
-sessions, screenshots and logs as sensitive. Never paste real secrets into bug reports.
+- Pages already open when the lists arrive or narrow are not unloaded. A back or forward step a
+  page starts itself (`history.back()`) and the page cache serves is not checked.
+- The [Chrome build](development.md#chrome-build-proof-of-concept) cannot cancel loads: only
+  explicit navigations are refused.
