@@ -153,6 +153,10 @@ Scripts can reuse Python an agent saved for a site earlier (#743). Save one modu
 `~/.kitsune/helpers/` (`$KITSUNE_HOME/helpers`), with optional notes beside it. Kitsune does not
 create the directory.
 
+The tool description does not mention helpers. Once a helper exists, an agent learns about it from
+the hint in its results; before that, only from you or an agent skill. Ask the agent to save a
+helper for a site once it has worked out a task there.
+
 ```
 ~/.kitsune/helpers/example.com.py   # helpers.example_com
 ~/.kitsune/helpers/example.com.md   # notes, optional
