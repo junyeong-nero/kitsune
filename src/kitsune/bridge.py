@@ -2277,6 +2277,8 @@ def _check_policy(action, params):
         if action in ("cookies", "clipboard", "storageOp", "downloads") and sub_op in ("get", "read", "list", "snapshot"):
             return None
         return {"error": f"Read-only mode is active; refusing action: {action}"}
+    if refused := _navigation_domain_error(action, params):
+        return refused
     url = params.get("url") if isinstance(params, dict) else None
     if url:
         for pat in _policy.get("deny", []):
@@ -2350,28 +2352,38 @@ def _covered_by(domain, domains):
     return any(domain == d or domain.endswith("." + d) for d in domains)
 
 
+def _domain_lists_update(body, allow_key, deny_key):
+    """(updates, problems) for a set-policy body's allow/deny domain lists; ValueError for invalid values.
+
+    The lists may only tighten: add deny domains, or narrow the allow list (each entry within a
+    current one, never empty once set).
+    """
+    updates, problems = {}, []
+    if deny_key in body:
+        deny = _history_domains(body[deny_key], deny_key)
+        dropped = [d for d in _policy[deny_key] if d not in deny]
+        if dropped:
+            problems.append(f"{deny_key} cannot drop {', '.join(dropped)}")
+        updates[deny_key] = deny
+    if allow_key in body:
+        allow = _history_domains(body[allow_key], allow_key)
+        current = _policy[allow_key]
+        if current and not allow:
+            problems.append(f"{allow_key} cannot be emptied, which allows every domain")
+        wider = [d for d in allow if current and not _covered_by(d, current)]
+        if wider:
+            problems.append(f"{allow_key} cannot add {', '.join(wider)}")
+        updates[allow_key] = allow
+    return updates, problems
+
+
 def _history_policy_update(body):
     """(updates, problems) for a set-policy body's history keys; ValueError for invalid values.
 
     The keys may only tighten the current scope: add deny domains, narrow the allow list
     (each entry within a current one), or lower the time window.
     """
-    updates, problems = {}, []
-    if "historyDenyDomains" in body:
-        deny = _history_domains(body["historyDenyDomains"], "historyDenyDomains")
-        dropped = [d for d in _policy["historyDenyDomains"] if d not in deny]
-        if dropped:
-            problems.append(f"historyDenyDomains cannot drop {', '.join(dropped)}")
-        updates["historyDenyDomains"] = deny
-    if "historyAllowDomains" in body:
-        allow = _history_domains(body["historyAllowDomains"], "historyAllowDomains")
-        current = _policy["historyAllowDomains"]
-        if current and not allow:
-            problems.append("historyAllowDomains cannot be emptied, which allows every domain")
-        wider = [d for d in allow if current and not _covered_by(d, current)]
-        if wider:
-            problems.append(f"historyAllowDomains cannot add {', '.join(wider)}")
-        updates["historyAllowDomains"] = allow
+    updates, problems = _domain_lists_update(body, "historyAllowDomains", "historyDenyDomains")
     if "historyMaxDays" in body:
         days = _history_max_days(body["historyMaxDays"], "historyMaxDays")
         if days > _policy["historyMaxDays"]:
@@ -2452,6 +2464,80 @@ async def _history_lookup(action, body):
     _audit(action, audited, not error, error, (time.time() - t0) * 1000, count=count,
            filters={**filters, "urlPolicy": any(_history_url_floor.values())})
     return result
+
+
+# ── Navigation domains (#745, docs/security.md#navigation-domains) ──
+# The user's limit on where agent tabs go, with the history scope's domain rules. The bridge refuses
+# an explicit navigation outside it before it is sent. The extension gets the lists when it connects
+# and when they change, and cancels every other top-level http(s) load outside them in an agent tab
+# or a tab handed over: links, forms, redirects, scripts, popups. Like the history scope, the lists
+# start from the environment and browser_set_policy can only tighten them.
+NAVIGATION_ALLOW_ENV = "KITSUNE_ALLOWED_DOMAINS"
+NAVIGATION_DENY_ENV = "KITSUNE_DENIED_DOMAINS"
+_NAVIGATION_URL_ACTIONS = {"navigate", "newTab", "createWindow"}
+# Also in extension/background/background.js (NAVIGATION_DOMAINS_HINT).
+NAVIGATION_DOMAINS_HINT = ("Nothing loaded: the user's domain limits for agent tabs exclude this site "
+                           "(state.allowedDomains, state.deniedDomains). Only the user can change them "
+                           f"({NAVIGATION_ALLOW_ENV}, {NAVIGATION_DENY_ENV}); stay on allowed sites or ask the user.")
+
+_policy.update(
+    allowedDomains=_history_domains(os.environ.get(NAVIGATION_ALLOW_ENV, ""), NAVIGATION_ALLOW_ENV),
+    deniedDomains=_history_domains(os.environ.get(NAVIGATION_DENY_ENV, ""), NAVIGATION_DENY_ENV),
+)
+
+
+def _navigation_host(url):
+    """The lower-case host of an http(s) URL, else None (other schemes are not limited)."""
+    try:
+        parts = urlsplit(url) if isinstance(url, str) else None
+        host = parts.hostname if parts and parts.scheme.lower() in ("http", "https") else None
+    except ValueError:
+        return None
+    if not host:
+        return None
+    try:
+        host = host.encode("idna").decode("ascii")  # the extension reads hosts as browsers do
+    except UnicodeError:
+        pass
+    return host.rstrip(".")
+
+
+def _navigation_allowed(url):
+    host = _navigation_host(url)
+    allowed, denied = _policy["allowedDomains"], _policy["deniedDomains"]
+    return host is None or (not _covered_by(host, denied) and (not allowed or _covered_by(host, allowed)))
+
+
+def _navigation_domain_error(action, params):
+    """domain_not_allowed for an explicit navigation outside the navigation domains, else None."""
+    if action not in _NAVIGATION_URL_ACTIONS or not isinstance(params, dict):
+        return None
+    urls = params.get("url") if isinstance(params.get("url"), list) else [params.get("url")]  # createWindow: a list
+    # A bare image URL opens in the bridge's /view page (_wrap_image_url); the image's URL decides.
+    view = f"http://127.0.0.1:{HTTP_PORT}/view?"
+    urls = [parse_qs(url[len(view):]).get("src", [""])[0] if isinstance(url, str) and url.startswith(view) else url
+            for url in urls]
+    url = next((url for url in urls if not _navigation_allowed(url)), None)
+    if url is None:
+        return None
+    return _action_error(f"Navigation to {url} blocked: the domain is not allowed", "domain_not_allowed",
+                         retryable=False, hint=NAVIGATION_DOMAINS_HINT, url=url,
+                         allowedDomains=list(_policy["allowedDomains"]), deniedDomains=list(_policy["deniedDomains"]))
+
+
+async def _publish_navigation_domains():
+    """Send the navigation domains to an extension that enforces them on every top-level load."""
+    socket = extension_ws
+    if socket is None or not extension_info.get("navigationDomains"):
+        return
+    try:
+        async with _get_ws_send_lock():
+            if socket is extension_ws:
+                await socket.send(json.dumps({
+                    "type": "navigationDomains", "allowedDomains": _policy["allowedDomains"],
+                    "deniedDomains": _policy["deniedDomains"], "viewPage": f"http://127.0.0.1:{HTTP_PORT}/view"}))
+    except websockets.exceptions.ConnectionClosed:
+        pass
 
 
 # ── needs_user (docs/api-reference.md#action-errors, #376) ──
@@ -3644,6 +3730,9 @@ async def ws_handler(websocket):
                     if data.get("signIns") is True:
                         extension_info["signIns"] = True
                         await _publish_sign_ins()
+                    if data.get("navigationDomains") is True:
+                        extension_info["navigationDomains"] = True
+                        await _publish_navigation_domains()
                 continue
             if data.get("type") == "signInDecline":  # the toolbar popup's Decline on a terminal sign-in (#717)
                 entry = _credential_requests.get(_credential_code(data.get("code")))
@@ -3867,6 +3956,9 @@ async def send_to_extension(action, params=None, timeout=30):
     params = dict(params or {})
     if invalid := _normalize_tab_target(params) or _normalize_window_target(action, params):
         return invalid
+    # Also the tab pool's and sessions' own new tabs, which no admission check sees.
+    if refused := _navigation_domain_error(action, params):
+        return refused
     result = await _run_in_command_scope(
         action,
         params,
@@ -5966,6 +6058,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
             "keep_alive_tabs": _active_keep_alive_tabs(),
             "diagnosis": _connection_diagnosis(),
         }
+        if _policy["allowedDomains"] or _policy["deniedDomains"]:
+            result.update(allowedDomains=_policy["allowedDomains"], deniedDomains=_policy["deniedDomains"])
         if parse_qs(urlsplit(self.path).query).get("diagnostics") == ["true"]:
             socket, generation, info = extension_ws, extension_ws_generation, extension_info
             runtime = info.get("runtime")
@@ -6609,17 +6703,27 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 return
         try:
             history, loosened = _history_policy_update(body)
+            navigation, widened = _domain_lists_update(body, "allowedDomains", "deniedDomains")
         except ValueError as exc:
             self.send_json(400, {"error": f"Invalid policy: {exc}", "code": "invalid_policy",
                                  "policy": dict(_policy)})
             return
+        refusals = []
         if loosened:
-            self.send_json(403, {"error": "The history scope can only be tightened through the policy API; "
-                                          f"loosen it with {HISTORY_ALLOW_ENV}, {HISTORY_DENY_ENV} or "
-                                          f"{HISTORY_MAX_DAYS_ENV} and restart the bridge: " + "; ".join(loosened),
-                                 "code": "policy_locked", "policy": dict(_policy)})
+            refusals.append("The history scope can only be tightened through the policy API; "
+                            f"loosen it with {HISTORY_ALLOW_ENV}, {HISTORY_DENY_ENV} or "
+                            f"{HISTORY_MAX_DAYS_ENV} and restart the bridge: " + "; ".join(loosened))
+        if widened:
+            refusals.append("The navigation domains can only be tightened through the policy API; only the user "
+                            f"widens them, with {NAVIGATION_ALLOW_ENV} or {NAVIGATION_DENY_ENV} and a bridge "
+                            "restart: " + "; ".join(widened))
+        if refusals:
+            self.send_json(403, {"error": " ".join(refusals), "code": "policy_locked", "policy": dict(_policy)})
             return
         _policy.update(history)
+        _policy.update(navigation)
+        if navigation:
+            self.run_async(_publish_navigation_domains())
         _raise_history_url_floor(body)
         if "ask" in body: _policy["ask"] = body["ask"]
         if "askUrls" in body: _policy["askUrls"] = list(body["askUrls"])
