@@ -56,6 +56,7 @@ browser.tabs.onRemoved.addListener(tabId => {
   tabDocuments.delete(tabId);
   frameUserInputs.delete(tabId);
   actionPages.delete(tabId);
+  blockedNavigations.delete(tabId);
   notifyStatusWaiters(tabId, true);
 });
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -1002,7 +1003,7 @@ function connect() {
       const [sourceHash, manifestHash] = await Promise.all([SOURCE_HASH, MANIFEST_HASH]);
       if (ws !== socket) return; // replaced while the fingerprints were computed
       ws.send(JSON.stringify({ type: 'hello', version: browser.runtime.getManifest().version, build: KITSUNE_BUILD,
-        sourceHash, manifestHash, popupUsage: true, signIns: true }));
+        sourceHash, manifestHash, popupUsage: true, signIns: true, navigationDomains: true }));
       sendBrowserState();
       sendApprovalTools().catch(() => {});
       sendBrowserInfo(socket);
@@ -1020,6 +1021,10 @@ function connect() {
         }
         if (command.type === 'signIns') {
           if (ws === socket) setSignInRequests(command.requests);
+          return;
+        }
+        if (command.type === 'navigationDomains') {
+          if (ws === socket) setNavigationDomains(command);
           return;
         }
         cmdId = command.id;
@@ -1352,6 +1357,84 @@ const OPENED_TAB_URL_WAIT_MS = 1000;
 // How long a click on a target=_blank link waits for its tab before openBlockedLink opens it.
 const BLOCKED_LINK_WAIT_MS = 500;
 
+// ── Navigation domains (#745, docs/security.md#navigation-domains) ──
+// The user's KITSUNE_ALLOWED_DOMAINS and KITSUNE_DENIED_DOMAINS, as the bridge sends them when it
+// connects and when browser_set_policy narrows them; they stay when it disconnects. A top-level
+// http(s) load outside them in an agent tab, or a tab handed over, is cancelled before it is sent:
+// a link, a form, a redirect, a script, a popup the tab opened. User tabs and sub-resources are not checked.
+let navigationDomains = { allowedDomains: [], deniedDomains: [], viewPage: null };
+// tabId -> { url, at }: the tab's last cancelled load, until a command's result reports it.
+const blockedNavigations = new Map();
+// Also in src/kitsune/bridge.py (NAVIGATION_DOMAINS_HINT).
+const NAVIGATION_DOMAINS_HINT = 'Nothing loaded: the user\'s domain limits for agent tabs exclude this site ' +
+  '(state.allowedDomains, state.deniedDomains). Only the user can change them ' +
+  '(KITSUNE_ALLOWED_DOMAINS, KITSUNE_DENIED_DOMAINS); stay on allowed sites or ask the user.';
+// Actions the bridge sends on its own, which must not take a report meant for the agent.
+const NAVIGATION_REPORT_SKIP = new Set(['closeTab', 'describeTarget', 'keepAlive', 'restoreActiveTab']);
+const coveredDomain = (host, domains) => domains.some(domain => host === domain || host.endsWith('.' + domain));
+function navigationAllowed(url) {
+  let parsed;
+  try { parsed = new URL(url); } catch { return true; }
+  // The bridge's page for a bare image URL goes by the image's URL.
+  const { allowedDomains, deniedDomains, viewPage } = navigationDomains;
+  if (viewPage && url.startsWith(viewPage + '?') && parsed.searchParams.get('src')) {
+    return navigationAllowed(parsed.searchParams.get('src'));
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return true;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  return !coveredDomain(host, deniedDomains) && (!allowedDomains.length || coveredDomain(host, allowedDomains));
+}
+function blockNavigation({ tabId, url }) {
+  if (tabId < 0 || !agentTabs.has(tabId) || navigationAllowed(url)) return {};
+  blockedNavigations.set(tabId, { url, at: Date.now() });
+  return { cancel: true };
+}
+function setNavigationDomains({ allowedDomains, deniedDomains, viewPage }) {
+  const domains = list => Array.isArray(list) ? list.filter(domain => typeof domain === 'string') : [];
+  navigationDomains = { allowedDomains: domains(allowedDomains), deniedDomains: domains(deniedDomains),
+    viewPage: typeof viewPage === 'string' ? viewPage : null };
+  const limited = navigationDomains.allowedDomains.length > 0 || navigationDomains.deniedDomains.length > 0;
+  try {
+    // Listening only while limited keeps every other top-level load free of a blocking listener.
+    const listening = browser.webRequest.onBeforeRequest.hasListener(blockNavigation);
+    if (limited && !listening) browser.webRequest.onBeforeRequest.addListener(blockNavigation, MAIN_FRAME, ['blocking']);
+    if (!limited && listening) browser.webRequest.onBeforeRequest.removeListener(blockNavigation);
+  } catch (e) {
+    console.error('[Kitsune] navigation domains need blocking webRequest:', e);
+  }
+}
+// An explicit URL is checked before its tab exists: the tab could load it before markAgentTab.
+function refusedNavigation(urls) {
+  const url = urls.find(url => typeof url === 'string' && !navigationAllowed(url));
+  return url === undefined ? null
+    : { error: `Navigation to ${redactHistoryUrl(url)} blocked: the domain is not allowed`, ...domainNotAllowed(undefined, url) };
+}
+function domainNotAllowed(tabId, url) {
+  return { code: 'domain_not_allowed', retryable: false, hint: NAVIGATION_DOMAINS_HINT,
+    state: { tabId, url: redactHistoryUrl(url), allowedDomains: navigationDomains.allowedDomains,
+      deniedDomains: navigationDomains.deniedDomains } };
+}
+// A cancelled load is reported once, by the next command on its tab (or the tab a command opened):
+// as that command's error when it was cancelled while the command ran (a link it clicked, a redirect
+// of the page it loaded), else as a warning on the command's result.
+function reportBlockedNavigation(params, result, since) {
+  if (!result || typeof result !== 'object' || NAVIGATION_REPORT_SKIP.has(params.action)) return result;
+  const opened = Array.isArray(result.opened_tabs) ? result.opened_tabs.map(tab => tab?.tabId) : [];
+  for (const tabId of [params.tabId, result.tabId, ...opened]) {
+    const blocked = blockedNavigations.get(tabId);
+    if (!blocked) continue;
+    if (blocked.at >= since) {
+      blockedNavigations.delete(tabId);
+      return { error: `The tab's navigation to ${redactHistoryUrl(blocked.url)} was blocked: the domain is not allowed`,
+        ...domainNotAllowed(tabId, blocked.url) };
+    }
+    if (result.warning) continue;
+    blockedNavigations.delete(tabId);
+    result.warning = domainNotAllowed(tabId, blocked.url);
+  }
+  return result;
+}
+
 async function handleCommand(command) {
   const transportEpoch = handoffTransportEpoch;
   const params = { ...command };
@@ -1442,11 +1525,13 @@ async function handleCommand(command) {
   if (guarded && params.tabId != null) actionPages.delete(params.tabId);
   const touched = touches ? params.tabId : null;
   if (touched != null) touchStart(touched);
+  const started = Date.now();
   try {
     const result = await runCommand(params, { withSnapshot, deltaSnapshot, settleOnly: settleOnly || signIn, textSnapshot,
       tracksOpenedTabs, pageText });
     if (['screenPoint', 'agentInput', 'focusState'].includes(params.action)) return tabAdmissionError(params) || result;
-    return repeatSnapshot && params.tabId != null ? await unchangedSince(params.tabId, actionCaller(params), result) : result;
+    return reportBlockedNavigation(params, repeatSnapshot && params.tabId != null
+      ? await unchangedSince(params.tabId, actionCaller(params), result) : result, started);
   } catch (e) {
     if (e.tabAdmissionResult) return e.tabAdmissionResult;
     throw e;
@@ -1546,6 +1631,8 @@ async function waitForActionNavigation(tabId, watch, params) {
   let parsed = null;
   try {
     while (true) {
+      // A load cancelled for its domain (#745) is not waited for.
+      if ((blockedNavigations.get(tabId)?.at ?? -Infinity) >= watch.start) return null;
       const load = tabLoads.get(tabId);
       const tab = await browser.tabs.get(tabId);
       if (load !== watch.loadBefore && load?.complete && tab.status === 'complete') {
@@ -1910,6 +1997,11 @@ async function openBlockedLink(tabId, link, result, ownerId, authorization) {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   if (opened()) return;
+  // Its tab would load before markAgentTab could limit it (#745).
+  if (agentTabs.has(tabId) && !navigationAllowed(link.url)) {
+    blockedNavigations.set(tabId, { url: link.url, at: Date.now() });
+    return;
+  }
   if (!link.opener) {
     try {
       const clicked = await browser.tabs.get(tabId);
@@ -2244,6 +2336,7 @@ const domParsed = page => page?.readyState === 'interactive' || page?.readyState
 function waitForTabLoad(tabId, startNavigation,
   { reload = false, timeout = 15000, parsedGrace = false, newTab = false } = {}) {
   const documentsBefore = newTab ? undefined : tabDocuments.get(tabId);
+  const waitStart = Date.now();
   return new Promise((resolve, reject) => {
     let settled = false;
     // The document count when a started document was first seen parsed, and when.
@@ -2268,6 +2361,8 @@ function waitForTabLoad(tabId, startNavigation,
       if (changeInfo.status === 'complete' && (sawLoading || reload) && isLoaded(tab)) finish(true);
     }
     const check = async () => {
+      // A load cancelled for its domain (#745) leaves nothing to wait for.
+      if ((blockedNavigations.get(tabId)?.at ?? -Infinity) >= waitStart) return finish(false);
       if (checking) return;
       checking = true;
       try {
@@ -2420,6 +2515,8 @@ async function lastFocusedWindowId() {
 async function createTab(url, { wait = false, timeout = 15000, ownerId = null } = {}) {
   try {
     const target = url || 'about:blank';
+    const refused = refusedNavigation([target]);
+    if (refused) return refused;
     const windowId = await lastFocusedWindowId();
     const createProps = { url: target, active: false };
     // The chosen window may close before tabs.create; then the browser picks one.
@@ -3815,6 +3912,8 @@ async function createWindow(url, incognito, ownerId = null) {
   try {
     let urls;
     if (url) urls = Array.isArray(url) ? url : [url];
+    const refused = refusedNavigation(urls || []);
+    if (refused) return refused;
     const { window: w, record } = await createAgentWindow({ url: urls, incognito: !!incognito }, urls || [],
       { windowCopies: true, ownerId });
     // The tabs windows.create made are the agent's; the browser's copies are discarded (see Agent windows).
