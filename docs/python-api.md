@@ -119,6 +119,9 @@ result = tab.snapshot()
   prompt, `dialog_hint`, whether or not it printed the action's reply; that operation's entry has
   `dialog: "dismissed"` (or `"shown"`). Call `tab.handle_dialogs(accept=True)` and repeat the
   action, in the same script if you like.
+- A script whose actions started downloads returns `downloads` (the last 5, each with its
+  `operation` index), whether or not it printed the action's reply. See
+  [Downloads an action starts](api-reference.md#downloads-an-action-starts).
 - The worker is killed 2 s after the deadline; a command already sent may still finish, so read
   the page before writing again.
 - `help(tab.query)` prints a method's signature. A `Tab` or `Browser` call with unknown, missing or
