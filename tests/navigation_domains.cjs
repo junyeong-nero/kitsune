@@ -147,6 +147,21 @@ async function testAHistoryStepToAnExcludedPageIsUndone() {
   assert.equal(h.tabs[agent].url, 'https://docs.example.com/');
 }
 
+async function testWithoutListsAHistoryStepDoesNotWait() {
+  // No lists: a step that leaves the URL as it was (no entry to go to) returns without the 2 s wait.
+  const h = await limited({ ...DOMAINS, allowedDomains: [], deniedDomains: [] });
+  const agent = (await h.send({ action: 'newTab', url: 'https://example.com/' })).tabId;
+  let steps = 0;
+  h.browser.tabs.goBack = async () => { steps += 1; };
+  const pending = h.send({ action: 'goBack', tabId: agent });
+  let settled = false;
+  pending.then(() => { settled = true; });
+  await h.tick(100);
+  assert.equal(settled, true, 'answered before the history-step wait');
+  assert.equal((await pending).ok, true);
+  assert.equal(steps, 1);
+}
+
 async function testAReadKeepsItsResultWhenALoadIsCancelledMeanwhile() {
   const h = await limited();
   const agent = (await h.send({ action: 'newTab', url: 'https://example.com/' })).tabId;
@@ -180,6 +195,7 @@ async function testAHandedOverTabIsLimitedUntilTheUserTakesItBack() {
   await testAHandedOverTabIsLimitedUntilTheUserTakesItBack();
   await testExplicitUrlsAreRefusedBeforeTheirTabExists();
   await testAHistoryStepToAnExcludedPageIsUndone();
+  await testWithoutListsAHistoryStepDoesNotWait();
   await testAReadKeepsItsResultWhenALoadIsCancelledMeanwhile();
   await testOnlyAgentTabsHttpLoadsOutsideTheListsAreCancelled();
   await testACancelledLoadIsReportedOnceByTheNextCommand();

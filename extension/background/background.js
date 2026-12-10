@@ -3889,6 +3889,13 @@ const reloadTabBrowser = (tabId, bypassCache, authorization) => onTab(tabId, asy
 const HISTORY_STEP_WAIT_MS = 2000;
 const goInHistory = (tabId, direction, authorization) => onTab(tabId, async id => {
   requireTabAdmission(authorization);
+  // Only an agent tab under domain limits is checked, so no other step waits for its URL.
+  const limited = agentTabs.has(id)
+    && (navigationDomains.allowedDomains.length > 0 || navigationDomains.deniedDomains.length > 0);
+  if (!limited) {
+    await browser.tabs[direction](id);
+    return { ok: true, tabId: id };
+  }
   const before = (await browser.tabs.get(id)).url;
   const documents = tabDocuments.get(id);
   await browser.tabs[direction](id);
