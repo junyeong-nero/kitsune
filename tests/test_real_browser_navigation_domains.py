@@ -215,6 +215,33 @@ class RealBrowserNavigationDomainTests(_NavigationDomainCase):
         self.assert_blocked(self.call("/api/click", {"tabId": tab, "selector": "#away"}), "/away")
 
 
+class RealBrowserNavigationDomainHistoryTests(_NavigationDomainCase):
+    """The lists start empty, so an agent tab can hold a page the user denies later."""
+
+    BRIDGE_ENV = {}
+
+    def wait_for_url(self, tab, url):
+        deadline = time.monotonic() + 10
+        while self.tab(tab)["url"] != url:
+            self.assertLess(time.monotonic(), deadline, f"tab {tab} is at {self.tab(tab)['url']}, not {url}")
+            time.sleep(0.1)
+
+    def test_a_forward_step_onto_a_denied_page_is_stepped_back(self):
+        first, cached = self.site.origin + "/first", self.other + "/cached"
+        tab = self.open_tab(first)
+        self.assert_ok(self.call("/api/navigate", {"url": cached, "tabId": tab}))
+        self.assertTrue(self.call("/api/set-policy", {"deniedDomains": ["localhost"]})["ok"])
+        self.assert_ok(self.call("/api/back", {"tabId": tab}))
+        self.wait_for_url(tab, first)
+        sent = len(self.localhost_requests())
+        # The browser may show the denied page from its page cache, without a request to cancel.
+        result = self.call("/api/forward", {"tabId": tab})
+        self.assert_error(result, "domain_not_allowed", False)
+        self.assertEqual((result["state"]["url"], result["state"]["deniedDomains"]), (cached, ["localhost"]))
+        self.wait_for_url(tab, first)
+        self.assertEqual(len(self.localhost_requests()), sent, "nothing was sent to the denied host")
+
+
 class RealBrowserNavigationDomainPopupTests(_NavigationDomainCase):
     """With popups allowed, the page itself opens the tab, which inherits the agent's ownership."""
 

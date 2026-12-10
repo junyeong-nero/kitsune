@@ -1369,8 +1369,10 @@ const blockedNavigations = new Map();
 const NAVIGATION_DOMAINS_HINT = 'Nothing loaded: the user\'s domain limits for agent tabs exclude this site ' +
   '(state.allowedDomains, state.deniedDomains). Only the user can change them ' +
   '(KITSUNE_ALLOWED_DOMAINS, KITSUNE_DENIED_DOMAINS); stay on allowed sites or ask the user.';
-// Actions the bridge sends on its own, which must not take a report meant for the agent.
-const NAVIGATION_REPORT_SKIP = new Set(['closeTab', 'describeTarget', 'keepAlive', 'restoreActiveTab']);
+// Actions the bridge sends on its own, which must not take a report meant for the agent, and a
+// terminal sign-in, whose result goes to the user's terminal: the agent's next call carries it.
+const NAVIGATION_REPORT_SKIP = new Set(['closeTab', 'describeTarget', 'keepAlive', 'restoreActiveTab',
+  'fillCredentials']);
 const coveredDomain = (host, domains) => domains.some(domain => host === domain || host.endsWith('.' + domain));
 function navigationAllowed(url) {
   let parsed;
@@ -1417,7 +1419,7 @@ function domainNotAllowed(tabId, url) {
 // A cancelled load is reported once, by the next command on its tab (or the tab a command opened):
 // as the error of a command that can start a load when it was cancelled while that command ran (a
 // link it clicked, a redirect of the page it loaded), else as a warning on the command's result.
-const NAVIGATING_ACTIONS = new Set([...OPENER_ACTIONS, 'newTab', 'duplicateTab']);
+const NAVIGATING_ACTIONS = new Set([...OPENER_ACTIONS, 'newTab', 'duplicateTab', 'executeJS']);
 function reportBlockedNavigation(params, result, since) {
   if (!result || typeof result !== 'object' || NAVIGATION_REPORT_SKIP.has(params.action)) return result;
   const opened = Array.isArray(result.opened_tabs) ? result.opened_tabs.map(tab => tab?.tabId) : [];
@@ -3883,12 +3885,23 @@ const reloadTabBrowser = (tabId, bypassCache, authorization) => onTab(tabId, asy
 });
 
 // direction: 'goBack' or 'goForward'.
+// How long goInHistory waits for its step to show another URL before checking it (#745).
+const HISTORY_STEP_WAIT_MS = 2000;
 const goInHistory = (tabId, direction, authorization) => onTab(tabId, async id => {
   requireTabAdmission(authorization);
+  const before = (await browser.tabs.get(id)).url;
+  const documents = tabDocuments.get(id);
   await browser.tabs[direction](id);
   // A step the page cache serves sends no request for blockNavigation to cancel (#745): step back.
-  const { url } = await browser.tabs.get(id);
-  if (agentTabs.has(id) && !navigationAllowed(url)) {
+  // tabs.goBack only starts the step, so its URL is read once the tab shows another URL or document.
+  let { url } = await browser.tabs.get(id);
+  for (let waited = 0; url === before && tabDocuments.get(id) === documents && waited < HISTORY_STEP_WAIT_MS;
+    waited += 50) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    ({ url } = await browser.tabs.get(id));
+  }
+  // A tab still at its URL did not move; a load it still makes goes through blockNavigation.
+  if (url !== before && agentTabs.has(id) && !navigationAllowed(url)) {
     await browser.tabs[direction === 'goBack' ? 'goForward' : 'goBack'](id)
       .catch(() => browser.tabs.update(id, { url: 'about:blank' }));
     blockedNavigations.set(id, { url, at: Date.now() });

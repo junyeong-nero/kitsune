@@ -122,21 +122,28 @@ async function testExplicitUrlsAreRefusedBeforeTheirTabExists() {
 }
 
 async function testAHistoryStepToAnExcludedPageIsUndone() {
-  // A step the page cache serves sends no request, so blockNavigation never sees it.
+  // A step the page cache serves sends no request, so blockNavigation never sees it. tabs.goBack
+  // resolves before the tab shows the entry, as in Firefox: the tab changes 300 ms later.
   const h = await limited();
   const agent = (await h.send({ action: 'newTab', url: 'https://example.com/' })).tabId;
   const steps = [];
-  h.browser.tabs.goBack = async id => { steps.push('back'); h.tabs[id].url = 'https://other.test/cached'; };
-  h.browser.tabs.goForward = async id => { steps.push('forward'); h.tabs[id].url = 'https://example.com/'; };
-  const result = await h.send({ action: 'goBack', tabId: agent });
+  const step = (name, url) => async id => {
+    steps.push(name);
+    h.context.setTimeout(() => { h.tabs[id].url = url; }, 300);
+  };
+  const go = async command => { const pending = h.send(command); await h.tick(3000); return pending; };
+  h.browser.tabs.goBack = step('back', 'https://other.test/cached');
+  h.browser.tabs.goForward = step('forward', 'https://example.com/');
+  const result = await go({ action: 'goBack', tabId: agent });
   assert.equal(result.code, 'domain_not_allowed');
   assert.equal(result.state.url, 'https://other.test/cached');
   assert.deepEqual(steps, ['back', 'forward']);
   assert.equal(h.tabs[agent].url, 'https://example.com/');
   assert.equal((await h.send({ action: 'getPageInfo', tabId: agent })).warning, undefined, 'reported once');
   // An allowed step stays.
-  h.browser.tabs.goBack = async id => { steps.push('back'); h.tabs[id].url = 'https://docs.example.com/'; };
-  assert.equal((await h.send({ action: 'goBack', tabId: agent })).ok, true);
+  h.browser.tabs.goBack = step('back', 'https://docs.example.com/');
+  assert.equal((await go({ action: 'goBack', tabId: agent })).ok, true);
+  assert.deepEqual(steps, ['back', 'forward', 'back']);
   assert.equal(h.tabs[agent].url, 'https://docs.example.com/');
 }
 
