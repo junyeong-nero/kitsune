@@ -148,28 +148,38 @@ browser.tabs.onRemoved.addListener(tabId => {
 // A DownloadItem has no tabId, so a download counts as the action's when it was created while the
 // action ran (through its settle and navigation wait) and the tab is shown to have started it: its
 // referrer is the tab's page when the action started or ended (or that page's origin) and no other
-// tab shows such a page, or, without a referrer, its URL is one the tab requested as its page
-// meanwhile (a navigation to an attachment). A download another tab could have started, the user's
-// included, is not reported. Only the file's name and state are reported: no directory and no URL.
+// tab shows such a page, when it was created or when the result is built, or, without a referrer,
+// its URL is one the tab requested as its page meanwhile (a navigation to an attachment) and no
+// other tab requested. A download another tab could have started, the user's included, is not
+// reported. Only the file's name and state are reported: no directory and no URL.
 const DOWNLOAD_RECORD_MS = 120000;
-const createdDownloads = [];             // { id, at, referrer, url } for downloads created in the last DOWNLOAD_RECORD_MS
-const downloadWatches = new Set();       // { tabId, start, end, urls, requests } of running and recently ended actions
+// { id, at, referrer, url, tabs } for downloads created in the last DOWNLOAD_RECORD_MS; tabs: a promise
+// of the ids of the tabs whose page matched the referrer when it was created (null when unknown).
+const createdDownloads = [];
+const downloadWatches = new Set();       // { tabId, start, end, urls } of running and recently ended actions
+const pageRequests = [];                 // { tabId, url, at } of every tab's main-frame requests in the last DOWNLOAD_RECORD_MS
 browser.downloads?.onCreated?.addListener(item => {
-  createdDownloads.push({ id: item.id, at: Date.now(), referrer: typeof item.referrer === 'string' ? item.referrer : '',
-    url: typeof item.url === 'string' ? item.url : '' });
+  const download = { id: item.id, at: Date.now(), referrer: typeof item.referrer === 'string' ? item.referrer : '',
+    url: typeof item.url === 'string' ? item.url : '' };
+  if (download.referrer && [...downloadWatches].some(watch => watch.end == null)) {
+    download.tabs = browser.tabs.query({}).then(tabs => tabs
+      .filter(tab => typeof tab.url === 'string' && referredBy(download.referrer, [tab.url])).map(tab => tab.id), () => null);
+  }
+  createdDownloads.push(download);
   forgetOldDownloads();
 });
-// A main-frame request of a tab an action is running on.
 function noteDownloadRequest(tabId, url) {
-  for (const watch of downloadWatches) if (watch.tabId === tabId && watch.end == null) watch.requests.push(url);
+  pageRequests.push({ tabId, url, at: Date.now() });
+  forgetOldDownloads();
 }
 function forgetOldDownloads() {
   const old = Date.now() - DOWNLOAD_RECORD_MS;
   while (createdDownloads.length && createdDownloads[0].at < old) createdDownloads.shift();
+  while (pageRequests.length && pageRequests[0].at < old) pageRequests.shift();
   for (const watch of downloadWatches) if (watch.end != null && watch.end < old) downloadWatches.delete(watch);
 }
 async function watchDownloads(tabId) {
-  const watch = { tabId, start: Date.now(), end: null, urls: [], requests: [] };
+  const watch = { tabId, start: Date.now(), end: null, urls: [] };
   downloadWatches.add(watch);
   forgetOldDownloads();
   const url = await tabUrl(tabId);
@@ -189,18 +199,21 @@ function referredBy(referrer, urls) {
     }
   });
 }
-// otherTabUrls: the URLs every other tab shows now.
-function attributedDownloads(watch, downloads, watches, otherTabUrls) {
+// otherTabUrls: the URLs every other tab shows now. A download's tabs are resolved (createdTabs).
+function attributedDownloads(watch, downloads, watches, otherTabUrls, requests) {
   return downloads.filter(download => {
     if (download.at < watch.start || download.at > watch.end) return false;
+    if (!download.referrer) {
+      // Another tab's request for the URL, also one shortly before the action, could have started it.
+      const requested = requests.filter(request => request.url === download.url && request.at <= watch.end);
+      return !!download.url && requested.some(request => request.tabId === watch.tabId && request.at >= watch.start) &&
+        requested.every(request => request.tabId === watch.tabId);
+    }
     const others = [...watches].filter(other => other.tabId !== watch.tabId && other.start <= download.at &&
       (other.end ?? Infinity) >= download.at);
-    if (!download.referrer) {
-      return !!download.url && watch.requests.includes(download.url) &&
-        !others.some(other => other.requests.includes(download.url));
-    }
     return referredBy(download.referrer, watch.urls) && !others.some(other => referredBy(download.referrer, other.urls)) &&
-      !referredBy(download.referrer, otherTabUrls);
+      !referredBy(download.referrer, otherTabUrls) && download.createdTabs !== null &&
+      !download.createdTabs?.some(tabId => tabId !== watch.tabId);
   });
 }
 const publicDownload = item => ({ id: item.id,
@@ -213,10 +226,15 @@ async function addActionDownloads(watch, params, result) {
   if (!ownsTab(params.tabId, params.ownerId, params.sessionId)) return;
   const created = createdDownloads.filter(download => download.at >= watch.start && download.at <= watch.end);
   if (!created.length) return;
-  const tabs = await browser.tabs.query({}).catch(() => null);
-  if (!tabs) return;
-  const otherTabUrls = tabs.filter(tab => tab.id !== watch.tabId && typeof tab.url === 'string').map(tab => tab.url);
-  const ids = attributedDownloads(watch, created, downloadWatches, otherTabUrls).slice(-20).map(download => download.id);
+  let otherTabUrls = [];
+  if (created.some(download => download.referrer)) {
+    const tabs = await browser.tabs.query({}).catch(() => null);
+    if (!tabs) return;
+    otherTabUrls = tabs.filter(tab => tab.id !== watch.tabId && typeof tab.url === 'string').map(tab => tab.url);
+    for (const download of created) if (download.tabs) download.createdTabs = await download.tabs;
+  }
+  const ids = attributedDownloads(watch, created, downloadWatches, otherTabUrls, pageRequests).slice(-20)
+    .map(download => download.id);
   if (!ids.length) return;
   const items = await Promise.all(ids.map(id => browser.downloads.search({ id }).then(found => found[0], () => null)));
   const downloads = items.filter(Boolean).map(publicDownload);

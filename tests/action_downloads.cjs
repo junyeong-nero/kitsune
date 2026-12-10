@@ -40,6 +40,8 @@ function harness(onClick = () => {}, secondUrl = 'https://shop.example/invoices'
     // A main-frame request of the tab, as webRequest reports it.
     request: (tabId, url) => webRequest.onBeforeRequest.emit({ tabId, requestId: `r${tabId}`, url, type: 'main_frame' }),
     finish: id => { items.get(id).state = 'complete'; },
+    closeTab: id => { delete tabs[id]; },
+    showUrl: (id, url) => { tabs[id] = { ...tabs[id], url }; },
     advance: ms => { now += ms; },
   };
   const browser = {
@@ -104,6 +106,14 @@ async function main() {
   const twin = harness(h => h.download(9, 'https://shop.example/orders'), 'https://shop.example/orders');
   assert.deepEqual(await twin.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
 
+  // A tab that showed the referrer's page when the download was created could have started it, also
+  // when it closed or left that page before the result.
+  const closed = harness(h => { h.download(9, 'https://shop.example/orders'); h.closeTab(2); }, 'https://shop.example/orders');
+  assert.deepEqual(await closed.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
+  const left = harness(h => { h.download(9, 'https://shop.example/orders'); h.showUrl(2, 'https://shop.example/elsewhere'); },
+    'https://shop.example/orders');
+  assert.deepEqual(await left.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
+
   // Without a referrer, only a download of a URL the tab requested as its page during the action (a
   // navigation to an attachment) is the action's; one from anywhere else is not.
   const attachment = 'https://files.example/export.csv';
@@ -113,6 +123,13 @@ async function main() {
   assert.deepEqual(await typed.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
   const userRequest = harness(h => { h.request(3, attachment); h.download(10, '', '/tmp/export.csv', 'in_progress', attachment); });
   assert.deepEqual(await userRequest.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
+  // The user's tab, which no action watches, requested the same URL: either download could be the user's.
+  const both = harness(h => {
+    h.request(1, attachment);
+    h.request(3, attachment);
+    h.download(10, '', '/tmp/export.csv', 'in_progress', attachment);
+  });
+  assert.deepEqual(await both.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
 
   // A download another page started meanwhile (the user's mail tab) is not this action's.
   const other = harness(h => h.download(11, 'https://mail.example/inbox'));
