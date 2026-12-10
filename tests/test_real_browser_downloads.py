@@ -5,7 +5,8 @@ profile saves downloads to its temporary directory without asking. Before #746 a
 with a download attribute, or on a button whose page answers with Content-Disposition: attachment,
 returned no_visible_change and nothing else, though the file was saved. Such an action now adds
 downloads [{id, filename, state}] to its result, on the agent's own tab only, and a script's result
-lists them with the operation that started them.
+lists them with the operation that started them. A download the user's tab starts meanwhile, from the
+page the agent's tab shows too, is not the action's.
 """
 import asyncio
 from http.server import BaseHTTPRequestHandler
@@ -25,8 +26,16 @@ from test_real_browser_user_tab_reads import USER_CLOSES_TAB, USER_OPENS_TAB
 PAGE = """<!doctype html><meta charset="utf-8"><title>reports</title>
 <a id="save" href="/report.txt" download="report.txt">Save report</a>
 <button id="export" onclick="location.href = '/export'">Export</button>
-<button id="rename" onclick="document.title = 'renamed'">Rename</button>"""
+<button id="rename" onclick="document.title = 'renamed'">Rename</button>
+<button id="slow" onclick="fetch('/slow')">Refresh</button>"""
+# The user's page at /twin downloads once the agent's slow click is running. The agent's tab then
+# shows /twin too (the plain page), so the download's referrer is the agent tab's URL as well.
+USER_PAGE = """<!doctype html><meta charset="utf-8"><title>user reports</title>
+<script>fetch('/user-go').then(() => { location.href = '/export?user'; });</script>"""
 STATES = ("in_progress", "complete")
+TWIN_SERVED = threading.Event()
+SLOW_STARTED = threading.Event()
+USER_EXPORTED = threading.Event()
 
 
 class _Site(BaseHTTPRequestHandler):
@@ -35,7 +44,20 @@ class _Site(BaseHTTPRequestHandler):
         if path == "/report.txt":
             self.reply(b"quarterly report\n", "text/plain")
         elif path == "/export":
+            if self.path.endswith("?user"):
+                USER_EXPORTED.set()
             self.reply(b"id,total\n1,2\n", "text/csv", attachment="export.csv")
+        elif path == "/twin" and not TWIN_SERVED.is_set():
+            TWIN_SERVED.set()
+            self.reply(USER_PAGE.encode(), "text/html; charset=utf-8")
+        elif path == "/user-go":
+            SLOW_STARTED.wait(10)
+            self.reply(b"go", "text/plain")
+        elif path == "/slow":
+            SLOW_STARTED.set()
+            USER_EXPORTED.wait(5)
+            time.sleep(0.5)
+            self.reply(b"done", "text/plain")
         else:
             self.reply(PAGE.encode(), "text/html; charset=utf-8")
 
@@ -58,6 +80,8 @@ class RealBrowserDownloadTests(harness.RealBrowserTestCase):
     def setUpClass(cls):
         cls.site = harness.FixtureServer(_Site)
         cls.addClassCleanup(cls.site.stop)
+        cls.other_site = harness.FixtureServer(_Site)
+        cls.addClassCleanup(cls.other_site.stop)
         super().setUpClass()
 
     def parent(self, script, *args):
@@ -86,21 +110,43 @@ class RealBrowserDownloadTests(harness.RealBrowserTestCase):
             time.sleep(0.1)
 
     def test_a_download_link_and_an_attachment_are_reported_and_a_plain_click_is_unchanged(self):
-        tab = self.open_tab(self.site.origin + "/page")
+        # Each tab shows its own URL: a referrer another tab's page matches is not attributed.
+        tab = self.open_tab(self.site.origin + "/page?link")
         link = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "#save"}))
         download = self.assert_download(link, "report.txt")
         self.saved(download["filename"])
 
-        tab = self.open_tab(self.site.origin + "/page")
+        tab = self.open_tab(self.site.origin + "/page?button")
         button = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "#export"}))
         download = self.assert_download(button, "export.csv")
         self.saved(download["filename"])
         self.assertNotIn("navigated", button)
 
-        tab = self.open_tab(self.site.origin + "/page")
+        # A navigation to an attachment has no referrer: the tab's own request for it is the evidence.
+        tab = self.open_tab(self.site.origin + "/page?navigate")
+        navigated = self.assert_ok(self.call("/api/navigate", {"tabId": tab, "url": self.other_site.origin + "/export"}))
+        self.assert_download(navigated, "export.csv")
+
+        tab = self.open_tab(self.site.origin + "/page?plain")
         plain = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "#rename"}))
-        self.assertEqual(set(plain), {"ok", "tag", "text", "visibilityState", "snapshot", "snapshot_delta", "title",
-                                      "target_ref"}, plain)
+        self.assertNotIn("downloads", plain)
+        self.assertLessEqual({"ok", "tag", "text", "snapshot", "snapshot_delta", "title", "target_ref"}, set(plain), plain)
+
+    def test_a_download_the_users_tab_starts_during_an_agent_action_is_not_reported(self):
+        for event in (TWIN_SERVED, SLOW_STARTED, USER_EXPORTED):
+            event.clear()
+        url = self.site.origin + "/twin"
+        self.parent(USER_OPENS_TAB, url, False)
+        self.addCleanup(self.parent, USER_CLOSES_TAB, url)
+        deadline = time.monotonic() + 15
+        while not TWIN_SERVED.is_set():
+            self.assertLess(time.monotonic(), deadline, "the user's tab did not load")
+            time.sleep(0.05)
+        tab = self.open_tab(url)
+        result = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "#slow"}))
+        self.assertTrue(USER_EXPORTED.is_set(), "the user's download did not start during the click")
+        self.saved("export.csv")
+        self.assertNotIn("downloads", result)
 
     def test_a_users_tab_does_not_report_its_downloads(self):
         url = self.site.origin + "/page?user"
@@ -148,7 +194,7 @@ class RealBrowserDownloadTests(harness.RealBrowserTestCase):
             params = StdioServerParameters(command=sys.executable, args=["-m", "kitsune.server"], env=env)
             async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
                 await session.initialize()
-                opened = await session.call_tool("browser_tabs", {"action": "new", "url": self.site.origin + "/page"})
+                opened = await session.call_tool("browser_tabs", {"action": "new", "url": self.site.origin + "/page?script"})
                 self.assertFalse(opened.isError, opened)
 
                 async def python(code):

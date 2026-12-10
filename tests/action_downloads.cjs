@@ -16,24 +16,29 @@ function event() {
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-// onClick(h, msg) runs when a click reaches the page, before the click replies.
-function harness(onClick = () => {}) {
+// onClick(h, msg) runs when a click reaches the page, before the click replies. Tabs 1 and 2 are
+// agent tabs; tab 3 is the user's, on secondUrl.
+function harness(onClick = () => {}, secondUrl = 'https://shop.example/invoices') {
   let now = 1000;
   const tabs = {
     1: { id: 1, url: 'https://shop.example/orders#top', status: 'complete', active: true, windowId: 3 },
-    2: { id: 2, url: 'https://shop.example/invoices', status: 'complete', active: false, windowId: 3 },
+    2: { id: 2, url: secondUrl, status: 'complete', active: false, windowId: 3 },
     3: { id: 3, url: 'https://mail.example/inbox', status: 'complete', active: false, windowId: 3 },
   };
   const items = new Map();
   const onCreated = event();
+  const webRequest = { onBeforeRequest: event(), onHeadersReceived: event(), onCompleted: event(), onErrorOccurred: event() };
   const h = {
     send: command => context.handleCommand({ includeSnapshot: false, ...command })
       .then(result => JSON.parse(JSON.stringify(result))),
     // A download the browser created now, as downloads.onCreated reports it.
-    download: (id, referrer, filename = `/tmp/kitsune-downloads/file-${id}.txt`, state = 'in_progress') => {
-      items.set(id, { id, referrer, filename, state, url: 'https://files.example/secret?token=1' });
+    download: (id, referrer, filename = `/tmp/kitsune-downloads/file-${id}.txt`, state = 'in_progress',
+      url = 'https://files.example/secret?token=1') => {
+      items.set(id, { id, referrer, filename, state, url });
       onCreated.emit({ ...items.get(id), filename: '' });
     },
+    // A main-frame request of the tab, as webRequest reports it.
+    request: (tabId, url) => webRequest.onBeforeRequest.emit({ tabId, requestId: `r${tabId}`, url, type: 'main_frame' }),
     finish: id => { items.get(id).state = 'complete'; },
     advance: ms => { now += ms; },
   };
@@ -53,6 +58,7 @@ function harness(onClick = () => {}) {
       onCreated,
       search: async ({ id }) => items.has(id) ? [{ ...items.get(id) }] : [],
     },
+    webRequest,
     windows: { getLastFocused: async () => ({ id: 99, focused: true }) },
     runtime: { onMessage: event(), onStartup: event(), onInstalled: event() },
   };
@@ -88,9 +94,25 @@ async function main() {
   assert.deepEqual(await done.send({ action: 'click', tabId: 1, selector: '#export' }),
     { ok: true, downloads: [{ id: 8, filename: 'export.csv', state: 'complete' }] });
 
-  // A referrer cut to the origin (cross-origin) still names the tab's page; no referrer is attributed by time.
-  const origin = harness(h => { h.download(9, 'https://shop.example/'); h.download(10, ''); });
-  assert.deepEqual((await origin.send({ action: 'click', tabId: 1, selector: '#b' })).downloads.map(d => d.id), [9, 10]);
+  // A referrer cut to the origin (cross-origin) still names the tab's page, unless another tab shows that
+  // origin too: the user's tab on the same site could have started it.
+  const origin = harness(h => h.download(9, 'https://shop.example/'), 'https://docs.example/');
+  assert.deepEqual((await origin.send({ action: 'click', tabId: 1, selector: '#b' })).downloads.map(d => d.id), [9]);
+  const sameSite = harness(h => h.download(9, 'https://shop.example/'));
+  assert.deepEqual(await sameSite.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
+  // So does a full referrer that another tab shows.
+  const twin = harness(h => h.download(9, 'https://shop.example/orders'), 'https://shop.example/orders');
+  assert.deepEqual(await twin.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
+
+  // Without a referrer, only a download of a URL the tab requested as its page during the action (a
+  // navigation to an attachment) is the action's; one from anywhere else is not.
+  const attachment = 'https://files.example/export.csv';
+  const navigated = harness(h => { h.request(1, attachment); h.download(10, '', '/tmp/export.csv', 'in_progress', attachment); });
+  assert.deepEqual((await navigated.send({ action: 'click', tabId: 1, selector: '#b' })).downloads.map(d => d.id), [10]);
+  const typed = harness(h => h.download(10, '', '/tmp/export.csv', 'in_progress', attachment));
+  assert.deepEqual(await typed.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
+  const userRequest = harness(h => { h.request(3, attachment); h.download(10, '', '/tmp/export.csv', 'in_progress', attachment); });
+  assert.deepEqual(await userRequest.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
 
   // A download another page started meanwhile (the user's mail tab) is not this action's.
   const other = harness(h => h.download(11, 'https://mail.example/inbox'));
@@ -109,7 +131,7 @@ async function main() {
   assert.equal(userResult.downloads, undefined);
 
   // Two tabs acting at once: a download whose referrer names one tab's page is that tab's; one
-  // without a referrer could be either's and is reported on neither.
+  // without a referrer that neither requested is reported on neither.
   let release;
   const holding = new Promise(resolve => { release = resolve; });
   const concurrent = harness(async (h, msg, tabId) => {

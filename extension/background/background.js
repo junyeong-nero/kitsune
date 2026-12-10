@@ -84,7 +84,9 @@ const mainFrameRequest = (tabId, requestId) => {
   return started;
 };
 browser.webRequest?.onBeforeRequest.addListener(({ tabId, requestId, url }) => {
-  if (tabId >= 0) Object.assign(mainFrameRequest(tabId, requestId), { url, answered: false });
+  if (tabId < 0) return;
+  Object.assign(mainFrameRequest(tabId, requestId), { url, answered: false });
+  noteDownloadRequest(tabId, url);
 }, MAIN_FRAME);
 // Requests that keep an action's delta waiting (settleAfterAction, #348).
 const SETTLE_REQUEST_FILTER = { urls: ['<all_urls>'], types: ['xmlhttprequest', 'script', 'sub_frame'] };
@@ -144,24 +146,30 @@ browser.tabs.onRemoved.addListener(tabId => {
 
 // ── Downloads an action starts (#746) ──
 // A DownloadItem has no tabId, so a download counts as the action's when it was created while the
-// action ran (through its settle and navigation wait) and, when it has a referrer, that referrer is
-// a document the tab showed then. A download another tab's action, running at the same time, could
-// have started as well is reported on neither. Only the file's name and state are reported: no
-// directory and no URL, which browser_downloads list holds for approval.
+// action ran (through its settle and navigation wait) and the tab is shown to have started it: its
+// referrer is the tab's page when the action started or ended (or that page's origin) and no other
+// tab shows such a page, or, without a referrer, its URL is one the tab requested as its page
+// meanwhile (a navigation to an attachment). A download another tab could have started, the user's
+// included, is not reported. Only the file's name and state are reported: no directory and no URL.
 const DOWNLOAD_RECORD_MS = 120000;
-const createdDownloads = [];             // { id, at, referrer } for downloads created in the last DOWNLOAD_RECORD_MS
-const downloadWatches = new Set();       // { tabId, start, end, urls } of running and recently ended actions
+const createdDownloads = [];             // { id, at, referrer, url } for downloads created in the last DOWNLOAD_RECORD_MS
+const downloadWatches = new Set();       // { tabId, start, end, urls, requests } of running and recently ended actions
 browser.downloads?.onCreated?.addListener(item => {
-  createdDownloads.push({ id: item.id, at: Date.now(), referrer: typeof item.referrer === 'string' ? item.referrer : '' });
+  createdDownloads.push({ id: item.id, at: Date.now(), referrer: typeof item.referrer === 'string' ? item.referrer : '',
+    url: typeof item.url === 'string' ? item.url : '' });
   forgetOldDownloads();
 });
+// A main-frame request of a tab an action is running on.
+function noteDownloadRequest(tabId, url) {
+  for (const watch of downloadWatches) if (watch.tabId === tabId && watch.end == null) watch.requests.push(url);
+}
 function forgetOldDownloads() {
   const old = Date.now() - DOWNLOAD_RECORD_MS;
   while (createdDownloads.length && createdDownloads[0].at < old) createdDownloads.shift();
   for (const watch of downloadWatches) if (watch.end != null && watch.end < old) downloadWatches.delete(watch);
 }
 async function watchDownloads(tabId) {
-  const watch = { tabId, start: Date.now(), end: null, urls: [] };
+  const watch = { tabId, start: Date.now(), end: null, urls: [], requests: [] };
   downloadWatches.add(watch);
   forgetOldDownloads();
   const url = await tabUrl(tabId);
@@ -181,13 +189,18 @@ function referredBy(referrer, urls) {
     }
   });
 }
-function attributedDownloads(watch, downloads, watches) {
+// otherTabUrls: the URLs every other tab shows now.
+function attributedDownloads(watch, downloads, watches, otherTabUrls) {
   return downloads.filter(download => {
     if (download.at < watch.start || download.at > watch.end) return false;
     const others = [...watches].filter(other => other.tabId !== watch.tabId && other.start <= download.at &&
       (other.end ?? Infinity) >= download.at);
-    if (!download.referrer) return !others.length;
-    return referredBy(download.referrer, watch.urls) && !others.some(other => referredBy(download.referrer, other.urls));
+    if (!download.referrer) {
+      return !!download.url && watch.requests.includes(download.url) &&
+        !others.some(other => other.requests.includes(download.url));
+    }
+    return referredBy(download.referrer, watch.urls) && !others.some(other => referredBy(download.referrer, other.urls)) &&
+      !referredBy(download.referrer, otherTabUrls);
   });
 }
 const publicDownload = item => ({ id: item.id,
@@ -198,7 +211,12 @@ async function addActionDownloads(watch, params, result) {
   const url = await tabUrl(watch.tabId);
   if (url && !watch.urls.includes(url)) watch.urls.push(url);
   if (!ownsTab(params.tabId, params.ownerId, params.sessionId)) return;
-  const ids = attributedDownloads(watch, createdDownloads, downloadWatches).slice(-20).map(download => download.id);
+  const created = createdDownloads.filter(download => download.at >= watch.start && download.at <= watch.end);
+  if (!created.length) return;
+  const tabs = await browser.tabs.query({}).catch(() => null);
+  if (!tabs) return;
+  const otherTabUrls = tabs.filter(tab => tab.id !== watch.tabId && typeof tab.url === 'string').map(tab => tab.url);
+  const ids = attributedDownloads(watch, created, downloadWatches, otherTabUrls).slice(-20).map(download => download.id);
   if (!ids.length) return;
   const items = await Promise.all(ids.map(id => browser.downloads.search({ id }).then(found => found[0], () => null)));
   const downloads = items.filter(Boolean).map(publicDownload);
