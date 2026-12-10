@@ -39,7 +39,8 @@ Reopen the clients you selected, or run `/reload` in Pi.
 
     - `--list` shows each supported client, its detection status, its config path and its
       [skill](#agent-skill). It doesn't write anything.
-    - `--auto` registers only detected clients, without a prompt.
+    - `--auto` registers only detected clients, without a prompt. It also removes Kitsune's
+      [skill](#agent-skill) where no detected client reads it.
 
     Setup edits the `kitsune` entry in each selected client's user config. It switches standard PyPI
     commands, including version pins, to `@latest` and keeps settings such as `env`. Unchecked clients'
@@ -48,9 +49,9 @@ Reopen the clients you selected, or run `/reload` in Pi.
 
 ### Agent skill
 
-Setup also installs the `kitsune-browser` agent skill for the selected clients that read skills.
-It is a short guide to browsing with `browser_run_python`. The client lists only its name and
-description, and the agent reads the rest when a browser task starts.
+Setup also installs the `kitsune-browser` agent skill for the selected clients it registers that
+read skills. It is a short guide to browsing with `browser_run_python`. The client lists only its
+name and description, and the agent reads the rest when a browser task starts.
 
 | Client | Skill file |
 | --- | --- |
@@ -86,7 +87,10 @@ popup should say **Connected**. Once you see your tabs, [try a first task](try-i
 
 ### Manual registration
 
-If you prefer to configure a client yourself, register the **server** command without `setup`:
+If you prefer to configure a client yourself, register the **server** command without `setup`.
+For the [agent skill](#agent-skill), copy
+[`src/kitsune/skill/SKILL.md`](https://github.com/junyeong-nero/kitsune/blob/main/src/kitsune/skill/SKILL.md)
+to `<skills directory>/kitsune-browser/SKILL.md`; setup leaves a copy without its version stamp unchanged.
 
 === "Claude Code"
 
@@ -226,7 +230,7 @@ Restart the client to update. If an older config keeps launching a cached versio
 To keep a version pin, edit it manually instead. In a checkout: `git pull && uv sync`.
 
 **Skill.** The [agent skill](#agent-skill) does not update with the server. Rerun setup after an
-upgrade; `setup --list` marks an older skill `stale`.
+upgrade; `setup --list` shows a skill whose version differs from setup's.
 
 **Bridge.** The MCP server restarts a bridge whose `build` differs from its own, briefly
 interrupting other clients; `KITSUNE_NO_BRIDGE_RESTART=1` opts out. Manage it manually with
