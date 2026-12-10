@@ -193,12 +193,12 @@ def skill_text() -> str:
 def installed_skill(directory: Path) -> str | None:
     """The version stamped into the Kitsune skill in directory; None if directory is missing or empty.
 
-    Raises ValueError for a directory that holds anything else."""
+    Raises ValueError for a directory that holds anything else, and OSError when it cannot be read."""
     try:
         text = (directory / "SKILL.md").read_text(encoding="utf-8")
     except FileNotFoundError:
         text = "" if directory.is_dir() and any(directory.iterdir()) else None
-    except (OSError, UnicodeDecodeError):
+    except (NotADirectoryError, UnicodeDecodeError):
         text = ""
     if text is None:
         return None
@@ -210,11 +210,11 @@ def installed_skill(directory: Path) -> str | None:
 
 
 def install_skill(directory: Path) -> str:
-    version, text = installed_skill(directory), skill_text().encode("utf-8")
-    if version is not None and _read(directory / "SKILL.md") == text:
+    version, text, path = installed_skill(directory), skill_text(), directory / "SKILL.md"
+    original = _read(path)
+    if version is not None and original == text.encode("utf-8"):
         return "Skill up to date"
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "SKILL.md").write_bytes(text)
+    _save(path.resolve(), original, text)
     return "Installed skill" if version is None else f"Updated skill from {version}"
 
 
@@ -225,10 +225,11 @@ def remove_skill(directory: Path) -> str | None:
     except ValueError:
         return None  # not Kitsune's to remove
     (directory / "SKILL.md").unlink()
-    try:
-        directory.rmdir()
-    except OSError:
-        pass  # files the user added, or a symlinked directory
+    if not directory.is_symlink():  # a linked skill folder stays, and so does its target
+        try:
+            directory.rmdir()
+        except OSError:
+            pass  # files the user added
     return "Removed skill"
 
 
@@ -237,20 +238,28 @@ def skill_status(directory: Path) -> str:
         version = installed_skill(directory)
     except ValueError:
         return f"skill: {directory} is not Kitsune's"
+    except OSError as exc:
+        return f"skill: {directory}: {exc.strerror or exc}"
     if version is None:
         return "skill: not installed"
     if version != PACKAGE_VERSION:
-        return f"skill: {directory} ({version}, stale; setup installs {PACKAGE_VERSION})"
+        # An older cached setup may list a newer skill, so this says differs, not stale.
+        return f"skill: {directory} differs ({version}; setup installs {PACKAGE_VERSION})"
     return f"skill: {directory} ({version})"
 
 
 def update_skills(supported: list[Client], selected: list[Client], registered: list[Client]) -> int:
     """Install the skill for registered clients and remove Kitsune's skill that no selected client
     reads. Returns the number of failures."""
-    failures = 0
-    for directory in dict.fromkeys(c.skills / SKILL_NAME for c in supported if c.skills):
-        readers = [c for c in supported if c.skills and c.skills / SKILL_NAME == directory]
+    failures, groups = 0, {}
+    # A symlinked skills directory (~/.claude/skills -> ~/.agents/skills) makes two paths one skill: decide
+    # once for every client that reads it, or one client's removal undoes another's install.
+    for client in supported:
+        if client.skills:
+            groups.setdefault((client.skills / SKILL_NAME).resolve(), []).append(client)
+    for readers in groups.values():
         installed_for = [c.name for c in readers if c in registered]
+        directory = next((c for c in readers if c in registered), readers[0]).skills / SKILL_NAME
         try:
             if installed_for:
                 print(f"{', '.join(installed_for)}: {install_skill(directory)} ({directory})")

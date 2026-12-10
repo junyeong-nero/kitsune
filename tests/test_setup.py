@@ -238,7 +238,7 @@ class SetupTests(unittest.TestCase):
         self.skill().write_text(old, encoding="utf-8")
         _, out, _ = self.run_setup("--list")
         codex = next(line for line in out.splitlines() if line.startswith("Codex CLI"))
-        self.assertIn(f"(0.0.1, stale; setup installs {setup.PACKAGE_VERSION})", codex)
+        self.assertIn(f"differs (0.0.1; setup installs {setup.PACKAGE_VERSION})", codex)
         self.assertIn("Claude Code (not detected)", out)
         self.assertIn("skill: not installed", out)
         self.assertNotIn("skill", next(line for line in out.splitlines() if line.startswith("Claude Desktop")))
@@ -265,11 +265,42 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), mine)
         self.assertIn("is not Kitsune's", self.run_setup("--list")[1])
 
+    def test_a_skill_folder_without_skill_md_is_left_unchanged(self):
+        self.binaries["codex"] = "codex"
+        folder = self.skill().parent
+        folder.mkdir(parents=True)
+        (folder / "notes.md").write_text("mine", encoding="utf-8")
+        code, _, err = self.run_setup("--auto")
+        self.assertEqual(code, 1)
+        self.assertIn(f"Codex CLI: {folder} is not Kitsune's skill; left unchanged", err)
+        self.assertEqual(self.run_setup(keys="\x1b[B \r")[:2], (0, "No clients selected.\n"))  # nothing to remove
+        self.assertEqual([p.name for p in folder.iterdir()], ["notes.md"])
+
+    def test_a_symlinked_skills_directory_is_one_skill(self):
+        self.binaries["claude"] = "claude"
+        (self.home / ".agents/skills").mkdir(parents=True)
+        try:
+            (self.home / ".claude").mkdir()
+            (self.home / ".claude/skills").symlink_to(self.home / ".agents/skills", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unsupported")
+        code, out, err = self.run_setup("--auto")  # only Claude Code; Codex, Pi, Cursor and OpenCode unchecked
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Claude Code: Installed skill", out)
+        self.assertNotIn("Removed", out)
+        self.assertEqual(self.skill().read_text(encoding="utf-8"), setup.skill_text())
+
+        code, out, _ = self.run_setup(keys=" \r")  # uncheck Claude Code too: the one copy goes
+        self.assertIn("Claude Code, Codex CLI, Pi, Cursor, OpenCode: Removed skill", out)
+        self.assertFalse(self.skill().exists())
+        self.assertTrue((self.home / ".claude/skills").is_symlink(), "the link stays")
+
     def test_unchecked_clients_lose_only_the_skill_kitsune_wrote(self):
         for name in ("claude", "codex"):
             self.binaries[name] = name
         self.assertEqual(self.run_setup("--auto")[0], 0)
         (self.skill().parent / "notes.md").write_text("mine", encoding="utf-8")
+        claude_config = (self.home / ".claude.json").read_bytes()
 
         code, out, err = self.run_setup(keys=" \r")  # uncheck Claude Code; Codex stays
         self.assertEqual((code, err), (0, ""))
@@ -277,7 +308,8 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(self.skill(".claude/skills").parent.exists())
         self.assertTrue((self.home / ".claude/skills").is_dir(), "the skills directory stays")
         self.assertTrue(self.skill().is_file(), "Codex still reads it")
-        self.assertTrue((self.home / ".claude.json").is_file(), "an unchecked client's config is not changed")
+        self.assertEqual((self.home / ".claude.json").read_bytes(), claude_config,
+                         "an unchecked client's config is not changed")
 
         code, out, err = self.run_setup(keys=" \x1b[B \r")  # uncheck both detected clients
         self.assertEqual((code, err), (0, ""))
