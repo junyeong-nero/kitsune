@@ -9,7 +9,7 @@ KITSUNE_E2E_BROWSER=/Applications/Zen.app/Contents/MacOS/zen \
 API, kept small so suites can rely on it:
 - RealBrowserTestCase: base class for a suite, skipped without KITSUNE_E2E_BROWSER.
   setUpClass gives each class a temporary directory holding the browser profile, the
-  browser's HOME and the bridge's HOME/KITSUNE_HOME; a real bridge on spare ports
+  browser's HOME, its download directory (cls.browser.downloads) and the bridge's HOME/KITSUNE_HOME; a real bridge on spare ports
   (cls.bridge, test_bridge_security.Bridge); and a headless browser running a copy of the
   extension whose bridge URL points at that bridge (cls.browser). The bridge's
   KITSUNE_EXTENSION_DIR names that copy, so its developer-build check compares the
@@ -271,10 +271,18 @@ class RealBrowser:
             (self.extension / "background" / name).write_text(script, encoding="utf-8")
             manifest["background"]["scripts"].append(f"background/{name}")
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.downloads = self.root / "downloads"
         self.profile.mkdir()
         self.home.mkdir()
+        self.downloads.mkdir()
+        # Downloads go to the temporary directory without asking, never to the user's Downloads folder,
+        # whatever the browser's default download folder follows.
+        download_prefs = {"browser.download.dir": str(self.downloads), "browser.download.folderList": 2,
+                          "browser.download.useDownloadDir": True,
+                          "browser.download.always_ask_before_handling_new_types": False}
         (self.profile / "user.js").write_text(
-            "".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in {**BASE_PREFS, **prefs}.items()),
+            "".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n"
+                    for k, v in {**BASE_PREFS, **download_prefs, **prefs}.items()),
             encoding="utf-8")
 
     def start(self):
