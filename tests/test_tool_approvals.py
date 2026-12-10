@@ -24,6 +24,13 @@ CATALOG = (ROOT / "extension" / "background" / "tool-approvals.js").read_text()
 KNOWN_TOOLS = set(server.TOOL_GROUPS) | {"browser_run_python"}
 
 
+def setUpModule():
+    # #743: script results here do not depend on the developer's ~/.kitsune/helpers.
+    helpers = patch.object(server, "HELPERS_DIRECTORY", None)
+    helpers.start()
+    unittest.addModuleCleanup(helpers.stop)
+
+
 def bridge_routes() -> set[str]:
     handler = bridge.BridgeHandler.__new__(bridge.BridgeHandler)
     handler.authorized = Mock(return_value=True)
