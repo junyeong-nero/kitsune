@@ -88,6 +88,15 @@ class HintTests(HelperDirectoryTestCase):
         self.assertEqual(shown, {"example.com"})
         self.assertIsNone(site_helpers.hint(self.directory, ["https://example.com/"], shown))
 
+    def test_hint_lists_eight_names_each_cut_to_forty_characters(self):
+        long = "search_" + "x" * 50
+        self.save("example.com.py", "".join(f"def {name}(tab):\n    pass\n" for name in
+                                             [long, *(f"read_{i}" for i in range(11))]))
+        line = site_helpers.hint(self.directory, ["https://example.com/"], set())
+        names = line[line.index("(") + 1:line.index(";")].split(", ")
+        self.assertEqual(names, [long[:39] + "…", *(f"read_{i}" for i in range(7)), "+4 more"])
+        self.assertEqual(len(names[0]), 40)
+
     def test_hint_without_a_matching_file_or_directory_is_none(self):
         self.save("example.com.py", SHOP)
         shown = set()
@@ -148,6 +157,13 @@ class WorkerTests(HelperDirectoryTestCase):
         self.assertIn("No site helper example_org", result["output"])
         listed = self.run_script("result = repr(helpers)")["result"]
         self.assertEqual(listed, f"<site helpers in {self.directory}: example_com>")
+
+    def test_two_files_with_the_same_name_raise_naming_both(self):
+        self.save("a-b.com.py", "VALUE = 1\n")
+        self.save("a.b.com.py", "VALUE = 2\n")
+        result = self.run_script("result = hasattr(helpers, 'a_b_com')\nhelpers.a_b_com")
+        self.assertIn(f"AttributeError: Site helper a_b_com is ambiguous: a-b.com.py, a.b.com.py in {self.directory} "
+                      "all map to it", result["output"])
 
     def test_helpers_off_raise_on_access(self):
         import asyncio

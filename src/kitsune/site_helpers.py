@@ -53,6 +53,11 @@ def helper_domain(domain: str, domains: set[str]) -> str | None:
                 None)
 
 
+# A hint lists this many of a helper's names, each up to NAME_LIMIT characters, then how many more.
+NAMES_LISTED = 8
+NAME_LIMIT = 40
+
+
 def _describe(directory: str, domain: str) -> str | None:
     """One hint clause: the helper's public functions and classes, its notes and its modification date."""
     path = os.path.join(directory, domain + ".py")
@@ -69,7 +74,10 @@ def _describe(directory: str, domain: str) -> str | None:
                  and not node.name.startswith("_")]
     except (SyntaxError, ValueError) as error:  # a source that is not UTF-8 is a SyntaxError too
         names = [f"does not parse: line {error.lineno}" if getattr(error, "lineno", None) else "does not parse"]
-    details = [", ".join(names)] if names else []
+    shown = [name if len(name) <= NAME_LIMIT else name[:NAME_LIMIT - 1] + "…" for name in names[:NAMES_LISTED]]
+    if len(names) > NAMES_LISTED:
+        shown.append(f"+{len(names) - NAMES_LISTED} more")
+    details = [", ".join(shown)] if shown else []
     if os.path.isfile(os.path.join(directory, domain + ".md")):
         details.append(f"notes {domain}.md")
     details.append(f"modified {modified}")
@@ -123,11 +131,14 @@ class SiteHelpers:
             raise AttributeError("Site helpers are off (KITSUNE_HELPERS=0)")
         with self._lock:
             if name not in self._modules:
-                domain = next((domain for domain in sorted(available(self.directory)) if attribute(domain) == name),
-                              None)
-                if domain is None:
+                domains = sorted(domain for domain in available(self.directory) if attribute(domain) == name)
+                if not domains:
                     raise AttributeError(f"No site helper {name}: {self.directory} has no <domain>.py for it")
-                self._modules[name] = _load(os.path.join(self.directory, domain + ".py"), f"helpers.{name}")
+                if len(domains) > 1:
+                    files = ", ".join(f"{domain}.py" for domain in domains)
+                    raise AttributeError(f"Site helper {name} is ambiguous: {files} in {self.directory} all map "
+                                         "to it. Rename or remove all but one.")
+                self._modules[name] = _load(os.path.join(self.directory, domains[0] + ".py"), f"helpers.{name}")
             return self._modules[name]
 
 
@@ -135,7 +146,7 @@ def _load(path: str, module_name: str) -> types.ModuleType:
     """The helper file at path as a module, compiled from its current source (no bytecode cache)."""
     module = types.ModuleType(module_name)
     module.__file__ = path
-    sys.modules[module_name] = module  # for dataclasses, pickle and help()
+    sys.modules[module_name] = module  # for dataclasses and help()
     try:
         with open(path, "rb") as file:
             exec(compile(file.read(), path, "exec"), module.__dict__)
