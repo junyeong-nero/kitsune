@@ -1264,8 +1264,7 @@ navigation the [navigation domains](security.md#navigation-domains) cancelled fa
   and no other tab showed such a page when the download started or shows one when the result is
   built; or, without a referrer, the tab requested its URL as its page during the action (a
   navigation to an attachment, not one the navigation domains cancelled) and no other tab
-  requested it. A download that starts after the
-  result is not reported.
+  requested it. A download that starts after the result is not reported.
 - Only the tab's URL when the action started and ended counts. Downloads from frames on another
   origin, from intermediate pages, or from opened tabs' own pages are not reported.
 - A download another tab could have started is reported on neither: one whose referrer another
