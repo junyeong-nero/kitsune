@@ -29,6 +29,8 @@ def tab(tab_id, url, active=False, status="complete"):
 class ScriptedExtension:
     """Answers bridge commands from a tab model the test changes behind the bridge's back."""
 
+    HELLO = {}  # capabilities added to hello, such as navigationDomains
+
     def __init__(self, bridge, tabs):
         self.lock = threading.Lock()
         self.tabs = [dict(t) for t in tabs]
@@ -49,15 +51,21 @@ class ScriptedExtension:
         try:
             with connect(f"ws://127.0.0.1:{ws_port}", origin=EXTENSION_ORIGIN, open_timeout=5) as ws:
                 self.ws = ws
-                ws.send(json.dumps({"type": "hello", "version": "0.0.0-test", "build": "test"}))
+                ws.send(json.dumps({"type": "hello", "version": "0.0.0-test", "build": "test", **self.HELLO}))
                 connected.set()
                 for message in ws:
                     command = json.loads(message)
+                    if "action" not in command:  # a notice, such as the navigation domains (#745)
+                        self._on_message(command)
+                        continue
                     with self.lock:
                         self.actions.append(command["action"])
                     ws.send(json.dumps({"id": command["id"], "result": self._answer(command)}))
         except ConnectionClosed:
             pass
+
+    def _on_message(self, message):
+        pass
 
     def _answer(self, command):
         action = command["action"]

@@ -587,7 +587,8 @@ class Intercept:
 
 
 class Policy:
-    """The bridge's URL allow/deny lists, read-only and ask-before-act modes, and history scope."""
+    """The bridge's URL allow/deny lists, read-only and ask-before-act modes, history scope and
+    navigation domains."""
 
     def __init__(self, browser: Browser):
         self._browser = browser
@@ -598,11 +599,14 @@ class Policy:
     def set(self, *, allow: list[str] | None = None, deny: list[str] | None = None, readonly: bool | None = None,
             ask: bool | None = None, ask_urls: list[str] | None = None,
             history_allow_domains: list[str] | None = None, history_deny_domains: list[str] | None = None,
-            history_max_days: int | None = None) -> dict:
-        """Change the given settings for every client of the bridge; a locked ask-before-act stays on."""
+            history_max_days: int | None = None, allowed_domains: list[str] | None = None,
+            denied_domains: list[str] | None = None) -> dict:
+        """Change the given settings for every client of the bridge; a locked ask-before-act stays on,
+        and the history scope and navigation domains can only tighten."""
         fields = {"allow": allow, "deny": deny, "readonly": readonly, "ask": ask, "askUrls": ask_urls,
                   "historyAllowDomains": history_allow_domains, "historyDenyDomains": history_deny_domains,
-                  "historyMaxDays": history_max_days}
+                  "historyMaxDays": history_max_days, "allowedDomains": allowed_domains,
+                  "deniedDomains": denied_domains}
         return self._browser.request("/api/set-policy", {key: value for key, value in fields.items() if value is not None})
 
 

@@ -24,6 +24,8 @@ API, kept small so suites can rely on it:
                            after background.js; override it to drive the browser from a test.
     HEADED                 True launches a visible browser window (no --headless), for suites
                            that send real OS input to it; False (default) stays headless.
+    BRIDGE_ENV             environment variables added to the bridge's, such as
+                           KITSUNE_ALLOWED_DOMAINS; default {}.
   Helpers: call(path, body=None) for bridge requests (GET without a body),
   wait_for_extension(after_generation=0), open_tab(url), assert_ok(result) and
   assert_error(result, code, retryable).
@@ -359,6 +361,7 @@ class RealBrowserTestCase(unittest.TestCase):
     PROFILE_PREFS = {}
     # A visible browser window, for suites that send real OS input to it.
     HEADED = False
+    BRIDGE_ENV = {}
     failure_artifacts = None
 
     @classmethod
@@ -381,6 +384,7 @@ class RealBrowserTestCase(unittest.TestCase):
         cls.bridge.env["KITSUNE_EXTENSION_DIR"] = str(Path(temp.name, "extension"))
         # MCP servers started from this env exercise the legacy direct tools unless a suite sets 1 (#525).
         cls.bridge.env["KITSUNE_SCRIPTING"] = "0"
+        cls.bridge.env.update(cls.BRIDGE_ENV)
         if "kitsune.server" in sys.modules:  # a suite calling the in-process server's direct tools
             scripting = patch.object(sys.modules["kitsune.server"], "SCRIPTING", False)
             scripting.start()

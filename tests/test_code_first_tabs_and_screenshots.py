@@ -14,6 +14,15 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from kitsune import playwright_tools, script_runner, server
 
 CURRENT_TAB, OPENED_TAB = 7, 42
+
+
+def setUpModule():
+    # #743: script results here do not depend on the developer's ~/.kitsune/helpers.
+    helpers = patch.object(server, "HELPERS_DIRECTORY", None)
+    helpers.start()
+    unittest.addModuleCleanup(helpers.stop)
+
+
 BACKGROUND = (Path(server.__file__).resolve().parents[2] / "extension" / "background" / "background.js").read_text(
     encoding="utf-8")
 # background.js ERROR_HINTS' user_tab_read_only, as the extension sends it.

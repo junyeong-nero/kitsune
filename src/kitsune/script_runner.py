@@ -33,6 +33,9 @@ DIALOG_HINT = ("Kitsune dismissed this dialog because no policy answers dialogs 
 DIALOGS_LISTED = 5
 # The script result lists the last this many downloads its actions started (#746).
 DOWNLOADS_LISTED = 5
+# A load the user's domain limits cancelled, reported as a reply's warning (#745). A read such as
+# tab.text() returns only its value, so the script result lists them with their operation.
+NAVIGATION_WARNINGS_LISTED = 5
 # Replies whose dialogs are the tab's recent ones, not those the request opened.
 DIALOG_LIST_ROUTES = frozenset({"/api/handle-dialog"})
 # After the deadline a browser call raises ScriptLimit in the script; the worker is killed only
@@ -245,7 +248,8 @@ def _image(image):
     return {"format": image["format"], "data": image["data"]}
 
 
-async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=None):
+async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=None, helpers=None,
+                     used_tabs=None):
     """Fresh variables and process; preserve the host client and report every API call.
 
     Timeout/cancellation stops future mediated calls, not a bridge command already sent.
@@ -267,6 +271,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     worker takes them when the script starts, and the collection is emptied then. A script whose
     result is PNG or JPEG bytes (tab.screenshot(preview=True), #698) returns them under image, as
     {format, data: base64}, for the MCP server to send as image content; other bytes fail as before.
+    helpers is the site helpers directory the script's helpers name loads from, None when they are
+    off (#743). used_tabs, a set, gets the id of every tab an operation named or opened.
     """
     if not isinstance(code, str) or not code.strip() or len(code.encode("utf-8")) > CODE_LIMIT:
         return {"error": f"code must be non-empty Python, at most {CODE_LIMIT} UTF-8 bytes",
@@ -282,6 +288,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     limited = None  # the ScriptLimit code the worker was sent (#618)
     dialogs = []  # the dialogs the script's actions opened, each with its operation's index (#615)
     downloads = []  # the downloads the script's actions started, each with its operation's index (#746)
+    blocked = []  # domain_not_allowed warnings of the script's replies, each with its operation's index (#745)
     name_error = False  # the script ended with an uncaught NameError (#668)
 
     def operation_failed(reply):
@@ -324,7 +331,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
         async def events():
             nonlocal deadline, delivered, dropped, limited, name_error
             await send({"code": code, "tab_id": tab_id, "calls_left": OPERATION_LIMIT,
-                        "seconds_left": deadline - time.monotonic(), "rendering_tabs": sorted(rendering_tabs or ())})
+                        "seconds_left": deadline - time.monotonic(), "rendering_tabs": sorted(rendering_tabs or ()),
+                        "helpers": helpers})
             if rendering_tabs:
                 rendering_tabs.clear()
             while line := await process.stdout.readline():
@@ -412,6 +420,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         await send({"limit": limited, "error": _limit_error(limited)})
                         continue
                     entry["status"] = "failed" if failed(reply) else "ok"
+                    if used_tabs is not None:
+                        opened = reply.get("tabId") if route == "/api/new-tab" and isinstance(reply, dict) else None
+                        used_tabs.update(tab for tab in (entry.get("tab_id"), opened) if type(tab) is int)
                     reply = _without_tokens(reply)
                     if remapped and isinstance(reply, dict):
                         reply["remapped"] = remapped
@@ -427,6 +438,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                     if isinstance(reply, dict) and isinstance(reply.get("downloads"), list):
                         downloads.extend({"operation": len(operations) - 1, **d}
                                          for d in reply["downloads"] if isinstance(d, dict))
+                    if (isinstance(reply, dict) and isinstance(reply.get("warning"), dict)
+                            and reply["warning"].get("code") == "domain_not_allowed"):
+                        blocked.append({"operation": len(operations) - 1, **reply["warning"]})
                     if failed(reply) and (hint := _script_hint(reply)) is not None:
                         reply["hint"] = hint
                     delivered = reply if failed(reply) and _catchable(route, body, reply) else None
@@ -513,6 +527,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
         elif result.get("code") == "script_error" and not _wrote(operations):
             # #680: reads and navigations only, so nothing on the page is left to inspect either.
             result["hint"] = NOTHING_WRITTEN_HINT
+    if blocked:
+        result["navigation_warnings"] = blocked[-NAVIGATION_WARNINGS_LISTED:]
     if dialogs:
         result["dialogs"] = dialogs[-DIALOGS_LISTED:]
         if any(_dismissed(d) for d in dialogs):
