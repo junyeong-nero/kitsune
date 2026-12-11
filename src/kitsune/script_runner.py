@@ -243,7 +243,8 @@ def _image(image):
     return {"format": image["format"], "data": image["data"]}
 
 
-async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=None):
+async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=None, helpers=None,
+                     used_tabs=None):
     """Fresh variables and process; preserve the host client and report every API call.
 
     Timeout/cancellation stops future mediated calls, not a bridge command already sent.
@@ -265,6 +266,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     worker takes them when the script starts, and the collection is emptied then. A script whose
     result is PNG or JPEG bytes (tab.screenshot(preview=True), #698) returns them under image, as
     {format, data: base64}, for the MCP server to send as image content; other bytes fail as before.
+    helpers is the site helpers directory the script's helpers name loads from, None when they are
+    off (#743). used_tabs, a set, gets the id of every tab an operation named or opened.
     """
     if not isinstance(code, str) or not code.strip() or len(code.encode("utf-8")) > CODE_LIMIT:
         return {"error": f"code must be non-empty Python, at most {CODE_LIMIT} UTF-8 bytes",
@@ -321,7 +324,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
         async def events():
             nonlocal deadline, delivered, dropped, limited, name_error
             await send({"code": code, "tab_id": tab_id, "calls_left": OPERATION_LIMIT,
-                        "seconds_left": deadline - time.monotonic(), "rendering_tabs": sorted(rendering_tabs or ())})
+                        "seconds_left": deadline - time.monotonic(), "rendering_tabs": sorted(rendering_tabs or ()),
+                        "helpers": helpers})
             if rendering_tabs:
                 rendering_tabs.clear()
             while line := await process.stdout.readline():
@@ -409,6 +413,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         await send({"limit": limited, "error": _limit_error(limited)})
                         continue
                     entry["status"] = "failed" if failed(reply) else "ok"
+                    if used_tabs is not None:
+                        opened = reply.get("tabId") if route == "/api/new-tab" and isinstance(reply, dict) else None
+                        used_tabs.update(tab for tab in (entry.get("tab_id"), opened) if type(tab) is int)
                     reply = _without_tokens(reply)
                     if remapped and isinstance(reply, dict):
                         reply["remapped"] = remapped

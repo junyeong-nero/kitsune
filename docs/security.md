@@ -17,6 +17,12 @@ It does not protect against:
   network and environment access. It is **not a sandbox**: code can bypass the browser API.
   Require approval for it in the extension's options, or set `KITSUNE_SCRIPTING=0` for clients
   you don't trust with local code.
+- **Site helpers.** Scripts load the Python in `~/.kitsune/helpers/` ([Site helpers](python-api.md#site-helpers))
+  with the same trust as scripts. This makes prompt injection persistent: a page can talk an agent
+  into saving code there, and every later session on that site is pointed to that code and may run
+  it. Nothing checks a helper's content. Read the
+  files before you rely on them; a result's `helpers` line shows when a file last changed. Delete
+  a file you don't trust, or set `KITSUNE_HELPERS=0` to turn helpers off.
 - **Sensitive page data.** Read tools redact passwords, one-time codes, card numbers, secret-named,
   masked and autofilled fields ([Sensitive-field redaction](api-reference.md#sensitive-field-redaction)),
   but detection is heuristic and `browser_evaluate` can read anything the page can.

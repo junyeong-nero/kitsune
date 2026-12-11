@@ -13,6 +13,7 @@ import traceback
 
 from .browser import Browser, Tab
 from .errors import KitsuneError, TimedOut, failed
+from .site_helpers import SiteHelpers
 
 _INPUT = sys.stdin
 _OUTPUT = sys.stdout
@@ -179,7 +180,9 @@ def main():
     namespace = {"__name__": "__main__", "browser": browser, "time": time, "re": re, "json": json_module,
                  "tab": browser.tab(request["tab_id"]) if request.get("tab_id") is not None else None,
                  # #568: the exceptions a failed read or wait raises, for except clauses.
-                 "KitsuneError": KitsuneError, "TimedOut": TimedOut, "ScriptLimit": ScriptLimit}
+                 "KitsuneError": KitsuneError, "TimedOut": TimedOut, "ScriptLimit": ScriptLimit,
+                 # #743: the per-domain modules in KITSUNE_HOME/helpers, loaded on first use.
+                 "helpers": SiteHelpers(request.get("helpers"))}
     with contextlib.redirect_stdout(_Output()), contextlib.redirect_stderr(_Output()):
         try:
             exec(compile(request["code"], "<kitsune-script>", "exec"), namespace)

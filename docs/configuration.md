@@ -3,6 +3,7 @@
 | Variable | Default | Meaning |
 |---|---|---|
 | `KITSUNE_SCRIPTING` | `1` | `1`: the [3 default tools](tools.md#default-tools), including `browser_run_python` (local Python, **not a sandbox**). `0`: the [legacy tool list](tools.md#core-tools) without Python |
+| `KITSUNE_HELPERS` | `1` | `0` turns off [site helpers](python-api.md#site-helpers): scripts don't load `~/.kitsune/helpers/` and results don't name them |
 | `KITSUNE_HOME` | `~/.kitsune` (Windows: `%USERPROFILE%\.kitsune`) | Data directory (0700; on Windows a [private access list](windows.md#the-data-directory-is-private)) |
 | `KITSUNE_HTTP_PORT` | `47651` | Bridge HTTP API |
 | `KITSUNE_WS_PORT` | `47652` | Extension WebSocket. Change `WS_URL` in `extension/background/background.js` too |
@@ -31,4 +32,5 @@ start; delete them. Approvals are set in the extension's options instead.
 | `bridge.log` | Daemon output |
 | `sessions/` | Saved sessions, **including cookies** |
 | `screenshots/` | Screenshots |
+| `helpers/` | [Site helpers](python-api.md#site-helpers) you or an agent saved, `<domain>.py` and `<domain>.md`. Not created by Kitsune |
 | `ask-before-act-locked` | Present while ask-before-act is locked on; delete it to unlock |

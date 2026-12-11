@@ -147,6 +147,53 @@ Over 10 operations the list is summarized:
 `notable` keeps every entry that failed, is `unknown`, was remapped or used another tab (up to
 10, then `notable_more`), and `last` the last 3 others, each with its `index`.
 
+### Site helpers
+
+Scripts can reuse Python an agent saved for a site earlier (#743). Save one module per domain in
+`~/.kitsune/helpers/` (`$KITSUNE_HOME/helpers`), with optional notes beside it. Kitsune does not
+create the directory.
+
+The tool description does not mention helpers. Once a helper exists, an agent learns about it from
+the hint in its results; before that, only from you or an agent skill. Ask the agent to save a
+helper for a site once it has worked out a task there.
+
+```
+~/.kitsune/helpers/example.com.py   # helpers.example_com
+~/.kitsune/helpers/example.com.md   # notes, optional
+```
+
+Write plain functions that take a tab or the browser as arguments:
+
+```python
+# example.com.py
+def search(tab, query):
+    """Search the shop and return the result titles."""
+    tab.fill("input[name=q]", query)
+    tab.press("Enter")
+    tab.wait_for(target=".results")
+    return [r["text"] for r in tab.query(".results h2", fields=["text"])]
+```
+
+```python
+result = helpers.example_com.search(tab, "green tea")
+```
+
+- `helpers.<name>` loads `<domain>.py`, with dots and hyphens as underscores. Each script loads
+  it from disk on first use, so an edit takes effect in the next script. `help(helpers.example_com)`
+  shows its functions; `print(helpers)` lists the directory's helpers.
+- A helper that fails to import fails only a script that uses it, with an `ImportError` that names
+  the file. A missing helper raises `AttributeError`.
+- A tab matches the helper of its hostname, without a leading `www.`, else of the nearest parent
+  domain: `docs.example.com` uses `example.com.py`. Only `http` and `https` tabs match.
+- The first script result in an MCP session that involves a tab with a helper has a `helpers`
+  line: the script's tab and the tabs its operations used or opened. It names the domain, the
+  helper's public functions and classes, its notes and when the file changed:
+  `"helpers": "example.com (search; notes example.com.md; modified 2026-12-01) -> help(helpers.example_com)"`.
+  Each domain is named once per session. Without a helper for the tabs, nothing is added.
+- Helpers break when a site changes; treat them as a starting point and check the result.
+- Helpers run as local Python with the same trust as scripts ([Security](security.md)).
+  `KITSUNE_HELPERS=0` turns off loading and the hint.
+
 ## Tabs
 
 | `Browser` method | Returns |

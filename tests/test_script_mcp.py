@@ -69,7 +69,8 @@ print(json.dumps(asyncio.run(main())))
 class ScriptMcpTests(unittest.TestCase):
     def probe(self, enabled):
         """enabled None leaves KITSUNE_SCRIPTING unset."""
-        env = {key: value for key, value in os.environ.items() if key != "KITSUNE_SCRIPTING"}
+        # #743: KITSUNE_HELPERS=0, so results do not depend on the developer's ~/.kitsune/helpers.
+        env = {**{key: value for key, value in os.environ.items() if key != "KITSUNE_SCRIPTING"}, "KITSUNE_HELPERS": "0"}
         if enabled is not None:
             env["KITSUNE_SCRIPTING"] = "1" if enabled else "0"
         reply = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True, timeout=30)

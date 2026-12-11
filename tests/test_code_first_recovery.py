@@ -20,6 +20,14 @@ from test_elicitation_approval import ElicitationTestCase, answer_with
 
 OLD_CALLS = re.compile(r"browser_(resume|ask_user|tools_call)")
 
+
+def setUpModule():
+    # #743: script results here do not depend on the developer's ~/.kitsune/helpers.
+    helpers = patch.object(server, "HELPERS_DIRECTORY", None)
+    helpers.start()
+    unittest.addModuleCleanup(helpers.stop)
+
+
 # A legacy session (KITSUNE_SCRIPTING=0) whose call stops on needs_user: its tools/list does not change.
 LEGACY_STOP = r'''import asyncio, json
 from unittest.mock import patch
