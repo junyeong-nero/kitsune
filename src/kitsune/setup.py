@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -11,8 +12,15 @@ from pathlib import Path
 import questionary
 import tomlkit
 
+from .version import PACKAGE_VERSION
+
 PACKAGE = "kitsune-browser-mcp"
 LATEST = f"{PACKAGE}@latest"
+SKILL_NAME = "kitsune-browser"
+SKILL_SOURCE = Path(__file__).resolve().parent / "skill" / "SKILL.md"
+# Setup stamps its version into the frontmatter metadata of the skill it installs (#744). The stamp
+# also marks the skill as Kitsune's: setup never replaces or removes a skill without it.
+SKILL_VERSION_KEY = "kitsune-version"
 
 
 @dataclass(frozen=True)
@@ -20,6 +28,7 @@ class Client:
     name: str
     config: Path | None
     detected: bool
+    skills: Path | None = None  # the user-level skills directory the client reads
 
     @property
     def label(self) -> str:
@@ -34,10 +43,10 @@ def clients() -> list[Client]:
     def directory(var, default):
         return Path(os.environ.get(var) or default).expanduser()
 
-    def client(name, path, binary=None, marker=None):
+    def client(name, path, binary=None, marker=None, skills=None):
         detected = path is not None and (path.is_file() or (marker or path.parent).is_dir()
                                          or bool(binary and shutil.which(binary)))
-        return Client(name, path, detected)
+        return Client(name, path, detected, skills)
 
     claude = directory("CLAUDE_CONFIG_DIR", home)
     desktop = None
@@ -49,13 +58,17 @@ def clients() -> list[Client]:
     if opencode.with_suffix(".jsonc").is_file():
         opencode = opencode.with_suffix(".jsonc")
 
+    # Codex, Pi, Cursor and OpenCode all read the Agent Skills user directory, so they share one copy: Pi
+    # warns about a second skill of the same name in its own directory. Claude Desktop reads none.
+    agents = home / ".agents/skills"
+    claude_home = directory("CLAUDE_CONFIG_DIR", home / ".claude")
     return [
-        client("Claude Code", claude / ".claude.json", "claude", directory("CLAUDE_CONFIG_DIR", home / ".claude")),
-        client("Codex CLI", directory("CODEX_HOME", home / ".codex") / "config.toml", "codex"),
-        client("Pi", directory("PI_CODING_AGENT_DIR", home / ".pi/agent") / "mcp.json", "pi"),
+        client("Claude Code", claude / ".claude.json", "claude", claude_home, claude_home / "skills"),
+        client("Codex CLI", directory("CODEX_HOME", home / ".codex") / "config.toml", "codex", skills=agents),
+        client("Pi", directory("PI_CODING_AGENT_DIR", home / ".pi/agent") / "mcp.json", "pi", skills=agents),
         client("Claude Desktop", desktop),
-        client("Cursor", home / ".cursor/mcp.json", "cursor"),
-        client("OpenCode", opencode, "opencode"),
+        client("Cursor", home / ".cursor/mcp.json", "cursor", skills=agents),
+        client("OpenCode", opencode, "opencode", skills=agents),
     ]
 
 
@@ -170,11 +183,102 @@ def register(client: Client, uvx: str) -> str:
     return "Configured" + (f" as {name}" if name != "kitsune" else "")
 
 
+def skill_text() -> str:
+    """The packaged SKILL.md, with this version stamped into its frontmatter."""
+    text = SKILL_SOURCE.read_text(encoding="utf-8")
+    end = text.index("\n---\n", 3)  # the frontmatter's closing line
+    return f'{text[:end]}\nmetadata:\n  {SKILL_VERSION_KEY}: "{PACKAGE_VERSION}"{text[end:]}'
+
+
+def installed_skill(directory: Path) -> str | None:
+    """The version stamped into the Kitsune skill in directory; None if directory is missing or empty.
+
+    Raises ValueError for a directory that holds anything else, and OSError when it cannot be read."""
+    try:
+        text = (directory / "SKILL.md").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = "" if directory.is_dir() and any(directory.iterdir()) else None
+    except (NotADirectoryError, UnicodeDecodeError):
+        text = ""
+    if text is None:
+        return None
+    frontmatter = text.split("\n---\n", 1)[0] if text.startswith("---\n") else ""
+    version = re.search(rf'^\s+{SKILL_VERSION_KEY}:\s*"([^"]*)"\s*$', frontmatter, re.MULTILINE)
+    if version is None or not re.search(rf"^name:\s*{SKILL_NAME}\s*$", frontmatter, re.MULTILINE):
+        raise ValueError(f"{directory} is not Kitsune's skill; left unchanged")
+    return version[1]
+
+
+def install_skill(directory: Path) -> str:
+    version, text, path = installed_skill(directory), skill_text(), directory / "SKILL.md"
+    original = _read(path)
+    if version is not None and original == text.encode("utf-8"):
+        return "Skill up to date"
+    _save(path.resolve(), original, text)
+    return "Installed skill" if version is None else f"Updated skill from {version}"
+
+
+def remove_skill(directory: Path) -> str | None:
+    try:
+        if installed_skill(directory) is None:
+            return None
+    except ValueError:
+        return None  # not Kitsune's to remove
+    (directory / "SKILL.md").unlink()
+    if not directory.is_symlink():  # a linked skill folder stays, and so does its target
+        try:
+            directory.rmdir()
+        except OSError:
+            pass  # files the user added
+    return "Removed skill"
+
+
+def skill_status(directory: Path) -> str:
+    try:
+        version = installed_skill(directory)
+    except ValueError:
+        return f"skill: {directory} is not Kitsune's"
+    except OSError as exc:
+        return f"skill: {directory}: {exc.strerror or exc}"
+    if version is None:
+        return "skill: not installed"
+    if version != PACKAGE_VERSION:
+        # An older cached setup may list a newer skill, so this says differs, not stale.
+        return f"skill: {directory} differs ({version}; setup installs {PACKAGE_VERSION})"
+    return f"skill: {directory} ({version})"
+
+
+def update_skills(supported: list[Client], selected: list[Client], registered: list[Client]) -> int:
+    """Install the skill for registered clients and remove Kitsune's skill that no selected client
+    reads. Returns the number of failures."""
+    failures, groups = 0, {}
+    # A symlinked skills directory (~/.claude/skills -> ~/.agents/skills) makes two paths one skill: decide
+    # once for every client that reads it, or one client's removal undoes another's install.
+    for client in supported:
+        if client.skills:
+            groups.setdefault((client.skills / SKILL_NAME).resolve(), []).append(client)
+    for readers in groups.values():
+        installed_for = [c.name for c in readers if c in registered]
+        directory = next((c for c in readers if c in registered), readers[0]).skills / SKILL_NAME
+        try:
+            if installed_for:
+                print(f"{', '.join(installed_for)}: {install_skill(directory)} ({directory})")
+            elif not any(c in selected for c in readers) and (removed := remove_skill(directory)):
+                print(f"{', '.join(c.name for c in readers)}: {removed} ({directory})")
+        except (OSError, ValueError) as exc:
+            print(f"{', '.join(installed_for or [c.name for c in readers])}: {exc}", file=sys.stderr)
+            failures += 1
+    return failures
+
+
 def run(*, list_only: bool, auto: bool) -> int:
     supported = clients()
     if list_only:
         for client in supported:
-            print(client.label, client.config or "", sep="  ")
+            line = [client.label, client.config or ""]
+            if client.skills:
+                line.append(skill_status(client.skills / SKILL_NAME))
+            print(*line, sep="  ")
         return 0
     if auto:
         selected = [c for c in supported if c.detected]
@@ -196,21 +300,23 @@ def run(*, list_only: bool, auto: bool) -> int:
 
     if not selected:
         print("No supported clients detected." if auto else "No clients selected.")
-        return 0
+        return 1 if update_skills(supported, [], []) else 0
     uvx = shutil.which("uvx")
     if not uvx:
         print("uvx not found on PATH. Install uv, then rerun setup.", file=sys.stderr)
         return 1
     uvx = os.path.abspath(uvx)  # GUI clients may not inherit the shell's PATH
-    failures = 0
+    failures, registered = 0, []
     for client in selected:
         try:
             result = register(client, uvx)
             print(f"{client.name}: {result} ({client.config})")
+            registered.append(client)
         except (OSError, ValueError, tomlkit.exceptions.TOMLKitError) as exc:
             print(f"{client.name}: {client.config}: {exc}", file=sys.stderr)
             failures += 1
-    if failures < len(selected):
+    failures += update_skills(supported, selected, registered)
+    if registered:
         print("Restart the configured clients (Pi: /reload).\n"
               "Browser extension: https://github.com/junyeong-nero/kitsune/releases/latest")
     return 1 if failures else 0

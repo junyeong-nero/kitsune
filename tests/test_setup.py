@@ -188,10 +188,135 @@ class SetupTests(unittest.TestCase):
                                  "Pi": "PI_CODING_AGENT_DIR/mcp.json", "Cursor": ".cursor/mcp.json",
                                  "Claude Desktop": "APPDATA/Claude/claude_desktop_config.json",
                                  "OpenCode": "XDG_CONFIG_HOME/opencode/opencode.json"})
+        with patch.dict(os.environ, variables):
+            skills = {c.name: c.skills and c.skills.relative_to(self.home).as_posix() for c in setup.clients()}
+        # Codex, Pi, Cursor and OpenCode document ~/.agents/skills; Claude Desktop has no skills directory.
+        self.assertEqual(skills, {"Claude Code": "CLAUDE_CONFIG_DIR/skills", "Codex CLI": ".agents/skills",
+                                  "Pi": ".agents/skills", "Claude Desktop": None, "Cursor": ".agents/skills",
+                                  "OpenCode": ".agents/skills"})
         with patch.object(sys, "platform", "linux"):
             desktop = next(c for c in setup.clients() if c.name == "Claude Desktop")
             self.assertIsNone(desktop.config)
             self.assertFalse(desktop.detected)
+
+    def skill(self, root=".agents/skills"):
+        return self.home / root / "kitsune-browser" / "SKILL.md"
+
+    def test_packaged_skill_follows_the_agent_skills_format(self):
+        text = setup.SKILL_SOURCE.read_text(encoding="utf-8")
+        frontmatter = text.split("\n---\n", 1)[0].splitlines()
+        self.assertEqual(frontmatter[:2], ["---", "name: kitsune-browser"])
+        description = frontmatter[2].removeprefix("description: ")
+        self.assertTrue(0 < len(description) <= 1024)
+        self.assertEqual(len(frontmatter), 3, "setup adds the metadata")
+        self.assertLess(len(text.splitlines()), 150)
+        stamped = setup.skill_text()
+        self.assertIn(f'\nmetadata:\n  kitsune-version: "{setup.PACKAGE_VERSION}"\n---\n', stamped)
+        self.assertTrue(stamped.endswith(text.split("\n---\n", 1)[1]))
+
+    def test_setup_installs_the_skill_for_registered_clients(self):
+        for name in ("claude", "codex", "pi"):
+            self.binaries[name] = name
+        code, out, err = self.run_setup("--auto")
+        self.assertEqual((code, err), (0, ""))
+        claude, agents = self.skill(".claude/skills"), self.skill()
+        for path in (claude, agents):
+            self.assertEqual(path.read_text(encoding="utf-8"), setup.skill_text())
+        self.assertIn(f"Claude Code: Installed skill ({claude.parent})", out)
+        self.assertIn(f"Codex CLI, Pi: Installed skill ({agents.parent})", out)
+        self.assertEqual([p.name for p in agents.parent.parent.iterdir()], ["kitsune-browser"])
+
+        with patch.object(Path, "write_bytes", side_effect=AssertionError("redundant write")):
+            code, out, err = self.run_setup("--auto")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(f"Codex CLI, Pi: Skill up to date ({agents.parent})", out)
+
+    def test_stale_skill_is_listed_and_updated(self):
+        self.binaries["codex"] = "codex"
+        old = setup.skill_text().replace(f'"{setup.PACKAGE_VERSION}"', '"0.0.1"')
+        self.skill().parent.mkdir(parents=True)
+        self.skill().write_text(old, encoding="utf-8")
+        _, out, _ = self.run_setup("--list")
+        codex = next(line for line in out.splitlines() if line.startswith("Codex CLI"))
+        self.assertIn(f"differs (0.0.1; setup installs {setup.PACKAGE_VERSION})", codex)
+        self.assertIn("Claude Code (not detected)", out)
+        self.assertIn("skill: not installed", out)
+        self.assertNotIn("skill", next(line for line in out.splitlines() if line.startswith("Claude Desktop")))
+
+        code, out, err = self.run_setup("--auto")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Codex CLI: Updated skill from 0.0.1", out)
+        self.assertEqual(self.skill().read_text(encoding="utf-8"), setup.skill_text())
+        self.assertIn(f"({setup.PACKAGE_VERSION})", self.run_setup("--list")[1])
+
+    def test_a_skill_kitsune_did_not_write_is_left_unchanged(self):
+        self.binaries["claude"] = "claude"
+        mine = "---\nname: kitsune-browser\ndescription: My own notes.\n---\n\nKeep me.\n"
+        for path in (self.skill(".claude/skills"), self.skill()):
+            path.parent.mkdir(parents=True)
+            path.write_text(mine, encoding="utf-8")
+        code, out, err = self.run_setup("--auto")  # Claude Code selected, the others not
+        self.assertEqual(code, 1)
+        self.assertIn("Claude Code: Configured", out)
+        self.assertIn(f"Claude Code: {self.skill('.claude/skills').parent} is not Kitsune's skill; left unchanged",
+                      err)
+        self.assertNotIn("Removed", out)
+        for path in (self.skill(".claude/skills"), self.skill()):
+            self.assertEqual(path.read_text(encoding="utf-8"), mine)
+        self.assertIn("is not Kitsune's", self.run_setup("--list")[1])
+
+    def test_a_skill_folder_without_skill_md_is_left_unchanged(self):
+        self.binaries["codex"] = "codex"
+        folder = self.skill().parent
+        folder.mkdir(parents=True)
+        (folder / "notes.md").write_text("mine", encoding="utf-8")
+        code, _, err = self.run_setup("--auto")
+        self.assertEqual(code, 1)
+        self.assertIn(f"Codex CLI: {folder} is not Kitsune's skill; left unchanged", err)
+        self.assertEqual(self.run_setup(keys="\x1b[B \r")[:2], (0, "No clients selected.\n"))  # nothing to remove
+        self.assertEqual([p.name for p in folder.iterdir()], ["notes.md"])
+
+    def test_a_symlinked_skills_directory_is_one_skill(self):
+        self.binaries["claude"] = "claude"
+        (self.home / ".agents/skills").mkdir(parents=True)
+        try:
+            (self.home / ".claude").mkdir()
+            (self.home / ".claude/skills").symlink_to(self.home / ".agents/skills", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unsupported")
+        code, out, err = self.run_setup("--auto")  # only Claude Code; Codex, Pi, Cursor and OpenCode unchecked
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Claude Code: Installed skill", out)
+        self.assertNotIn("Removed", out)
+        self.assertEqual(self.skill().read_text(encoding="utf-8"), setup.skill_text())
+
+        code, out, _ = self.run_setup(keys=" \r")  # uncheck Claude Code too: the one copy goes
+        self.assertIn("Claude Code, Codex CLI, Pi, Cursor, OpenCode: Removed skill", out)
+        self.assertFalse(self.skill().exists())
+        self.assertTrue((self.home / ".claude/skills").is_symlink(), "the link stays")
+
+    def test_unchecked_clients_lose_only_the_skill_kitsune_wrote(self):
+        for name in ("claude", "codex"):
+            self.binaries[name] = name
+        self.assertEqual(self.run_setup("--auto")[0], 0)
+        (self.skill().parent / "notes.md").write_text("mine", encoding="utf-8")
+        claude_config = (self.home / ".claude.json").read_bytes()
+
+        code, out, err = self.run_setup(keys=" \r")  # uncheck Claude Code; Codex stays
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(f"Claude Code: Removed skill ({self.skill('.claude/skills').parent})", out)
+        self.assertFalse(self.skill(".claude/skills").parent.exists())
+        self.assertTrue((self.home / ".claude/skills").is_dir(), "the skills directory stays")
+        self.assertTrue(self.skill().is_file(), "Codex still reads it")
+        self.assertEqual((self.home / ".claude.json").read_bytes(), claude_config,
+                         "an unchecked client's config is not changed")
+
+        code, out, err = self.run_setup(keys=" \x1b[B \r")  # uncheck both detected clients
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("No clients selected.", out)
+        self.assertIn("Codex CLI, Pi, Cursor, OpenCode: Removed skill", out)
+        self.assertFalse(self.skill().exists())
+        self.assertEqual((self.skill().parent / "notes.md").read_text(encoding="utf-8"), "mine")
 
     def test_no_arguments_runs_the_stdio_server(self):
         serve = Mock()

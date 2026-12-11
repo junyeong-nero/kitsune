@@ -153,6 +153,10 @@ Over 10 operations the list is summarized:
 `notable` keeps every entry that failed, is `unknown`, was remapped or used another tab (up to
 10, then `notable_more`), and `last` the last 3 others, each with its `index`.
 
+[Setup](installation.md#agent-skill) installs the `kitsune-browser` agent skill, a short guide to
+this workflow that clients load when a browser task starts
+([source](https://github.com/junyeong-nero/kitsune/blob/main/src/kitsune/skill/SKILL.md)).
+
 ### Site helpers
 
 Scripts can reuse Python an agent saved for a site earlier (#743). Save one module per domain in
