@@ -8,6 +8,7 @@
     button { margin-right: 0.5em; }
     fieldset { margin: 0.5em 0; }
     label { display: block; font-family: ui-monospace, monospace; font-size: 13px; }
+    label.setting { font: inherit; }
   </style>
 </head>
 <body>
@@ -24,6 +25,14 @@
     <span id="approval-saved" role="status"></span>
   </p>
   <div id="approval-tools"></div>
+
+  <h2>Agent tabs</h2>
+  <p>
+    Tabs an agent opens, and the tabs its pages open, go into a collapsed tab group of that agent
+    in their window. Turning this off stops grouping new tabs; groups that exist stay.
+  </p>
+  <label class="setting"><input type="checkbox" id="group-agent-tabs"> Group agent tabs into a tab group</label>
+  <p id="group-agent-tabs-hint" hidden></p>
 
   <h2>History and bookmarks</h2>
   <p>
