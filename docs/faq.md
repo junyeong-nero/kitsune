@@ -23,14 +23,16 @@ the Firefox-based browsers Kitsune runs in.
 ## Which agents can use it?
 
 Any MCP client that runs local stdio servers. See
-[Register the MCP server](installation.md#2-register-the-mcp-server).
+[Register the MCP server](installation.md#2-register-the-mcp-server). Setup also installs the
+`kitsune-browser` [agent skill](installation.md#agent-skill) for clients that read skills.
 
 ## Will the agent take over the tab I'm using?
 
 No. Its tabs open in the background, and selecting a tab doesn't change what you see. It can
 read every tab, but writes, navigation, scrolling and closing on your tabs fail with
 `user_tab_read_only` unless you hand the tab over. OS-level clicks and site popups can still
-take focus ([Shared browser](api-reference.md#shared-browser)).
+take focus ([Shared browser](api-reference.md#shared-browser)). In Firefox its tabs collapse
+into a **Kitsune** tab group ([Agent tab groups](your-tabs.md#agent-tab-groups)).
 
 ## Can I limit what the agent does?
 
@@ -39,6 +41,14 @@ take focus ([Shared browser](api-reference.md#shared-browser)).
 - Your tabs stay read-only unless `KITSUNE_USER_TABS=writable`.
 - [Ask-before-act](your-tabs.md#ask-before-act) holds submits, payment pages, JavaScript and
   cookie access until you approve.
+- `KITSUNE_ALLOWED_DOMAINS` and `KITSUNE_DENIED_DOMAINS` limit which sites agent tabs load
+  ([Navigation domains](security.md#navigation-domains)).
+
+## Can the agent reuse what it worked out on a site?
+
+Yes, when you ask it to: it can save Python for a site as `~/.kitsune/helpers/<domain>.py`, and
+later scripts on that site call it. The first result on that site names the helper. Helpers run
+as local Python, so review them ([Site helpers](python-api.md#site-helpers)).
 
 ## How do I approve a held action?
 

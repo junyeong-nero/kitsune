@@ -67,7 +67,10 @@ Group only actions whose targets are already known, and return the observation t
 decision needs. An action returns what it changed under `snapshot`, and a script that prints
 nothing and sets no `result` returns its last action's snapshot
 ([details](python-api.md#python-scripting-through-mcp)). `help(tab.hover)` prints one method's
-signature. `browser.tabs()` returns dicts; wrap one with `browser.tab(t["id"])`.
+signature. `browser.tabs()` returns dicts; wrap one with `browser.tab(t["id"])`. A script result
+also lists the dialogs and `downloads` its actions started, loads the user's
+[navigation domains](security.md#navigation-domains) stopped (`navigation_warnings`), and, once per
+site, the [site helpers](python-api.md#site-helpers) saved for it.
 
 Approvals and user-tab protection apply to script requests as to direct calls. A tool that
 needs approval is asked about mid-script. Other approval stops end the script without

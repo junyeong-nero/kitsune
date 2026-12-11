@@ -243,12 +243,13 @@
         <div class="console-panel">
           <pre data-copy-source><code><a class="text-link" href="https://docs.astral.sh/uv/getting-started/installation/" title="Install uv (includes uvx)">uvx</a> kitsune-browser-mcp@latest setup</code></pre>
           <button type="button" class="copy" data-act="copy"><svg class="icon icon-copy"><use href="#i-copy"/></svg><svg class="icon icon-done"><use href="#i-check"/></svg><span>Copy command</span></button>
-          <p class="console-note">Press Enter to use the detected clients, or Space to change the selection first. <a class="text-link" href="docs/installation/#2-register-the-mcp-server">Setup options</a></p>
+          <p class="console-note">Press Enter to use the detected clients, or Space to change the selection first. Setup also installs the <code>kitsune-browser</code> agent skill. <a class="text-link" href="docs/installation/#2-register-the-mcp-server">Setup options</a></p>
         </div>
         <p class="trust">
           Python runs locally without a sandbox; set <code>KITSUNE_SCRIPTING=0</code> to turn it off.
           Approvals do not stop prompt injection, so use a separate browser profile for sensitive
-          accounts. <a class="text-link" href="docs/security/">Security guide</a>
+          accounts and limit the sites agent tabs load with <code>KITSUNE_ALLOWED_DOMAINS</code>.
+          <a class="text-link" href="docs/security/">Security guide</a>
         </p>
       </div>
     </div>

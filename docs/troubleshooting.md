@@ -16,6 +16,7 @@ Start with `browser_status`: it reports a `diagnosis.code` and `diagnosis.hint`
 | Upgrade not picked up | Restart the client; rerun setup to switch an older launcher to `@latest` ([Upgrading](installation.md#upgrading)) |
 | The bridge restarts whenever another client starts | Clients use different sources or refs ([compatibility](installation.md#extension-and-server-compatibility)) |
 | "needs the developer extension build" | The signed build cannot run agent JavaScript; load the [developer build](installation.md#developer-build) |
+| `setup --list` shows `skill: not installed` for a registered client | Setup leaves custom launchers (a checkout, an extra, a pinned ref) alone; copy the [agent skill](installation.md#agent-skill) by hand |
 | Stop or restart the bridge | `kitsune-bridge stop` with the same source as your clients; the next call starts it again |
 
 ## Connection
@@ -45,6 +46,8 @@ actions of `browser_recover` ([Default tools](tools.md#default-tools)).
 | `needs_user`, `state.reason: "agent_request"` | The agent asked for help (`sign_in`, `human_check`, `trusted_input`, `other`); do it, then answer the prompt ([When the agent needs you](your-tabs.md#when-the-agent-needs-you)) |
 | `browser_resume` returns `needs_user` at once | Without elicitation resume never waits for approval; approve in chat and repeat with `confirm_token` |
 | `stale ref` | Take a fresh snapshot and use its refs |
+| `domain_not_allowed` | Nothing loaded: the site is outside `KITSUNE_ALLOWED_DOMAINS` / `KITSUNE_DENIED_DOMAINS`. Change them in the MCP client's environment, then run `kitsune-bridge stop` ([Navigation domains](security.md#navigation-domains)) |
+| Agent tabs sit in a **Kitsune** tab group | Expected in Firefox; turn it off in the extension's options ([Agent tab groups](your-tabs.md#agent-tab-groups)) |
 | Bridge updated, behavior unchanged | Reload the extension, then the affected pages |
 
 ## Pages and input
