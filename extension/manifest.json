@@ -21,7 +21,8 @@
     "clipboardWrite",
     "browsingData",
     "sessions",
-    "alarms"
+    "alarms",
+    "tabGroups"
   ],
   "optional_permissions": [
     "history",
