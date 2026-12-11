@@ -51,7 +51,7 @@ const withIndex = (state, tab) => ({ ...tab, index: windowTabs(state, tab.window
 const strip = (state, windowId = 1) => windowTabs(state, windowId).map(tab =>
   tab.groupId === -1 ? tab.id : `${tab.id}:${state.groups.get(tab.groupId).title}`);
 
-function load(state, { tabGroups = true } = {}) {
+function load(state, { tabGroups = true, browserInfo = true } = {}) {
   const tabs = state.tabs;
   const onCreated = event(), onRemovedGroup = event(), onUpdatedGroup = event();
   const place = (tab, index) => {
@@ -144,6 +144,8 @@ function load(state, { tabGroups = true } = {}) {
       },
     },
   };
+  // The Chrome build has no getBrowserInfo.
+  if (!browserInfo) delete browser.runtime.getBrowserInfo;
   if (tabGroups) {
     browser.tabs.group = async ({ tabIds, groupId, createProperties }) => {
       state.calls.push(['tabs.group', copy({ tabIds, groupId, createProperties })]);
@@ -204,9 +206,9 @@ function load(state, { tabGroups = true } = {}) {
   };
   // A page of tab openerTabId opens a tab (target=_blank), as Firefox does: next to its opener, in
   // its opener's group, which it expands.
-  const pageOpens = async openerTabId => {
+  const pageOpens = async (openerTabId, { active = false } = {}) => {
     const opener = tabs.get(openerTabId);
-    const tab = { id: state.nextTabId++, windowId: opener.windowId, active: false, pinned: false,
+    const tab = { id: state.nextTabId++, windowId: opener.windowId, active, pinned: false,
       groupId: opener.groupId, url: 'https://agent.example/opened', title: '', openerTabId };
     const group = state.groups.get(opener.groupId);
     if (group?.collapsed) {
@@ -299,13 +301,24 @@ async function tabsAnAgentTabOpensJoinItsGroupButTheUsersDoNot() {
   assert.equal(state.tabs.get(opened).groupId, state.tabs.get(agent).groupId);
   // Firefox expanded the group as it put the tab there: it is collapsed again.
   assert.equal(groupOf(state, opened).collapsed, true);
-  // A group the user expanded earlier stays expanded.
+  // A group the user expanded before the tab opened stays expanded, also when the browser reports
+  // it again (a rename, say) as the tab opens.
   groupOf(state, agent).collapsed = false;
   h.browser.tabGroups.onUpdated.emit({ ...groupOf(state, agent) });
-  await new Promise(resolve => setTimeout(resolve, 1100));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  h.browser.tabGroups.onUpdated.emit({ ...groupOf(state, agent) });
   await h.pageOpens(agent);
   assert.equal(groupOf(state, agent).collapsed, false);
   groupOf(state, agent).collapsed = true;
+  h.browser.tabGroups.onUpdated.emit({ ...groupOf(state, agent) });
+
+  // An opened tab the user is shown, which Kitsune does not show the user's tab again for.
+  h.evaluate('agentTouches.clear()');
+  const shown = await h.pageOpens(agent, { active: true });
+  assert.equal(state.tabs.get(shown).groupId, state.tabs.get(agent).groupId);
+  assert.equal(groupOf(state, agent).collapsed, false);
+  groupOf(state, agent).collapsed = true;
+  h.browser.tabGroups.onUpdated.emit({ ...groupOf(state, agent) });
 
   // The user dragged the agent tab into the user's group: it stays there, and keeps its owner. A
   // tab its page opens lands in the user's group too, and moves to the agent's.
@@ -355,6 +368,63 @@ async function aTabTheUserOpenedFromAnAgentTabIsNotMoved() {
   assert.equal(state.tabs.get(later.id).groupId, -1);
 }
 
+// The user's click in an agent tab of a collapsed group opens a tab there, which Firefox shows and
+// expands the group for. The click's message comes after the browser reports the tab, while the
+// tab waits for its turn to be grouped: the group stays expanded.
+async function theUsersTabInTheAgentsGroupKeepsItExpanded() {
+  for (const [api, method] of [['tabGroups', 'get'], ['tabs', 'query']]) {
+    const state = browserState();
+    const h = load(state);
+    const agent = await h.newTab('owner-a');
+    const groupId = state.tabs.get(agent).groupId;
+    const updates = () => state.calls.filter(([name, id]) => name === 'tabGroups.update' && id === groupId).length;
+    const before = updates();
+    const clickedAt = Date.now();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const original = h.browser[api][method];
+    h.browser[api][method] = async (...args) => {
+      h.browser[api][method] = original;
+      h.userInput(agent, clickedAt);
+      return original(...args);
+    };
+    const opened = await h.pageOpens(agent, { active: true });
+    assert.equal(h.browser[api][method], original, `${api}.${method} was called`);
+    assert.equal(state.tabs.get(opened).groupId, groupId);
+    assert.equal(state.groups.get(groupId).collapsed, false);
+    assert.equal(updates(), before);
+    assert.equal((await h.command('getTabs', { ownerId: 'owner-a' })).tabs.find(t => t.id === opened)?.owned, false);
+  }
+}
+
+// The user moves the agent's group to another window, or the tab while Kitsune groups it.
+async function aMovedGroupOrTabIsFollowed() {
+  const state = browserState();
+  const h = load(state);
+  const first = await h.newTab('owner-a');
+  const groupId = state.tabs.get(first).groupId;
+  state.groups.get(groupId).windowId = 2;
+  state.tabs.get(first).windowId = 2;
+  h.browser.tabGroups.onMoved.emit({ ...state.groups.get(groupId) });
+  state.focusedWindowId = 2;
+  const second = await h.newTab('owner-a');
+  assert.equal(state.tabs.get(second).groupId, groupId);
+  assert.equal(state.groups.size, 1);
+
+  state.focusedWindowId = 1;
+  const query = h.browser.tabGroups.query;
+  h.browser.tabGroups.query = async (...args) => {
+    h.browser.tabGroups.query = query;
+    const moved = [...state.tabs.values()].find(tab => tab.url === 'https://agent.example/dragged');
+    moved.windowId = 2;
+    return query(...args);
+  };
+  const groupCalls = state.calls.filter(([name]) => name === 'tabs.group').length;
+  const dragged = await h.newTab('owner-a', 'https://agent.example/dragged');
+  assert.equal(h.browser.tabGroups.query, query);
+  assert.equal(state.tabs.get(dragged).groupId, -1);
+  assert.equal(state.calls.filter(([name]) => name === 'tabs.group').length, groupCalls);
+}
+
 async function aHandedOverTabAndPinnedOrAgentWindowTabsAreNotGrouped() {
   const state = browserState();
   const h = load(state);
@@ -385,7 +455,7 @@ async function aFailureLeavesThatWindowAsBefore() {
   // Another window still groups, and a tab closed while it was grouped turns nothing off.
   state.groupFails = false;
   state.focusedWindowId = 2;
-  // Closed after Kitsune read it, before tabs.group.
+  // Closed after Kitsune first read it.
   const get = h.browser.tabs.get;
   h.browser.tabs.get = async id => {
     const tab = await get(id);
@@ -400,7 +470,7 @@ async function aFailureLeavesThatWindowAsBefore() {
   await h.command('newTab', { url: 'https://agent.example/closing', ownerId: 'owner-a' });
   await settle();
   assert.equal(h.browser.tabs.get, get);
-  assert.ok(state.calls.slice(before).some(([name]) => name === 'tabs.group'));
+  assert.ok(!state.calls.slice(before).some(([name]) => name === 'tabs.group'));
   const tabId = await h.newTab('owner-a');
   assert.equal(groupOf(state, tabId).title, 'Kitsune');
   assert.equal(state.logs.length, 1, state.logs);
@@ -468,6 +538,12 @@ async function zenOrTheOptionOffLeavesTabsUngrouped() {
   await o.newTab('owner-a');
   assert.deepEqual(off.calls, [['tabs.create', { windowId: 1, index: 1 }]]);
 
+  // The Chrome build: as before.
+  const chrome = browserState();
+  const c = load(chrome, { browserInfo: false });
+  await c.newTab('owner-a');
+  assert.deepEqual(chrome.calls, [['tabs.create', { windowId: 1, index: undefined }]]);
+
   // A browser without tabs.group: as before.
   const old = browserState();
   const n = load(old, { tabGroups: false });
@@ -481,6 +557,8 @@ async function zenOrTheOptionOffLeavesTabsUngrouped() {
   await eachClientGetsItsOwnGroupTitleAndColor();
   await tabsAnAgentTabOpensJoinItsGroupButTheUsersDoNot();
   await aTabTheUserOpenedFromAnAgentTabIsNotMoved();
+  await theUsersTabInTheAgentsGroupKeepsItExpanded();
+  await aMovedGroupOrTabIsFollowed();
   await aHandedOverTabAndPinnedOrAgentWindowTabsAreNotGrouped();
   await aFailureLeavesThatWindowAsBefore();
   await aRestartFindsTheOwnersGroupAgain();

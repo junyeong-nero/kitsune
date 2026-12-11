@@ -274,6 +274,27 @@ class RealBrowserTabGroupTests(_TabGroupChecks, harness.RealBrowserTestCase):
         # Firefox showed the opened tab; Kitsune showed the user's tab again.
         self.assertEqual(self.view(strip), before)
 
+    def test_a_group_the_user_expanded_stays_expanded(self):
+        self.skip_on_zen()
+        url = self.agent_tab("opener")
+        group = self.wait_for_group(url)
+        self.parent("""(async () => {
+          const win = Services.wm.getMostRecentWindow('navigator:browser');
+          win.gBrowser.tabGroups.find(g => g.id === %s).collapsed = false;
+          return true;
+        })()""", group["id"])
+        # Longer than the slack Kitsune allows before a tab's creation (AGENT_GROUP_EXPAND_SLACK_MS).
+        time.sleep(0.5)
+        self.assert_ok(self.call("/api/click", {"tabId": self.tab_id(url), "selector": "#new"}))
+        opened = url + "-opened"
+        deadline = time.monotonic() + 10
+        while not any(t["url"] == opened for t in self.call("/api/tabs")["tabs"]) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.addCleanup(self.close_agent_tab, self.tab_id(opened), OWNER_ID)
+        self.assertEqual(self.wait_for_group(opened)["id"], group["id"])
+        time.sleep(1)
+        self.assertFalse(self.group_of(opened)["collapsed"], self.strip())
+
     def test_two_clients_get_two_groups(self):
         self.skip_on_zen()
         mine = self.agent_tab("mine")

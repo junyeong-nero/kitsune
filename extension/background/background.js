@@ -426,14 +426,20 @@ const AGENT_GROUP_TITLE = 'Kitsune';
 const AGENT_GROUP_COLORS = ['blue', 'purple', 'green', 'pink', 'cyan', 'yellow', 'red'];
 const agentGroups = new Map();  // JSON [ownerId, windowId] -> groupId
 // Firefox puts a tab a page opens into its opener's group and expands that group. When that group
-// is Kitsune's and it expanded within AGENT_GROUP_EXPAND_MS of the tab's creation, it is collapsed
-// again. agentGroupExpansions: groupId -> when tabGroups.onUpdated last reported it expanded.
-const AGENT_GROUP_EXPAND_MS = 1000;
+// is Kitsune's and went from collapsed to expanded at or after the tab's creation (less
+// AGENT_GROUP_EXPAND_SLACK_MS, as the expansion is reported first), it is collapsed again.
+// agentGroupCollapsed: groupId -> collapsed as tabGroups.onUpdated last reported it;
+// agentGroupExpansions: groupId -> when it last went from collapsed to expanded.
+const AGENT_GROUP_EXPAND_SLACK_MS = 250;
+const agentGroupCollapsed = new Map();
 const agentGroupExpansions = new Map();
 const ungroupedWindows = new Set(); // windows where a tabs.group or tabGroups call failed: no grouping, no placement
 // All group changes run one after another, so two first tabs cannot make two groups.
 let agentGroupQueue = Promise.resolve();
 const zenBrowser = browser.runtime?.getBrowserInfo?.().then(info => !!info?.zen, () => false) ?? Promise.resolve(false);
+// The Chrome build has no getBrowserInfo. It is left out too: without the sessions API its agent
+// tabs, and so their groups, are forgotten when its service worker restarts.
+const chromeBuild = typeof browser.runtime?.getBrowserInfo !== 'function';
 const agentGroupKey = (ownerId, windowId) => JSON.stringify([ownerId ?? null, windowId]);
 // Short and stable, since a restart finds the group again by its title.
 const agentGroupTitle = (ownerId, first) => first ? AGENT_GROUP_TITLE
@@ -443,11 +449,20 @@ const agentGroupColorFits = group => group.title === AGENT_GROUP_TITLE
   ? group.color === 'orange' : AGENT_GROUP_COLORS.includes(group.color);
 browser.tabGroups?.onRemoved?.addListener(group => {
   for (const [key, groupId] of agentGroups) if (groupId === group.id) agentGroups.delete(key);
+  agentGroupCollapsed.delete(group.id);
   agentGroupExpansions.delete(group.id);
 });
 browser.tabGroups?.onUpdated?.addListener(group => {
+  const wasCollapsed = agentGroupCollapsed.get(group.id);
+  agentGroupCollapsed.set(group.id, group.collapsed);
   if (group.collapsed) agentGroupExpansions.delete(group.id);
-  else agentGroupExpansions.set(group.id, Date.now());
+  else if (wasCollapsed === true) agentGroupExpansions.set(group.id, Date.now());
+});
+// A group the user moved to another window is found again there (findAgentGroup).
+browser.tabGroups?.onMoved?.addListener(group => {
+  for (const [key, groupId] of agentGroups) {
+    if (groupId === group.id && JSON.parse(key)[1] !== group.windowId) agentGroups.delete(key);
+  }
 });
 browser.windows?.onRemoved?.addListener(windowId => {
   ungroupedWindows.delete(windowId);
@@ -456,7 +471,8 @@ browser.windows?.onRemoved?.addListener(windowId => {
 
 // Where Kitsune places and groups agent tabs: Firefox and forks with tab groups, but not Zen.
 async function placesAgentTabs(windowId) {
-  return typeof browser.tabs.group === 'function' && !ungroupedWindows.has(windowId) && !await zenBrowser;
+  return typeof browser.tabs.group === 'function' && !chromeBuild && !ungroupedWindows.has(windowId) &&
+    !await zenBrowser;
 }
 async function groupsAgentTabs(windowId) {
   if (!await placesAgentTabs(windowId) || typeof browser.tabGroups?.update !== 'function') return false;
@@ -505,11 +521,14 @@ async function addToAgentGroup(tabId) {
     }
     groupId ??= await findAgentGroup(ownerId, tab.windowId);
     if (groupId != null) agentGroups.set(key, groupId);
-    if (groupId != null && tab.groupId === groupId) {
-      await collapseOpenedTabsGroup(tabId, groupId);
+    // Read again after the awaits: the user may have moved the tab to another window.
+    const current = await browser.tabs.get(tabId);
+    if (current.windowId !== tab.windowId) return;
+    if (!agentTabs.has(tabId) || agentTabOwners.get(tabId) !== ownerId || handoffs.has(tabId)) return;
+    if (groupId != null && current.groupId === groupId) {
+      await collapseOpenedTabsGroup(current, groupId);
       return;
     }
-    if (!agentTabs.has(tabId) || agentTabOwners.get(tabId) !== ownerId || handoffs.has(tabId)) return;
     if (groupId != null) {
       await browser.tabs.group({ tabIds: [tabId], groupId });
       return;
@@ -517,7 +536,7 @@ async function addToAgentGroup(tabId) {
     const style = await newAgentGroupStyle(ownerId, tab.windowId);
     const created = await browser.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
     agentGroups.set(key, created);
-    await browser.tabGroups.update(created, { ...style, collapsed: !await showsAnotherTabOf(created, tab) });
+    await browser.tabGroups.update(created, { ...style, collapsed: true });
   } catch (e) {
     // A tab closed meanwhile says nothing about the window.
     if (!await browser.tabs.get(tabId).catch(() => null)) return;
@@ -526,19 +545,20 @@ async function addToAgentGroup(tabId) {
   }
 }
 
-// Collapsing a group that holds the shown tab could make the browser show another. A tab the agent's
-// page opened may still be shown for a moment, until keepOpenedTabInBackground shows the user's again.
-async function showsAnotherTabOf(groupId, tab) {
-  const shown = (await browser.tabs.query({ windowId: tab.windowId, active: true }))[0];
-  return shown?.groupId === groupId && shown.id !== tab.id;
-}
-
-async function collapseOpenedTabsGroup(tabId, groupId) {
-  const opened = openedTabs.find(entry => entry.tabId === tabId);
+// The group of a tab the agent's page opened, which Firefox expanded as it put the tab there.
+// Collapsing a group that holds the shown tab could make the browser show another, so it stays
+// expanded while the user is shown one of its tabs. The opened tab itself may be shown for a
+// moment, until keepOpenedTabInBackground shows the user's tab again (revertActivation).
+async function collapseOpenedTabsGroup(tab, groupId) {
+  const opened = openedTabs.find(entry => entry.tabId === tab.id);
   const expandedAt = agentGroupExpansions.get(groupId);
-  if (!opened || expandedAt == null || Math.abs(opened.createdAt - expandedAt) > AGENT_GROUP_EXPAND_MS) return;
-  const tab = await browser.tabs.get(tabId);
-  if (await showsAnotherTabOf(groupId, tab)) return;
+  if (!opened || opened.userOpened || expandedAt == null ||
+      expandedAt < opened.createdAt - AGENT_GROUP_EXPAND_SLACK_MS) return;
+  if (tab.active && !revertActivation.has(tab.id)) return;
+  const shown = (await browser.tabs.query({ windowId: tab.windowId, active: true }))[0];
+  if (shown?.groupId === groupId && shown.id !== tab.id) return;
+  // The user's click may have made the tab theirs meanwhile.
+  if (opened.userOpened || !agentTabs.has(tab.id)) return;
   agentGroupExpansions.delete(groupId);
   await browser.tabGroups.update(groupId, { collapsed: true });
 }
