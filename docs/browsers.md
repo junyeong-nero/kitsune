@@ -16,7 +16,7 @@ The real-browser test suite runs on these.
 | Browser | Notes |
 | --- | --- |
 | Firefox 142+ | Release channel |
-| [Zen](https://zen-browser.app/) 1.23+ | 1.24b is on Firefox 159 |
+| [Zen](https://zen-browser.app/) 1.23+ | 1.24b is on Firefox 159. Agent tabs are not [grouped](your-tabs.md#agent-tab-groups): Zen's collapsed groups hide no tab, and a tab added to a group in another space cannot be selected ([zen-browser/desktop#16518](https://github.com/zen-browser/desktop/issues/16518)) |
 | [LibreWolf](https://librewolf.net/) | Tracks Firefox releases. Resist Fingerprinting is on by default |
 
 ## Should work (untested)

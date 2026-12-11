@@ -1376,6 +1376,7 @@ Every place that could show a tab or focus a window:
 | `browser_tabs` new, batch/workflow `newTab`, session save/load and tab-pool tabs (`tabs.create`) | opened in the foreground | `active: false`: opens in the background |
 | Link fallback for popup-blocked links ([below](#popup-blocked-links), `tabs.create`) | foreground | `active: false` |
 | `duplicateTab` (`tabs.duplicate`) | showed the duplicate | `active: false` |
+| [Agent tab groups](#agent-tab-groups) (`tabs.group`, `tabGroups.update`) | | group a background tab and collapse the group; never show a tab or focus a window |
 | `createWindow`, `detachTab` (`windows.create`) | focused the new window | `focused: false`, and the focus goes back to the user's window right away in case the browser focused the new window anyway (see [Agent windows](#agent-windows)) |
 | Tabs a page opens on an agent action (`target="_blank"`, `window.open`) | Firefox shows them | the extension shows the tab the user saw again at once (`tabs.onActivated`'s `previousTabId`) and gives a popup window's focus back to the window the user had focused; the new tab flickers for a moment. Firefox decides to show them, so this is an undo, not a prevention |
 | `browser_screenshot` viewport with `tab_id` | selected the tab and focused its window, and never restored them | `tabs.captureTab` captures the tab in place |
@@ -1705,6 +1706,39 @@ Only the popup can trigger these actions; pages and agents cannot. An agent that
 an id of a closed tab gets `tab_closed`. Tab-pool tabs are agent tabs, so the cleanup can
 close idle pool tabs too.
 
+#### Agent tab groups
+
+A tab the agent opens (`browser_tabs` new, batch `newTab`, session and pool tabs, `duplicateTab`,
+the link fallback) or a page of an agent tab opens joins its owner's tab group in its window
+(#742; `tabGroups` permission). One group per owner and window: the first in a window is titled
+`Kitsune` and orange, a later owner's `Kitsune · <owner id>` (cut to 24 characters) in the first of
+blue, purple, green, pink, cyan, yellow and red its window's Kitsune groups do not use. A new group
+is collapsed, unless it holds the tab the window shows. Firefox keeps a collapsed group collapsed
+when `tabs.group` adds a tab. It expands it when it puts a tab a page opened next to its opener;
+Kitsune collapses it again when it expanded within 1 s of that tab's creation.
+
+**Tab placement.** `tabs.create` (new tabs and the link fallback) gets an explicit index: right after the owner's group in that
+window, else the end of the window. Without one, Firefox with `browser.tabs.insertAfterCurrent`
+puts the tab in the selected tab's group and expands that group. This applies with grouping turned
+off too. `tabs.duplicate` places a copy in its source's group, and expands it, whatever index it
+gets, so a copy of a tab in the user's group expands that group before it moves to the owner's.
+
+**What Kitsune touches.** Only the groups it created. `tabGroups.query` also lists the user's groups
+and Zen's folders, so groups are kept by id, per owner and window, and forgotten on
+`tabGroups.onRemoved`. After an extension reload or browser restart (where group ids change), a
+group is used again when its title and color are those Kitsune gives the owner and all its tabs are
+the owner's agent tabs. Group membership never changes ownership: a tab the user drags in or out
+keeps its owner and is not moved back, and a handed-over tab is never moved. Pinned tabs (grouping
+would unpin them), tabs in [agent windows](#agent-windows) and in popup windows are not grouped.
+
+All group changes run one at a time, so two first tabs make one group. A `tabs.group` or
+`tabGroups` error turns grouping and placement off for that window (logged once). Off: on Zen
+(`runtime.getBrowserInfo().zen`; collapsing there hides no tab, and a tab added to a group in
+another space cannot be selected, zen-browser/desktop#16518), on browsers without `tabs.group`, and
+when the user unchecks **Group agent tabs into a tab group** in the extension options
+(`storage.local` `groupAgentTabs`), which stops new grouping and leaves existing groups. Zen and
+browsers without `tabs.group` also keep the browser's own placement. Groups stay when a session ends.
+
 #### Protected user tabs
 
 Navigation, back, forward and reload follow [Tab permissions](#tab-permissions), just
@@ -1718,7 +1752,8 @@ Agent work stays in background tabs of the user's window. Only an explicit
 `browser_create_window` or `browser_detach_tab` (batch `createWindow`, `detachTab`) opens a
 window; these tools are in the `tabs` group, which the default tool lists do not show.
 Nothing else calls `windows.create`. A popup window that a page opens on an agent action is
-the page's own (see [Never taking focus](#never-taking-focus)).
+the page's own (see [Never taking focus](#never-taking-focus)). Tabs in an agent window are not
+put in an [agent tab group](#agent-tab-groups).
 
 **Focus.** `windows.create` passes `focused: false`, but some browsers ignore it: Zen (on
 Firefox 158) focuses the new window even with its window sync off. So right after it
