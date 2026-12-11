@@ -1242,7 +1242,9 @@ reported.
 A page action (the actions that report `opened_tabs`) adds `downloads` to its result when it
 started downloads (#746): a link with a `download` attribute, or a response the page answered
 with `Content-Disposition: attachment`. Only on the caller's own tab: an agent tab or one the
-user handed over. A result without downloads has no `downloads` field.
+user handed over. A result without downloads has no `downloads` field. An action whose
+navigation the [navigation domains](security.md#navigation-domains) cancelled fails with
+`domain_not_allowed`, but it ran: the error lists the downloads it started.
 
 ```json
 { "ok": true, "snapshot_delta": true, "no_visible_change": true, "downloads": [
@@ -1261,7 +1263,8 @@ user handed over. A result without downloads has no `downloads` field.
   started it: its referrer is the tab's URL when the action started or ended (or that URL's origin)
   and no other tab showed such a page when the download started or shows one when the result is
   built; or, without a referrer, the tab requested its URL as its page during the action (a
-  navigation to an attachment) and no other tab requested it. A download that starts after the
+  navigation to an attachment, not one the navigation domains cancelled) and no other tab
+  requested it. A download that starts after the
   result is not reported.
 - Only the tab's URL when the action started and ended counts. Downloads from frames on another
   origin, from intermediate pages, or from opened tabs' own pages are not reported.
