@@ -26,6 +26,8 @@ uv run python scripts/build_extension.py signed   # then load build/extension-si
 
 The Chrome MV3 build (#589) connects to the bridge, reads tabs and takes screenshots; request
 interception and Firefox-only APIs do not work yet.
+It cannot cancel loads, so [navigation domains](security.md#navigation-domains) refuse only explicit
+navigations there.
 
 ```bash
 uv run python scripts/build_extension.py chrome   # then load build/extension-chrome unpacked

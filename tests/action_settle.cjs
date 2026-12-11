@@ -38,6 +38,7 @@ function harness({ mutatesUntil = 0, requestMs = null, watching = true, unchange
     pageState: async () => ({ url: tab.url, readyState }),
     domParsed: page => page?.readyState === 'interactive' || page?.readyState === 'complete',
     userActiveError: async () => null, guardedTabId: async () => null, touchStart() {}, touchEnd() {},
+    watchDownloads: async () => null,
     getOpenedTabs: async () => ({ opened_tabs: [] }),
     takeOpenedPopup: async () => null,
     // The top frame (#343): no ref here belongs to a cross-origin frame.

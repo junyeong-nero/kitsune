@@ -142,6 +142,7 @@ const background = vm.createContext({
   tabsCreated: 0, openedTabs: [], actionStarts: new Map(), tabLoads: new Map(), mainFrameStatus: new Map(),
   tabDocuments: new Map(),
   userActiveError: async () => null, guardedTabId: async () => null, touchStart() {}, touchEnd() {},
+  watchDownloads: async () => null,
 });
 vm.runInContext(fs.readFileSync('extension/background/history.js', 'utf8'), background);
 vm.runInContext(source.slice(source.indexOf('const POST_SNAPSHOT_ACTIONS'), source.indexOf('async function dispatchCommand')), background);

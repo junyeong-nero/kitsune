@@ -33,7 +33,7 @@ from mcp.types import (CallToolResult, CancelledNotification, CancelledNotificat
                        ImageContent, RootsCapability, ServerNotification, TextContent, ToolAnnotations)
 from pydantic import Field, ValidationError
 
-from . import login, playwright_tools, tools
+from . import bridge_control, login, playwright_tools, site_helpers, tools
 from .bridge_client import BridgeClient
 from .errors import failed as _failed  # whether a tool's own result reports failure
 from .task_modes import APPROVAL_HEADER, CALL_HEADER, GATEWAY_TOOL_HEADER, TOOL_HEADER, user_tabs
@@ -674,6 +674,18 @@ def _scripting(value: str | None) -> bool:
 
 
 SCRIPTING = _scripting(os.environ.get("KITSUNE_SCRIPTING"))
+
+
+def _helpers_directory(value: str | None) -> str | None:
+    """KITSUNE_HOME/helpers, which scripts load site helpers from (#743), unless KITSUNE_HELPERS=0."""
+    normalized = (value or "1").strip() or "1"
+    if normalized not in {"0", "1"}:
+        raise ValueError(f"KITSUNE_HELPERS must be 0 or 1, not {value!r}")
+    return os.path.join(bridge_control.DATA_DIR, "helpers") if normalized == "1" else None
+
+
+HELPERS_DIRECTORY = _helpers_directory(os.environ.get("KITSUNE_HELPERS"))
+
 # Code-first surface: composition, which returns images too, plus the handoff request and direct recovery.
 # See docs/tools.md.
 MINIMAL_TOOLS = frozenset({"browser_tabs", "browser_run_python", "browser_recover"})
@@ -794,6 +806,8 @@ PUBLISHED_TOOLS: set[str] = set()
 # Tools browser_tools_publish or _list_on_demand added to a session's tools/list; never shared
 # between sessions.
 _SESSION_TOOLS: "weakref.WeakKeyDictionary[object, set[str]]" = weakref.WeakKeyDictionary()
+# The site helper domains a session's script results have named (#743), each once.
+_SESSION_HELPERS: "weakref.WeakKeyDictionary[object, set[str]]" = weakref.WeakKeyDictionary()
 
 
 def session_tools(session) -> set[str]:
@@ -1639,6 +1653,21 @@ def _viewed_tab_id() -> int | None:
     return active[0] if len(active) == 1 and type(active[0]) is int else None
 
 
+def _helpers_hint(tab_ids, shown: set[str]) -> str | None:
+    """The site helpers line for a script's tabs, naming each helper domain once per session (#743).
+
+    Nothing is requested without a helper file not yet named, so results without one are unchanged.
+    """
+    if not tab_ids or not site_helpers.available(HELPERS_DIRECTORY) - shown:
+        return None
+    try:
+        listed = _client.request("GET", "/api/tabs", start_bridge=False, timeout=5)
+    except Exception:
+        return None
+    urls = {tab.get("id"): tab.get("url") for tab in (listed or {}).get("tabs") or [] if isinstance(tab, dict)}
+    return site_helpers.hint(HELPERS_DIRECTORY, [urls.get(tab_id) for tab_id in sorted(tab_ids)], shown)
+
+
 async def browser_run_python(
     code: Annotated[str, Field(description="Python code. Use the supplied browser; assign a JSON result or print selected output.",
                                min_length=1, max_length=64000)],
@@ -1676,8 +1705,14 @@ async def browser_run_python(
     if tab_id is None:
         tab_id = await anyio.to_thread.run_sync(_viewed_tab_id)
     # #682: the rendering state of direct navigates and new tabs reaches the next script that starts.
+    used_tabs = {tab_id} if tab_id is not None else set()
     result = await run_python(code, _client, timeout=timeout, tab_id=tab_id, approve=approve,
-                              rendering_tabs=tools.rendering_tabs)
+                              rendering_tabs=tools.rendering_tabs, helpers=HELPERS_DIRECTORY, used_tabs=used_tabs)
+    if HELPERS_DIRECTORY:
+        session = mcp.session()
+        named = _SESSION_HELPERS.setdefault(session, set()) if session is not None else set()
+        if line := await anyio.to_thread.run_sync(_helpers_hint, used_tabs, named):
+            result["helpers"] = line
     image = result.pop("image", None)
     # #698: an image result is image content, as browser_take_screenshot returns one, before the JSON.
     shown = [ImageContent(type="image", data=image["data"], mimeType=f"image/{image['format']}")] if image else []

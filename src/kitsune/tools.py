@@ -2029,8 +2029,11 @@ def browser_set_policy(
     history_allow_domains: list[str] | None = None,
     history_deny_domains: list[str] | None = None,
     history_max_days: int | None = None,
+    allowed_domains: list[str] | None = None,
+    denied_domains: list[str] | None = None,
 ) -> dict:
-    """Set URL allow/deny regex lists, read-only mode, ask-before-act mode, and/or the history scope.
+    """Set URL allow/deny regex lists, read-only mode, ask-before-act mode, the history scope and/or
+    the navigation domains.
 
     Read-only mode blocks write actions (click/type/navigate/cookies set/etc.), js and
     batch if/while conditions, while still allowing read ops. Useful for "let the agent
@@ -2050,6 +2053,9 @@ def browser_set_policy(
     (a domain covers its subdomains, deny wins) and the time window in days. These can only
     tighten: add denies, narrow the allow list, lower the days; loosening fails with
     policy_locked. History results also stay filtered by every URL allow/deny list set before.
+
+    Navigation domains (allowed_domains, denied_domains; docs/security.md#navigation-domains) limit
+    where agent tabs load pages, with the same rules; they too can only tighten.
     """
     body = {}
     if allow is not None: body["allow"] = allow
@@ -2060,12 +2066,14 @@ def browser_set_policy(
     if history_allow_domains is not None: body["historyAllowDomains"] = history_allow_domains
     if history_deny_domains is not None: body["historyDenyDomains"] = history_deny_domains
     if history_max_days is not None: body["historyMaxDays"] = history_max_days
+    if allowed_domains is not None: body["allowedDomains"] = allowed_domains
+    if denied_domains is not None: body["deniedDomains"] = denied_domains
     return _post("/api/set-policy", body)
 
 
 @tool("admin", annotations=dict(title="Get policy", **READ))
 def browser_get_policy() -> dict:
-    """Return the active URL/readonly/ask/history policy."""
+    """Return the active URL/readonly/ask/history/navigation-domain policy."""
     return _post("/api/get-policy", {})
 
 

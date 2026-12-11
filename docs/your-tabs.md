@@ -8,6 +8,7 @@ Every tool is available to every agent. These checks decide what it may do:
 | [Tool approvals](#tools-that-need-your-approval) | Checked tools, also inside Python scripts and batches | Extension options | Cookies, storage, clipboard, sessions, history |
 | [Ask-before-act](#ask-before-act) | Submits, payment pages, JavaScript, cookie access | `browser_set_policy(ask=True)` or `KITSUNE_ASK_BEFORE_ACT=1` | Off |
 | History permission | History and bookmark lookups | Extension options | Not granted |
+| [Navigation domains](security.md#navigation-domains) | Sites agent tabs load | `KITSUNE_ALLOWED_DOMAINS`, `KITSUNE_DENIED_DOMAINS` | All sites |
 | `browser_set_policy` | URL allow/deny lists, read-only mode | The tool or bridge API | No limits |
 | `KITSUNE_SCRIPTING=0` | Removes `browser_run_python` | MCP server environment | Python on |
 

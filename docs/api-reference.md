@@ -662,6 +662,7 @@ only `error`. MCP tools return these failures with `isError: true` (see
 | `invalid_tab_id` | A batch, workflow or parallel step names a `tabId` that is not a tab id (`0`, `""`, an unresolved `${$N.tabId}`); it was not sent to the active tab instead | true |
 | `unknown_action` | A container step's `action` is not a batch action, so nothing was dispatched (`state.action`). When a batch action is close to it, ignoring case, `state.suggestion` and the hint name it (`html` → `getHTML`) | false |
 | `invalid_url` | A navigation's `url` (`state.url`) is not an absolute URL and could not be resolved against the tab's URL: it does not parse, such as an origin prepended to an `href` that was already absolute, or it is relative while the tab shows no web page. Nothing was loaded (see [`/api/navigate`](#post-apinavigate)) | false |
+| `domain_not_allowed` | The user's [navigation domains](security.md#navigation-domains) (`KITSUNE_ALLOWED_DOMAINS`, `KITSUNE_DENIED_DOMAINS`) exclude the URL's domain. `state` has `url`, `allowedDomains`, `deniedDomains` and, when the extension cancelled the load, `tabId`. A `browser_tabs` new, `browser_navigate`, window or tab duplicate to or of such a URL is refused before anything is sent; a back or forward step served from the page cache onto it is stepped back. A load the extension cancelled in an agent tab, or a tab handed over, while a call that can start one ran (a clicked link, a redirect, a popup the tab opened) fails the call; the action itself ran. One the page started later, or during a read, comes as a `warning` with these fields on the next call to that tab, or on the read. Nothing loaded, and the tab stays on its page; a blocked popup stays open as an empty agent tab, closed by `state.tabId`. Repeating cannot succeed until the user allows the domain | false |
 | `container_timeout` | A batch or workflow reached its deadline; steps in progress may have taken effect and later steps did not start | false |
 | `tab_claimed` | A resumed `parallel` sequence writes a tab that another call's `parallel` in progress writes (`state.tabId`, `state.call`); nothing in that sequence was sent (see [Checkpoint and resume](checkpoint-resume.md#parallel)) | true |
 | `checkpoint_not_found`, `resume_token_invalid`, `workflow_changed`, `observed_invalid`, `observed_required`, `resume_failed`, `current_tab_changed` | `browser_resume` refused or stopped; see [Checkpoint and resume](checkpoint-resume.md#errors) and, for `current_tab_changed`, [Direct calls](checkpoint-resume.md#direct-calls) | `observed_*`, `current_tab_changed`: true; others: false |
@@ -1235,6 +1236,40 @@ An action that leaves its document (an accepted confirm that submits a form) sti
 dialogs that document recorded before the action returned (#569), next to `navigated`, which
 describes the new page. A dialog the old document opens later, while it unloads, is not
 reported.
+
+### Downloads an action starts
+
+A page action (the actions that report `opened_tabs`) adds `downloads` to its result when it
+started downloads (#746): a link with a `download` attribute, or a response the page answered
+with `Content-Disposition: attachment`. Only on the caller's own tab: an agent tab or one the
+user handed over. A result without downloads has no `downloads` field.
+
+```json
+{ "ok": true, "snapshot_delta": true, "no_visible_change": true, "downloads": [
+  { "id": 4, "filename": "export.csv", "state": "in_progress" } ] }
+```
+
+- `filename` is the name the file was saved under, without its directory. A name already in the
+  download folder gets a suffix, such as `export(1).csv`, so the name says whether such a file was
+  there. In [ask mode](#ask-before-act) `filename` is therefore `null`; marking `browser_downloads`
+  for approval in the extension's options does not hide it. `state` is `in_progress`,
+  `complete` or `interrupted` when the action returned.
+- The result has no directory and no URL, so the action is not held for it. In ask mode
+  `browser_downloads` is held, because its `list` returns local paths and source URLs.
+- Firefox does not say which tab started a download. A download is the action's when it starts
+  while the action runs, through its settle and navigation wait, and the tab is shown to have
+  started it: its referrer is the tab's URL when the action started or ended (or that URL's origin)
+  and no other tab showed such a page when the download started or shows one when the result is
+  built; or, without a referrer, the tab requested its URL as its page during the action (a
+  navigation to an attachment) and no other tab requested it. A download that starts after the
+  result is not reported.
+- Only the tab's URL when the action started and ended counts. Downloads from frames on another
+  origin, from intermediate pages, or from opened tabs' own pages are not reported.
+- A download another tab could have started is reported on neither: one whose referrer another
+  tab's page matches, such as the user's tab on the same page, or one another tab requested.
+  A download the user starts without a referrer (a typed URL, for example) is not reported.
+- A `browser_run_python` script lists the downloads its actions started in its result (see
+  [Python API](python-api.md)).
 
 ### Opened popups
 
@@ -3717,6 +3752,7 @@ Requests require a bearer token from `~/.kitsune/token` (or `KITSUNE_TOKEN`).
 
 ### GET /api/status
 Connection status and config; `diagnosis` is described under [Connection diagnosis](#connection-diagnosis).
+With [navigation domains](security.md#navigation-domains) set, it adds `allowedDomains` and `deniedDomains`.
 ```json
 { "status": "running", "extension_connected": true, "port": 47651, "ws_port": 47652, "screenshot_dir": "...",
   "diagnosis": { "code": "connected" } }
