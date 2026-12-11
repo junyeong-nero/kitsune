@@ -41,6 +41,32 @@ ask-before-act still apply); any value other than `read-only`/`writable` stops s
 Python API takes `kitsune.connect(user_tabs="writable")` instead. See
 [Tab permissions](api-reference.md#tab-permissions).
 
+## Agent tab groups
+
+The tabs an agent opens, and the tabs their pages open, go into a tab group of that agent in their
+window, collapsed, so they stay out of your way. Click the group's label to see them. Grouping
+never switches your tab or focuses a window.
+
+- The first agent in a window gets an orange group named **Kitsune**. Another agent (another MCP
+  client) in that window gets one of its own, **Kitsune · claude-48213** for example (the client's
+  [owner id](api-reference.md#tab-owners), as the toolbar popup shows it), in another color.
+- A group decides nothing: a tab you drag into or out of it keeps its owner, and Kitsune leaves it
+  where you put it. A tab becomes the agent's only through a [handoff](#protecting-your-tabs) you approve.
+- Kitsune never changes your groups, and the agent's new tabs never land in one of them, also with
+  `browser.tabs.insertAfterCurrent` on. Firefox itself puts a tab in your group, and expands the
+  group, in these cases, before Kitsune moves the tab to the agent's group:
+    - a copy the agent makes of a tab in your group (`browser_duplicate_tab`);
+    - a tab a page opens from a tab of yours you handed over, or from an agent tab you dragged into
+      your group.
+- Groups stay when the agent's session ends; **Close agent tabs** in the toolbar popup closes
+  their tabs. After a browser restart, the next agent tab joins its group again if all the group's
+  tabs are still that agent's.
+- Pinned agent tabs and the tabs in a window the agent opened (`browser_create_window`) are not grouped.
+
+Turn it off in about:addons → Kitsune → Options (**Group agent tabs into a tab group**); groups
+that exist stay. Zen does not group agent tabs (see [Supported browsers](browsers.md#tested)), and
+neither do browsers without tab groups.
+
 ## When the agent needs you
 
 For a sign-in, CAPTCHA or a button that ignores synthetic clicks, results carry a `needs_user`

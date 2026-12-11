@@ -75,3 +75,26 @@ showApprovals();
 browser.permissions.onAdded.addListener(showPermissions);
 browser.permissions.onRemoved.addListener(showPermissions);
 showPermissions();
+
+// Agent tab groups (#742): background.js reads GROUP_AGENT_TABS_KEY (absent: on) when a tab
+// becomes the agent's. Zen and browsers without tab groups never group, so the box is off there.
+const GROUP_AGENT_TABS_KEY = 'groupAgentTabs';
+const groupBox = document.getElementById('group-agent-tabs');
+const groupHint = document.getElementById('group-agent-tabs-hint');
+
+async function showGrouping() {
+  const info = await browser.runtime?.getBrowserInfo?.().catch(() => null);
+  const unavailable = info?.zen
+    ? 'Off in Zen: collapsing a group there hides no tab, and a tab added to a group in another space cannot be selected.'
+    : typeof browser.tabs?.group !== 'function' ? 'This browser has no tab groups.' : null;
+  const stored = await browser.storage.local.get(GROUP_AGENT_TABS_KEY).catch(() => ({}));
+  groupBox.checked = !unavailable && stored[GROUP_AGENT_TABS_KEY] !== false;
+  groupBox.disabled = !!unavailable;
+  groupHint.hidden = !unavailable;
+  groupHint.textContent = unavailable || '';
+}
+
+groupBox.addEventListener('change', () => {
+  browser.storage.local.set({ [GROUP_AGENT_TABS_KEY]: groupBox.checked }).catch(() => {});
+});
+showGrouping();
