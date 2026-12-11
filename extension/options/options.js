@@ -95,6 +95,6 @@ async function showGrouping() {
 }
 
 groupBox.addEventListener('change', () => {
-  browser.storage.local.set({ [GROUP_AGENT_TABS_KEY]: groupBox.checked });
+  browser.storage.local.set({ [GROUP_AGENT_TABS_KEY]: groupBox.checked }).catch(() => {});
 });
 showGrouping();
