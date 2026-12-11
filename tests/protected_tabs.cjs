@@ -20,8 +20,9 @@ function harness({ focusedWindow = 2 } = {}) {
       onCreated: event(), onUpdated: event(), onRemoved: event(), onActivated: event(),
       get: async id => ({ ...tabs[id] }),
       query: async query => Object.values(tabs).filter(tab => !query.active || tab.active),
-      goBack: async id => { moved.push(['goBack', id]); },
-      goForward: async id => { moved.push(['goForward', id]); },
+      // A step shows another history entry, which goInHistory waits for (#745).
+      goBack: async id => { moved.push(['goBack', id]); tabs[id] = { ...tabs[id], url: tabs[id].url + '#back' }; },
+      goForward: async id => { moved.push(['goForward', id]); tabs[id] = { ...tabs[id], url: tabs[id].url + '#forward' }; },
       reload: async id => { moved.push(['reload', id]); },
     },
     windows: { getLastFocused: async () => ({ id: focusedWindow, focused: true }) },

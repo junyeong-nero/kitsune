@@ -119,6 +119,9 @@ result = tab.snapshot()
   prompt, `dialog_hint`, whether or not it printed the action's reply; that operation's entry has
   `dialog: "dismissed"` (or `"shown"`). Call `tab.handle_dialogs(accept=True)` and repeat the
   action, in the same script if you like.
+- A load that the user's [navigation domains](security.md#navigation-domains) cancelled and that
+  a reply reports as a `warning` is listed in `navigation_warnings` (the last 5, each with its
+  `operation` index), since a read such as `tab.text()` returns only its value.
 - The worker is killed 2 s after the deadline; a command already sent may still finish, so read
   the page before writing again.
 - `help(tab.query)` prints a method's signature. A `Tab` or `Browser` call with unknown, missing or

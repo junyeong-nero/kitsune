@@ -31,6 +31,9 @@ DIALOG_HINT = ("Kitsune dismissed this dialog because no policy answers dialogs 
                "that opened it may not have taken effect. To accept it, call tab.handle_dialogs(accept=True) "
                "in a script, then repeat only that action.")
 DIALOGS_LISTED = 5
+# A load the user's domain limits cancelled, reported as a reply's warning (#745). A read such as
+# tab.text() returns only its value, so the script result lists them with their operation.
+NAVIGATION_WARNINGS_LISTED = 5
 # Replies whose dialogs are the tab's recent ones, not those the request opened.
 DIALOG_LIST_ROUTES = frozenset({"/api/handle-dialog"})
 # After the deadline a browser call raises ScriptLimit in the script; the worker is killed only
@@ -282,6 +285,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     delivered = None  # the failed reply the worker's last call got, until its next call
     limited = None  # the ScriptLimit code the worker was sent (#618)
     dialogs = []  # the dialogs the script's actions opened, each with its operation's index (#615)
+    blocked = []  # domain_not_allowed warnings of the script's replies, each with its operation's index (#745)
     name_error = False  # the script ended with an uncaught NameError (#668)
 
     def operation_failed(reply):
@@ -428,6 +432,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         dialogs.extend({"operation": len(operations) - 1, **d} for d in shown)
                         if "dialog_hint" in reply:
                             reply["dialog_hint"] = DIALOG_HINT
+                    if (isinstance(reply, dict) and isinstance(reply.get("warning"), dict)
+                            and reply["warning"].get("code") == "domain_not_allowed"):
+                        blocked.append({"operation": len(operations) - 1, **reply["warning"]})
                     if failed(reply) and (hint := _script_hint(reply)) is not None:
                         reply["hint"] = hint
                     delivered = reply if failed(reply) and _catchable(route, body, reply) else None
@@ -514,6 +521,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
         elif result.get("code") == "script_error" and not _wrote(operations):
             # #680: reads and navigations only, so nothing on the page is left to inspect either.
             result["hint"] = NOTHING_WRITTEN_HINT
+    if blocked:
+        result["navigation_warnings"] = blocked[-NAVIGATION_WARNINGS_LISTED:]
     if dialogs:
         result["dialogs"] = dialogs[-DIALOGS_LISTED:]
         if any(_dismissed(d) for d in dialogs):
