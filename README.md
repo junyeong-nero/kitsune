@@ -29,7 +29,7 @@ I built Kitsune after getting tired of switching back to my tab whenever my Play
 took focus, and opening Chrome for my agent when I already used a Firefox-based browser.
 I wanted browser automation that worked alongside me, not in my way.
 
-- **Keep working while the agent works.** Agent-created tabs open in the background. Selecting a tab for the agent doesn't switch the tab you see.
+- **Keep working while the agent works.** Agent-created tabs open in the background, collapsed into the agent's own tab group in Firefox. Selecting a tab for the agent doesn't switch the tab you see.
 - **Your tabs stay yours.** By default, the agent can read your tabs but cannot type, navigate, scroll or close them. It must request a handoff before changing one; you approve and can take it back.
 - **Stay in your supported Firefox-based browser.** Reuse your existing sessions without opening a separate Chrome browser or installing WebDriver.
 - **A small tool surface.** Three tools: Python for browser actions, tabs and screenshots, plus direct controls for handoff, user help and recovery.
@@ -74,7 +74,8 @@ has every task and a sixth tool, <code>dh1011/firefox-mcp</code>; earlier runs a
 
     <pre><code><a href="https://docs.astral.sh/uv/getting-started/installation/" title="Install uv (includes uvx)">uvx</a> kitsune-browser-mcp@latest setup</code></pre>
 
-    Setup checks the clients it finds. Use **Space** to change the selection and **Enter** to save it.
+    Setup checks the clients it finds and installs the `kitsune-browser` agent skill for those that
+    read skills. Use **Space** to change the selection and **Enter** to save it.
     Restart those clients, or run `/reload` in Pi.
 
 With the browser open, try asking:
@@ -85,8 +86,9 @@ With the browser open, try asking:
 > Fill in a draft of this form. Don't submit it.
 
 **Trust note:** Python runs locally, not in a sandbox; set `KITSUNE_SCRIPTING=0` to disable it.
-Approvals do not prevent prompt injection. Use a separate profile for sensitive accounts and
-read the [security guide](https://junyeong-nero.github.io/kitsune/docs/security/).
+Approvals do not prevent prompt injection. Use a separate profile for sensitive accounts, limit
+the sites agent tabs load with `KITSUNE_ALLOWED_DOMAINS`, and read the
+[security guide](https://junyeong-nero.github.io/kitsune/docs/security/).
 
 ## Documentation
 
