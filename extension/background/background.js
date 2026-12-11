@@ -170,6 +170,9 @@ browser.downloads?.onCreated?.addListener(item => {
   forgetOldDownloads();
 });
 function noteDownloadRequest(tabId, url) {
+  // A load blockNavigation cancels requested nothing, whichever listener runs first. Without
+  // blocking webRequest (the Chrome build) nothing is cancelled.
+  if (cancelsNavigation(tabId, url) && browser.webRequest.onBeforeRequest.hasListener(blockNavigation)) return;
   pageRequests.push({ tabId, url, at: Date.now() });
   forgetOldDownloads();
 }
@@ -1670,8 +1673,9 @@ function navigationAllowed(url) {
   const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
   return !coveredDomain(host, deniedDomains) && (!allowedDomains.length || coveredDomain(host, allowedDomains));
 }
+const cancelsNavigation = (tabId, url) => tabId >= 0 && agentTabs.has(tabId) && !navigationAllowed(url);
 function blockNavigation({ tabId, url }) {
-  if (tabId < 0 || !agentTabs.has(tabId) || navigationAllowed(url)) return {};
+  if (!cancelsNavigation(tabId, url)) return {};
   blockedNavigations.set(tabId, { url, at: Date.now() });
   return { cancel: true };
 }
@@ -1712,8 +1716,9 @@ function reportBlockedNavigation(params, result, since) {
     if (!blocked) continue;
     if (blocked.at >= since && NAVIGATING_ACTIONS.has(params.action)) {
       blockedNavigations.delete(tabId);
+      // The action ran, so a download it started is on disk: the error lists it too.
       return { error: `The tab's navigation to ${redactHistoryUrl(blocked.url)} was blocked: the domain is not allowed`,
-        ...domainNotAllowed(tabId, blocked.url) };
+        ...domainNotAllowed(tabId, blocked.url), ...(Array.isArray(result.downloads) ? { downloads: result.downloads } : {}) };
     }
     if (result.warning) continue;
     blockedNavigations.delete(tabId);

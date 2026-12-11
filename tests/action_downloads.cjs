@@ -10,6 +10,7 @@ function event() {
     listeners,
     addListener: fn => listeners.add(fn),
     removeListener: fn => listeners.delete(fn),
+    hasListener: fn => listeners.has(fn),
     emit: (...args) => [...listeners].forEach(fn => fn(...args)),
   };
 }
@@ -43,6 +44,17 @@ function harness(onClick = () => {}, secondUrl = 'https://shop.example/invoices'
     closeTab: id => { delete tabs[id]; },
     showUrl: (id, url) => { tabs[id] = { ...tabs[id], url }; },
     advance: ms => { now += ms; },
+    // The user's navigation domains (#745), as the bridge sends them; blockingFirst runs the
+    // blocking listener before the one that notes page requests.
+    limit: (allowedDomains, blockingFirst = false) => {
+      context.setNavigationDomains({ allowedDomains, deniedDomains: [] });
+      if (!blockingFirst) return;
+      const order = [...webRequest.onBeforeRequest.listeners].reverse();
+      webRequest.onBeforeRequest.listeners.clear();
+      order.forEach(fn => webRequest.onBeforeRequest.listeners.add(fn));
+    },
+    // As in the Chrome build, which cannot block in webRequest: the lists are set, but no load is cancelled.
+    cannotBlock: () => webRequest.onBeforeRequest.removeListener(context.blockNavigation),
   };
   const browser = {
     tabs: {
@@ -74,6 +86,7 @@ function harness(onClick = () => {}, secondUrl = 'https://shop.example/invoices'
     clearInterval: () => {},
   });
   vm.runInContext(fs.readFileSync('extension/background/background.js', 'utf8'), context);
+  vm.runInContext(fs.readFileSync('extension/background/history.js', 'utf8'), context);
   context.markAgentTab(1);
   context.markAgentTab(2);
   return h;
@@ -130,6 +143,32 @@ async function main() {
     h.download(10, '', '/tmp/export.csv', 'in_progress', attachment);
   });
   assert.deepEqual(await both.send({ action: 'click', tabId: 1, selector: '#b' }), { ok: true });
+
+  // #745: a click that starts a download and whose navigation is cancelled for its domain fails
+  // with domain_not_allowed, and the error still lists the download, which is on disk.
+  const cancelled = harness(h => { h.download(7, 'https://shop.example/orders'); h.request(1, 'https://other.test/'); });
+  cancelled.limit(['shop.example']);
+  const cancelledResult = await cancelled.send({ action: 'click', tabId: 1, selector: '#save' });
+  assert.equal(cancelledResult.code, 'domain_not_allowed', JSON.stringify(cancelledResult));
+  assert.deepEqual(cancelledResult.downloads, [{ id: 7, filename: 'file-7.txt', state: 'in_progress' }]);
+  // A page request that blockNavigation cancels requested nothing, whichever listener runs first: a
+  // download of its URL without a referrer is not the action's. An allowed one still is.
+  for (const blockingFirst of [false, true]) {
+    const blocked = harness(h => { h.request(1, attachment); h.download(10, '', '/tmp/export.csv', 'in_progress', attachment); });
+    blocked.limit(['shop.example'], blockingFirst);
+    const blockedResult = await blocked.send({ action: 'click', tabId: 1, selector: '#b' });
+    assert.equal(blockedResult.code, 'domain_not_allowed', JSON.stringify(blockedResult));
+    assert.equal(blockedResult.downloads, undefined, `blockingFirst: ${blockingFirst}`);
+  }
+  const allowed = harness(h => { h.request(1, attachment); h.download(10, '', '/tmp/export.csv', 'in_progress', attachment); });
+  allowed.limit(['shop.example', 'files.example']);
+  assert.deepEqual(await allowed.send({ action: 'click', tabId: 1, selector: '#b' }),
+    { ok: true, downloads: [{ id: 10, filename: 'export.csv', state: 'in_progress' }] });
+  // So is one that loaded because nothing could cancel it.
+  const unblocked = harness(h => { h.request(1, attachment); h.download(10, '', '/tmp/export.csv', 'in_progress', attachment); });
+  unblocked.limit(['shop.example']);
+  unblocked.cannotBlock();
+  assert.deepEqual((await unblocked.send({ action: 'click', tabId: 1, selector: '#b' })).downloads.map(d => d.id), [10]);
 
   // A download another page started meanwhile (the user's mail tab) is not this action's.
   const other = harness(h => h.download(11, 'https://mail.example/inbox'));
