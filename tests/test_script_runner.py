@@ -1023,6 +1023,19 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("browser_handle_dialog", json.dumps(result))
         self.assertEqual([entry.get("dialog") for entry in result["operations"]], ["dismissed", None, None, None])
 
+    async def test_a_cancelled_load_reported_to_a_read_is_listed_in_the_result(self):
+        # #745: tab.text() returns only its text, so the reply's warning would be lost otherwise.
+        warning = {"code": "domain_not_allowed", "state": {"tabId": 7, "url": "https://other.test/"},
+                   "hint": "Nothing loaded: ..."}
+        client = Client({"/api/page-text": {"text": "p", "warning": warning}})
+        result = await script_runner.run_python("result = tab.text()", client, tab_id=7)
+        self.assertIs(result["ok"], True)
+        self.assertEqual(result["result"], "p")
+        self.assertEqual(result["navigation_warnings"], [{"operation": 0, **warning}])
+        plain = await script_runner.run_python("result = tab.text()", Client({"/api/page-text": {"text": "p"}}),
+                                               tab_id=7)
+        self.assertNotIn("navigation_warnings", plain)
+
     async def test_an_alert_or_an_accepted_confirm_has_no_hint(self):
         for dialog in ({"type": "alert", "message": "Saved", "response": None, "auto_dismissed": True},
                        {"type": "confirm", "message": "Delete?", "response": True}):

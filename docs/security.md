@@ -78,7 +78,8 @@ The agent sees `domain_not_allowed` (`retryable: false`), with `state.url`, `sta
 and `state.deniedDomains`. A load cancelled while a call that can start one ran fails that call,
 such as the click on the link or JavaScript that sets `location`. Any other, such as a timed
 redirect, comes as a `warning` with the same fields on the call that ran meanwhile or the next call
-to that tab; after a [terminal sign-in](api-reference.md#terminal-sign-in), whose result goes to
+to that tab (a `browser_run_python` result lists them in `navigation_warnings`, each with its
+`operation` index, since a read such as `tab.text()` returns only its value); after a [terminal sign-in](api-reference.md#terminal-sign-in), whose result goes to
 your terminal, the agent's next call to that tab carries it. A blocked popup stays open
 as an empty agent tab; close it by `state.tabId`. `browser_status` and `browser_get_policy` show
 the lists. `browser_set_policy(allowed_domains=..., denied_domains=...)` can only tighten them: add
