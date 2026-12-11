@@ -92,6 +92,10 @@ page.close()                                  # closes a tab a client opened
 
 `tab.show()` switches the user's view. Use it only when the user asks.
 
+A result's `helpers` line names Python saved for that site: run `help(helpers.<name>)` before using
+it and check what it returns. Save one (`~/.kitsune/helpers/<domain>.py`) only when the user asks.
+An action that started a download lists it in `downloads` (id, file name, state).
+
 ## The user's tabs
 
 Every tab is readable. Writes, scrolling, hovering, focus, navigation, reload and close on the
@@ -118,6 +122,8 @@ policy refuses. Printed output up to the stop is returned.
   `action: "tool"` and that `name`. Omit `arguments` to see its schema, then pass them.
 - A result with `call` and `resume_token` continues with `browser_recover`
   `action: "resume"`.
+- `domain_not_allowed`: the user limits which sites your tabs load. Don't reach the site another
+  way; tell the user. A script's `navigation_warnings` lists loads stopped meanwhile.
 
 ## When the user is needed
 
