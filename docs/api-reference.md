@@ -2415,7 +2415,8 @@ as a separate, unrestricted trust boundary.
 ### Audit log
 
 `browser_audit` (`/api/audit`) returns recent write-action entries:
-`{ts, action, params, ok, error, ms[, client]}`. `params` never contains JavaScript bodies
+`{ts, action, params, ok, error, ms[, client]}`. `ok` is false for an error and for a result
+with `ok: false` (a load that timed out, #739). `params` never contains JavaScript bodies
 (`code`, the `condition` of `if`/`while`, the `predicate` of `syncBarrier`),
 typed text or stored secrets. These values are replaced with
 `"[redacted]"`:
@@ -4029,7 +4030,9 @@ the core tool accepts `content` but does not publish it, as with `newOnly`. Pyth
   for only 500 ms more, as for a click (#588, #601). If it is still loading then, the result is
   `{ "ok": true, "url": "...", "load_pending": true }` with the page's snapshot: the page can be
   read and acted on while its resources still load (#561). This needs a document that started
-  after the navigation; the page being navigated away from does not count.
+  after the navigation; the page being navigated away from does not count. A page that starts
+  another document after it is parsed (a client-side redirect or reload) is waited for again: the
+  500 ms start over, and do not run out while that document's request has no answer (#739).
 - A loaded page can still be rendering its content (a client-rendered app, #631). When the page
   has no content yet, has a line that is only a loading placeholder (`Loading...`, `Please wait`,
   `Just a moment`), or shows an element with `aria-busy="true"`, the result adds
@@ -4075,7 +4078,7 @@ Opens an agent-owned tab in the background (it is not shown; see
 On timeout the tab stays open. A page whose DOM is parsed (an image-heavy page, for example) can
 already be read and acted on: 500 ms after it is parsed, or at the timeout, a page still loading
 returns `{ "ok": true, "load_pending": true, "tabId": 123, "url": "...", "status": "loading" }`
-(#561, #601); a load that ends without a parsed page is
+(#561, #601), also when the page replaces itself as for navigate (#739); a load that ends without a parsed page is
 `{ "ok": false, "timedOut": true, "tabId": 123, "url": "...", "status": "loading" }`, with
 `waiting_for` and `hint` as for [navigate](#post-apinavigate) (#605). A loaded page that looks
 like it is still rendering adds `rendering`, `placeholder` and `rendering_hint` as for navigate (#631).
