@@ -53,9 +53,11 @@ never switches your tab or focuses a window.
 - A group decides nothing: a tab you drag into or out of it keeps its owner, and Kitsune leaves it
   where you put it. A tab becomes the agent's only through a [handoff](#protecting-your-tabs) you approve.
 - Kitsune never changes your groups, and the agent's new tabs never land in one of them, also with
-  `browser.tabs.insertAfterCurrent` on. One case it cannot prevent: a copy the agent makes of a tab
-  in your group (`browser_duplicate_tab`) opens in that group and expands it, before Kitsune moves
-  the copy to the agent's group.
+  `browser.tabs.insertAfterCurrent` on. Firefox itself puts a tab in your group, and expands the
+  group, in these cases, before Kitsune moves the tab to the agent's group:
+    - a copy the agent makes of a tab in your group (`browser_duplicate_tab`);
+    - a tab a page opens from a tab of yours you handed over, or from an agent tab you dragged into
+      your group.
 - Groups stay when the agent's session ends; **Close agent tabs** in the toolbar popup closes
   their tabs. After a browser restart, the next agent tab joins its group again if all the group's
   tabs are still that agent's.

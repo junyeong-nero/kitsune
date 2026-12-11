@@ -1713,19 +1713,22 @@ the link fallback) or a page of an agent tab opens joins its owner's tab group i
 (#742; `tabGroups` permission). One group per owner and window: the first in a window is titled
 `Kitsune` and orange, a later owner's `Kitsune · <owner id>` (cut to 24 characters) in the first of
 blue, purple, green, pink, cyan, yellow and red its window's Kitsune groups do not use. A new group
-is collapsed, unless it holds the tab the window shows. Firefox keeps a collapsed group collapsed
-when `tabs.group` adds a tab. It expands it when it puts a tab a page opened next to its opener;
-Kitsune collapses it again when it expanded within 1 s of that tab's creation.
+is collapsed. Firefox keeps a collapsed group collapsed when `tabs.group` adds a tab. It expands it
+when it puts a tab a page opened next to its opener; Kitsune collapses it again when it went from
+collapsed to expanded at or after that tab's creation (less 250 ms, as Firefox reports the
+expansion first), unless the user opened the tab or is shown a tab of the group.
 
 **Tab placement.** `tabs.create` (new tabs and the link fallback) gets an explicit index: right after the owner's group in that
 window, else the end of the window. Without one, Firefox with `browser.tabs.insertAfterCurrent`
 puts the tab in the selected tab's group and expands that group. This applies with grouping turned
-off too. `tabs.duplicate` places a copy in its source's group, and expands it, whatever index it
-gets, so a copy of a tab in the user's group expands that group before it moves to the owner's.
+off too. Firefox puts a tab in the user's group, and expands that group, before Kitsune moves it to
+the owner's group, in two cases: `tabs.duplicate` places a copy in its source's group whatever index
+it gets, and a tab a page opens goes next to its opener, in the opener's group, when the opener is a
+handed-over tab or an agent tab the user dragged into their group.
 
 **What Kitsune touches.** Only the groups it created. `tabGroups.query` also lists the user's groups
-and Zen's folders, so groups are kept by id, per owner and window, and forgotten on
-`tabGroups.onRemoved`. After an extension reload or browser restart (where group ids change), a
+and Zen's folders, so groups are kept by id, per owner and window, forgotten on
+`tabGroups.onRemoved`, and found again in a window the user moves them to (`tabGroups.onMoved`). After an extension reload or browser restart (where group ids change), a
 group is used again when its title and color are those Kitsune gives the owner and all its tabs are
 the owner's agent tabs. Group membership never changes ownership: a tab the user drags in or out
 keeps its owner and is not moved back, and a handed-over tab is never moved. Pinned tabs (grouping
@@ -1734,10 +1737,12 @@ would unpin them), tabs in [agent windows](#agent-windows) and in popup windows 
 All group changes run one at a time, so two first tabs make one group. A `tabs.group` or
 `tabGroups` error turns grouping and placement off for that window (logged once). Off: on Zen
 (`runtime.getBrowserInfo().zen`; collapsing there hides no tab, and a tab added to a group in
-another space cannot be selected, zen-browser/desktop#16518), on browsers without `tabs.group`, and
+another space cannot be selected, zen-browser/desktop#16518), on browsers without `tabs.group`, in
+the [Chrome build](development.md#chrome-build-proof-of-concept) (without `browser.sessions`, a service
+worker restart would forget its agent tabs and their groups), and
 when the user unchecks **Group agent tabs into a tab group** in the extension options
 (`storage.local` `groupAgentTabs`), which stops new grouping and leaves existing groups. Zen and
-browsers without `tabs.group` also keep the browser's own placement. Groups stay when a session ends.
+browsers without `tabs.group` and the Chrome build also keep the browser's own placement. Groups stay when a session ends.
 
 #### Protected user tabs
 
