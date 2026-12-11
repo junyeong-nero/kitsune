@@ -85,7 +85,9 @@ const mainFrameRequest = (tabId, requestId) => {
   return started;
 };
 browser.webRequest?.onBeforeRequest.addListener(({ tabId, requestId, url }) => {
-  if (tabId >= 0) Object.assign(mainFrameRequest(tabId, requestId), { url, answered: false });
+  if (tabId < 0) return;
+  Object.assign(mainFrameRequest(tabId, requestId), { url, answered: false });
+  noteDownloadRequest(tabId, url);
 }, MAIN_FRAME);
 // Requests that keep an action's delta waiting (settleAfterAction, #348).
 const SETTLE_REQUEST_FILTER = { urls: ['<all_urls>'], types: ['xmlhttprequest', 'script', 'sub_frame'] };
@@ -142,6 +144,103 @@ browser.tabs.onRemoved.addListener(tabId => {
     if (openedTabs[i].tabId === tabId || openedTabs[i].openerTabId === tabId) openedTabs.splice(i, 1);
   }
 });
+
+// ── Downloads an action starts (#746) ──
+// A DownloadItem has no tabId, so a download counts as the action's when it was created while the
+// action ran (through its settle and navigation wait) and the tab is shown to have started it: its
+// referrer is the tab's page when the action started or ended (or that page's origin) and no other
+// tab shows such a page, when it was created or when the result is built, or, without a referrer,
+// its URL is one the tab requested as its page meanwhile (a navigation to an attachment) and no
+// other tab requested. A download another tab could have started, the user's included, is not
+// reported. Only the file's name and state are reported: no directory and no URL.
+const DOWNLOAD_RECORD_MS = 120000;
+// { id, at, referrer, url, tabs } for downloads created in the last DOWNLOAD_RECORD_MS; tabs: a promise
+// of the ids of the tabs whose page matched the referrer when it was created (null when unknown).
+const createdDownloads = [];
+const downloadWatches = new Set();       // { tabId, start, end, urls } of running and recently ended actions
+const pageRequests = [];                 // { tabId, url, at } of every tab's main-frame requests in the last DOWNLOAD_RECORD_MS
+browser.downloads?.onCreated?.addListener(item => {
+  const download = { id: item.id, at: Date.now(), referrer: typeof item.referrer === 'string' ? item.referrer : '',
+    url: typeof item.url === 'string' ? item.url : '' };
+  if (download.referrer && [...downloadWatches].some(watch => watch.end == null)) {
+    download.tabs = browser.tabs.query({}).then(tabs => tabs
+      .filter(tab => typeof tab.url === 'string' && referredBy(download.referrer, [tab.url])).map(tab => tab.id), () => null);
+  }
+  createdDownloads.push(download);
+  forgetOldDownloads();
+});
+function noteDownloadRequest(tabId, url) {
+  pageRequests.push({ tabId, url, at: Date.now() });
+  forgetOldDownloads();
+}
+function forgetOldDownloads() {
+  const old = Date.now() - DOWNLOAD_RECORD_MS;
+  while (createdDownloads.length && createdDownloads[0].at < old) createdDownloads.shift();
+  while (pageRequests.length && pageRequests[0].at < old) pageRequests.shift();
+  for (const watch of downloadWatches) if (watch.end != null && watch.end < old) downloadWatches.delete(watch);
+}
+async function watchDownloads(tabId) {
+  const watch = { tabId, start: Date.now(), end: null, urls: [] };
+  downloadWatches.add(watch);
+  forgetOldDownloads();
+  const url = await tabUrl(tabId);
+  if (url) watch.urls.push(url);
+  return watch;
+}
+// A referrer is the document's URL without its fragment, or only its origin under the default
+// referrer policy for a cross-origin request.
+function referredBy(referrer, urls) {
+  return urls.some(url => {
+    try {
+      const parsed = new URL(url);
+      parsed.hash = '';
+      return referrer === parsed.href || referrer === parsed.origin + '/';
+    } catch {
+      return false;
+    }
+  });
+}
+// otherTabUrls: the URLs every other tab shows now. A download's tabs are resolved (createdTabs).
+function attributedDownloads(watch, downloads, watches, otherTabUrls, requests) {
+  return downloads.filter(download => {
+    if (download.at < watch.start || download.at > watch.end) return false;
+    if (!download.referrer) {
+      // Another tab's request for the URL, also one shortly before the action, could have started it.
+      const requested = requests.filter(request => request.url === download.url && request.at <= watch.end);
+      return !!download.url && requested.some(request => request.tabId === watch.tabId && request.at >= watch.start) &&
+        requested.every(request => request.tabId === watch.tabId);
+    }
+    const others = [...watches].filter(other => other.tabId !== watch.tabId && other.start <= download.at &&
+      (other.end ?? Infinity) >= download.at);
+    return referredBy(download.referrer, watch.urls) && !others.some(other => referredBy(download.referrer, other.urls)) &&
+      !referredBy(download.referrer, otherTabUrls) && download.createdTabs !== null &&
+      !download.createdTabs?.some(tabId => tabId !== watch.tabId);
+  });
+}
+const publicDownload = item => ({ id: item.id,
+  filename: String(item.filename || '').split(/[\\/]/).pop() || null, state: item.state });
+// Only on the caller's own tab: an agent tab or one the user handed over.
+async function addActionDownloads(watch, params, result) {
+  watch.end = Date.now();
+  const url = await tabUrl(watch.tabId);
+  if (url && !watch.urls.includes(url)) watch.urls.push(url);
+  if (!ownsTab(params.tabId, params.ownerId, params.sessionId)) return;
+  const created = createdDownloads.filter(download => download.at >= watch.start && download.at <= watch.end);
+  if (!created.length) return;
+  let otherTabUrls = [];
+  if (created.some(download => download.referrer)) {
+    const tabs = await browser.tabs.query({}).catch(() => null);
+    if (!tabs) return;
+    otherTabUrls = tabs.filter(tab => tab.id !== watch.tabId && typeof tab.url === 'string').map(tab => tab.url);
+    for (const download of created) if (download.tabs) download.createdTabs = await download.tabs;
+  }
+  const ids = attributedDownloads(watch, created, downloadWatches, otherTabUrls, pageRequests).slice(-20)
+    .map(download => download.id);
+  if (!ids.length) return;
+  const items = await Promise.all(ids.map(id => browser.downloads.search({ id }).then(found => found[0], () => null)));
+  const downloads = items.filter(Boolean).map(publicDownload);
+  if (downloads.length) result.downloads = downloads;
+}
 
 // == Shared browser (docs/api-reference.md#shared-browser) ==
 // The user and the agent use this browser at the same time: agent work never takes the user's
@@ -1529,9 +1628,10 @@ async function handleCommand(command) {
   const touched = touches ? params.tabId : null;
   if (touched != null) touchStart(touched);
   const started = Date.now();
+  const downloadWatch = tracksOpenedTabs && params.tabId != null ? await watchDownloads(params.tabId) : null;
   try {
     const result = await runCommand(params, { withSnapshot, deltaSnapshot, settleOnly: settleOnly || signIn, textSnapshot,
-      tracksOpenedTabs, pageText });
+      tracksOpenedTabs, pageText, downloadWatch });
     if (['screenPoint', 'agentInput', 'focusState'].includes(params.action)) return tabAdmissionError(params) || result;
     return reportBlockedNavigation(params, repeatSnapshot && params.tabId != null
       ? await unchangedSince(params.tabId, actionCaller(params), result) : result, started);
@@ -1540,6 +1640,7 @@ async function handleCommand(command) {
     throw e;
   } finally {
     if (touched != null) touchEnd(touched);
+    if (downloadWatch) downloadWatch.end ??= Date.now();
   }
 }
 
@@ -1679,7 +1780,8 @@ async function runCommand(params, options) {
   }
 }
 
-async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnapshot, tracksOpenedTabs, pageText }, watch) {
+async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnapshot, tracksOpenedTabs, pageText,
+  downloadWatch }, watch) {
   // The load a goBack starts, which its page text waits for like an action that navigates (#349).
   const back = pageText && params.action === 'goBack'
     ? { loadBefore: tabLoads.get(params.tabId), documentsBefore: tabDocuments.get(params.tabId) } : null;
@@ -1791,6 +1893,7 @@ async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnap
   if (tracksOpenedTabs && params.tabId != null && result && typeof result === 'object') {
     await addActionDialogs(params.tabId, dialogsSince, result, dialogEntries(actionDialogs));
   }
+  if (downloadWatch && result && typeof result === 'object') await addActionDownloads(downloadWatch, params, result);
   return result;
 }
 

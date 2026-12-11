@@ -1237,6 +1237,40 @@ dialogs that document recorded before the action returned (#569), next to `navig
 describes the new page. A dialog the old document opens later, while it unloads, is not
 reported.
 
+### Downloads an action starts
+
+A page action (the actions that report `opened_tabs`) adds `downloads` to its result when it
+started downloads (#746): a link with a `download` attribute, or a response the page answered
+with `Content-Disposition: attachment`. Only on the caller's own tab: an agent tab or one the
+user handed over. A result without downloads has no `downloads` field.
+
+```json
+{ "ok": true, "snapshot_delta": true, "no_visible_change": true, "downloads": [
+  { "id": 4, "filename": "export.csv", "state": "in_progress" } ] }
+```
+
+- `filename` is the name the file was saved under, without its directory. A name already in the
+  download folder gets a suffix, such as `export(1).csv`, so the name says whether such a file was
+  there. In [ask mode](#ask-before-act) `filename` is therefore `null`; marking `browser_downloads`
+  for approval in the extension's options does not hide it. `state` is `in_progress`,
+  `complete` or `interrupted` when the action returned.
+- The result has no directory and no URL, so the action is not held for it. In ask mode
+  `browser_downloads` is held, because its `list` returns local paths and source URLs.
+- Firefox does not say which tab started a download. A download is the action's when it starts
+  while the action runs, through its settle and navigation wait, and the tab is shown to have
+  started it: its referrer is the tab's URL when the action started or ended (or that URL's origin)
+  and no other tab showed such a page when the download started or shows one when the result is
+  built; or, without a referrer, the tab requested its URL as its page during the action (a
+  navigation to an attachment) and no other tab requested it. A download that starts after the
+  result is not reported.
+- Only the tab's URL when the action started and ended counts. Downloads from frames on another
+  origin, from intermediate pages, or from opened tabs' own pages are not reported.
+- A download another tab could have started is reported on neither: one whose referrer another
+  tab's page matches, such as the user's tab on the same page, or one another tab requested.
+  A download the user starts without a referrer (a typed URL, for example) is not reported.
+- A `browser_run_python` script lists the downloads its actions started in its result (see
+  [Python API](python-api.md)).
+
 ### Opened popups
 
 A click, double-click or hover can open a menu, listbox or dialog instead of a tab, often in

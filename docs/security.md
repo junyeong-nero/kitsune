@@ -40,6 +40,10 @@ It does not protect against:
     - a local program with the bridge token, which can send the same fill, also to your own tabs.
 - **Cookies, storage, sessions and the clipboard.** These tools need your approval by default;
   lift it only for agents you trust with your accounts.
+- **Downloads an action starts.** An action's result lists the files it downloaded: id, file name
+  and state, no directory or URL; in ask mode, not the name either. Ids count up through the
+  browser's downloads, so a gap between two results' ids shows that other downloads happened
+  ([Downloads an action starts](api-reference.md#downloads-an-action-starts)).
 - **History and bookmarks.** Off until you allow it in Kitsune's options. Lookups are scoped
   (30 days by default), redact token-like URL values and are audited
   ([History and bookmarks](api-reference.md#history-and-bookmarks)).

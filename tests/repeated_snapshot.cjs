@@ -21,6 +21,7 @@ function harness(pages = { 7: {}, 8: {} }) {
     tabsCreated: 0, openedTabs: [], actionStarts: new Map(), tabLoads: new Map([[7, { complete: true }], [8, { complete: true }]]),
     mainFrameStatus: new Map(), tabDocuments: new Map(),
     userActiveError: async () => null, guardedTabId: async () => null, touchStart() {}, touchEnd() {},
+    watchDownloads: async () => null,
     getOpenedTabs: async () => ({ opened_tabs: [] }),
     takeOpenedPopup: async () => null,
     expandShortRefs: params => ({ params }), targetFrame: () => 0,

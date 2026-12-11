@@ -31,6 +31,8 @@ DIALOG_HINT = ("Kitsune dismissed this dialog because no policy answers dialogs 
                "that opened it may not have taken effect. To accept it, call tab.handle_dialogs(accept=True) "
                "in a script, then repeat only that action.")
 DIALOGS_LISTED = 5
+# The script result lists the last this many downloads its actions started (#746).
+DOWNLOADS_LISTED = 5
 # A load the user's domain limits cancelled, reported as a reply's warning (#745). A read such as
 # tab.text() returns only its value, so the script result lists them with their operation.
 NAVIGATION_WARNINGS_LISTED = 5
@@ -285,6 +287,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     delivered = None  # the failed reply the worker's last call got, until its next call
     limited = None  # the ScriptLimit code the worker was sent (#618)
     dialogs = []  # the dialogs the script's actions opened, each with its operation's index (#615)
+    downloads = []  # the downloads the script's actions started, each with its operation's index (#746)
     blocked = []  # domain_not_allowed warnings of the script's replies, each with its operation's index (#745)
     name_error = False  # the script ended with an uncaught NameError (#668)
 
@@ -432,6 +435,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         dialogs.extend({"operation": len(operations) - 1, **d} for d in shown)
                         if "dialog_hint" in reply:
                             reply["dialog_hint"] = DIALOG_HINT
+                    if isinstance(reply, dict) and isinstance(reply.get("downloads"), list):
+                        downloads.extend({"operation": len(operations) - 1, **d}
+                                         for d in reply["downloads"] if isinstance(d, dict))
                     if (isinstance(reply, dict) and isinstance(reply.get("warning"), dict)
                             and reply["warning"].get("code") == "domain_not_allowed"):
                         blocked.append({"operation": len(operations) - 1, **reply["warning"]})
@@ -527,6 +533,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
         result["dialogs"] = dialogs[-DIALOGS_LISTED:]
         if any(_dismissed(d) for d in dialogs):
             result["dialog_hint"] = DIALOG_HINT
+    if downloads:
+        result["downloads"] = downloads[-DOWNLOADS_LISTED:]
     if dropped:
         selected = result.pop("result", None)  # after the marker, which is read before the cut content
         result.update(truncated=True, dropped_bytes=dropped)

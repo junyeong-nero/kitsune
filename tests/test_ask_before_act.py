@@ -121,6 +121,11 @@ class PolicyOffTests(AskBeforeActTestCase):
         self.assertEqual(results, [{"ok": True}])
         self.assertEqual(self.extension.sent, [("submitForm", {"selector": "#pay"})])
 
+    def test_an_actions_downloads_keep_their_file_name(self):
+        downloads = [{"id": 4, "filename": "export.csv", "state": "complete"}]
+        self.extension.reply = {"ok": True, "downloads": downloads}
+        self.assertEqual(self.forward("click", {"selector": "#export"})[1]["downloads"], downloads)
+
     def test_unknown_outcomes_are_not_tracked(self):
         self.extension.reply = {"error": "Command timed out", "code": "timeout", "retryable": False}
         self.forward("click", {"selector": "#go"})
@@ -233,6 +238,14 @@ class SensitiveActionTests(AskBeforeActTestCase):
         self.held(lambda h: h.handle_save_session(), {"name": "s", "urls": []})
         self.held(lambda h: h.handle_load_session(), {"name": "s"})
         self.assertEqual(self.extension.sent, [])
+
+    def test_an_actions_downloads_have_no_file_name(self):
+        # #746: a saved name such as export(1).csv tells whether the download folder held export.csv.
+        self.extension.reply = {"ok": True, "downloads": [{"id": 4, "filename": "export(1).csv", "state": "complete"}]}
+        status, result = self.forward("click", {"selector": "#export"})
+        self.assertEqual((status, result["downloads"]), (200, [{"id": 4, "filename": None, "state": "complete"}]))
+        self.assertEqual(self.batch({"action": "click", "selector": "#export"})[0]["downloads"],
+                         [{"id": 4, "filename": None, "state": "complete"}])
 
     def test_storage_clipboard_and_downloads_are_held_on_any_page(self):
         for action, body, reason in [

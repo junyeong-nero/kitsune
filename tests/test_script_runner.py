@@ -1046,6 +1046,22 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("dialog_hint", result)
                 self.assertEqual(result["operations"][0]["dialog"], "shown")
 
+    async def test_downloads_the_actions_started_are_listed_with_their_operation(self):
+        # #746: a script that clicked Export and printed nothing did not say a file was saved.
+        export = {"id": 4, "filename": "export.csv", "state": "in_progress"}
+        client = Client({"/api/click": {**DELTA, "downloads": [export]}, "/api/page-text": {"text": "Reports"}})
+        result = await script_runner.run_python("tab.text()\ntab.click('e6')", client, tab_id=7)
+        self.assertEqual(result["downloads"], [{"operation": 1, **export}])
+        self.assertEqual(result["result"]["last_action"], "/api/click")
+
+        plain = await script_runner.run_python("tab.click('e6')", Client({"/api/click": DELTA}), tab_id=7)
+        self.assertNotIn("downloads", plain)
+
+        many = await script_runner.run_python(
+            "for i in range(7): tab.click('e6')",
+            Client({"/api/click": {**DELTA, "downloads": [export]}}), tab_id=7)
+        self.assertEqual([d["operation"] for d in many["downloads"]], [2, 3, 4, 5, 6])
+
     async def test_a_long_operations_list_is_summarized(self):
         # #617: 100 navigate/page-text entries were about 7,000 characters of every such reply.
         loop = "for p in range(50):\n    tab.navigate(f'/p/{p}')\n    tab.text()\n"
