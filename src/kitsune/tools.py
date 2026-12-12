@@ -1229,7 +1229,8 @@ def browser_query(
     fields cover the common ones (text, href, value, src, alt, id, name);
     pass `fields=["text","data-foo","bounds","attrs"]` to get arbitrary
     attributes or `bounds`/`attrs`/`html` extras. `unknownFields` lists requested
-    attributes no returned row has, such as `outerHTML` (`html` is the inner markup).
+    attributes no returned row has, such as `outerHTML` (`html` is the inner markup) or
+    `innerText` (`text`; `className` is `class`).
     """
     body = {"selector": selector, "limit": limit}
     if fields: body["fields"] = fields

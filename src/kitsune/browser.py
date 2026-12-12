@@ -45,6 +45,10 @@ _DRAG_TARGET_NOTE = ("; drag takes elements, not coordinates. For points on an e
 # tab.query rows without a limit, and the content script's ceiling (QUERY_LIMIT).
 _QUERY_DEFAULT_LIMIT = 50
 _QUERY_MAX_LIMIT = 500
+# #740: DOM properties agents ask tab.query for, read as attributes no element has, and the field
+# that holds what they want. The built-in fields are the content script's QUERY_BUILTIN_FIELDS.
+_QUERY_PROPERTY_FIELDS = {"innertext": "text", "textcontent": "text", "classname": "class"}
+_QUERY_BUILTIN_FIELDS = "text, html, href, value, src, alt, id, name, bounds, attrs"
 
 
 def _target(target, name: str = "target", note: str = "") -> str:
@@ -742,7 +746,8 @@ class Tab:
         400 characters and value to 100,000 (the direct MCP tool's 400), a cut value ending with …
         and its row having valueClipped. Other field names are read as attributes. A warning
         reports more matches than the default limit or 500 rows, clipped fields, and a field
-        no row has (the html field is the inner markup; tab.html(target) is the outerHTML).
+        no row has (the html field is the inner markup; tab.html(target) is the outerHTML;
+        innerText and textContent are text, className is class).
         Filter locally, but absence in returned snippets is not page-wide absence; scope a snapshot for detail.
         href and src are absolute URLs even when the attribute is relative ('/deals/48'), so
         pass them to navigate as they are.
@@ -764,10 +769,15 @@ class Tab:
                           "tab.markdown(target)", stacklevel=2)
         if result.get("unknownFields"):
             unknown = result["unknownFields"]
-            markup = any(name.lower() in ("outerhtml", "innerhtml") for name in unknown)
-            warnings.warn(f"Query fields {', '.join(unknown)}: no such field or attribute on any row"
-                          + ("; use html for the inner markup or tab.html(target) for one element's outerHTML"
-                             if markup else ""), stacklevel=2)
+            markup = [name for name in unknown if name.lower() in ("outerhtml", "innerhtml")]
+            uses = [f"{_QUERY_PROPERTY_FIELDS[name.lower()]} for {name}" for name in unknown
+                    if name.lower() in _QUERY_PROPERTY_FIELDS]
+            advice = (["use " + ", ".join(uses)] if uses else []) + (
+                ["use html for the inner markup or tab.html(target) for one element's outerHTML"] if markup else [])
+            if len(markup) + len(uses) < len(unknown):
+                advice.append(f"the fields are {_QUERY_BUILTIN_FIELDS}, and any other name is read as an attribute")
+            warnings.warn(f"Query fields {', '.join(unknown)}: no such field or attribute on any row; "
+                          + "; ".join(advice), stacklevel=2)
         return result["items"]
 
     def html(self, target: str) -> str:
