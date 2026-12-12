@@ -63,7 +63,9 @@ def _kill_tree(pid):
     if os.name != "nt":
         try:
             os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
+        # macOS answers EPERM for a group left with only the exited, unreaped worker (#756); the
+        # group is the worker's own (start_new_session), so no live member is left to kill.
+        except (ProcessLookupError, PermissionError):
             pass
         return
     # Windows has no process groups: kill the worker's descendants, then the worker.

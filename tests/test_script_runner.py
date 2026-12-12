@@ -74,6 +74,19 @@ class ScriptWorkerStartTests(unittest.TestCase):
         self.assertIn("kitsune.browser", loaded)
         self.assertEqual(loaded & {"kitsune.bridge_client", "kitsune.version", "httpx"}, set())
 
+    @unittest.skipIf(os.name == "nt", "Windows kills the worker's tree without process groups")
+    def test_killing_a_worker_that_already_exited_does_not_raise(self):
+        # #756: a worker exits after its result; until it is reaped, macOS answers killpg with EPERM.
+        worker = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+        self.addCleanup(worker.wait)
+        deadline = time.monotonic() + 10
+        while os.waitid(os.P_PID, worker.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+            self.assertLess(time.monotonic(), deadline, "the worker did not exit")
+            time.sleep(0.01)
+        script_runner._kill_tree(worker.pid)  # exited, not reaped
+        worker.wait()
+        script_runner._kill_tree(worker.pid)  # reaped: no such group
+
 
 class TabClient(Client):
     """Replies with the text of the tab the request names, after a short delay."""
