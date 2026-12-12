@@ -63,7 +63,17 @@ class RealBrowserQueryWarningsTests(harness.RealBrowserTestCase):
                                 "the inner markup or tab.html(target) for one element's outerHTML"])
         rows, said = self.query("a", fields=["herf", "href"], limit=2)
         self.assertEqual(len(rows), 2)
-        self.assertEqual(said, ["Query fields herf: no such field or attribute on any row"])
+        self.assertEqual(said, ["Query fields herf: no such field or attribute on any row; the fields are text, "
+                                "html, href, value, src, alt, id, name, bounds, attrs, and any other name is read "
+                                "as an attribute"])
+        # #740: a DOM property is named with the field that holds it, which then reads it.
+        rows, said = self.query("a, button", fields=["innerText", "className"], limit=1)
+        self.assertEqual(rows, [{"tag": "button"}])
+        self.assertEqual(said, ["Query fields innerText, className: no such field or attribute on any row; "
+                                "use text for innerText, class for className"])
+        rows, said = self.query("a, button", fields=["text", "class"], limit=2)
+        self.assertEqual((rows, said), ([{"tag": "button", "text": "", "class": "p-2"},
+                                         {"tag": "a", "text": "Item 0"}], []))
         # A built-in or an attribute some row has is not unknown, and the MCP result carries the names.
         rows, said = self.query("a", fields=["html", "href"], limit=1)
         self.assertEqual(rows, [{"tag": "a", "html": "Item 0", "href": self.site.origin + "/item/0"}])

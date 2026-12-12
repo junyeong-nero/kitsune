@@ -320,11 +320,29 @@ class TabRequestTests(BridgeTestCase):
             self.tab.query("button", fields=["text", "outerHTML", "herf"])
         self.assertEqual([str(w.message) for w in caught],
                          ["Query fields outerHTML, herf: no such field or attribute on any row; use html for the "
-                          "inner markup or tab.html(target) for one element's outerHTML"])
+                          "inner markup or tab.html(target) for one element's outerHTML; the fields are text, html, "
+                          "href, value, src, alt, id, name, bounds, attrs, and any other name is read as an attribute"])
         self.reply("/api/query", {"items": [{"tag": "a"}], "count": 1, "total": 1, "truncated": False,
-                                  "unknownFields": ["herf"]})
-        with self.assertWarnsRegex(UserWarning, r"^Query fields herf: no such field or attribute on any row$"):
-            self.tab.query("a", fields=["herf"])
+                                  "unknownFields": ["outerHTML"]})
+        with self.assertWarnsRegex(UserWarning, r"^Query fields outerHTML: no such field or attribute on any row; "
+                                                r"use html for the inner markup or tab\.html\(target\) for one "
+                                                r"element's outerHTML$"):
+            self.tab.query("a", fields=["outerHTML"])
+
+    def test_query_names_the_field_for_a_dom_property(self):
+        # #740: innerText, textContent and className are read as attributes no element has.
+        for unknown, advice in ((["innerText"], "use text for innerText"),
+                                (["textContent", "className"], "use text for textContent, class for className"),
+                                (["CLASSNAME", "visible"], "use class for CLASSNAME; the fields are text, html, href, "
+                                 "value, src, alt, id, name, bounds, attrs, and any other name is read as an attribute")):
+            with self.subTest(unknown=unknown):
+                self.reply("/api/query", {"items": [{"tag": "div"}], "count": 1, "total": 1, "truncated": False,
+                                          "unknownFields": unknown})
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    self.tab.query("div", fields=unknown)
+                self.assertEqual([str(w.message) for w in caught],
+                                 [f"Query fields {', '.join(unknown)}: no such field or attribute on any row; {advice}"])
 
     def test_query_takes_fields_positionally_and_limit_by_keyword_only(self):
         # #574: tab.query('tr', ['text'], limit=30) was a TypeError after the script's earlier writes.
