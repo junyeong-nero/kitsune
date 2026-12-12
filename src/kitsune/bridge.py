@@ -6240,7 +6240,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
         except Exception as e:
             result = {"error": str(e)}
         error = result.get("error") if isinstance(result, dict) else None
-        _audit(action, body, isinstance(result, dict) and not error, error, (time.time() - t0) * 1000)
+        _audit(action, body, isinstance(result, dict) and not error and result.get("ok") is not False, error,
+               (time.time() - t0) * 1000)
         self.send_json(200, result)
 
     def _send_extension_action(self, action, body, timeout=35, on_result=None):
@@ -6271,10 +6272,11 @@ class BridgeHandler(BaseHTTPRequestHandler):
             result = {"error": str(e)}
         if on_result is not None:
             result = on_result(result)
+        # #739: a result with ok: false (a load that timed out) failed for the caller too.
         _audit(
             action,
             body,
-            isinstance(result, dict) and not result.get("error"),
+            isinstance(result, dict) and not result.get("error") and result.get("ok") is not False,
             result.get("error") if isinstance(result, dict) else None,
             (time.time() - t0) * 1000,
         )

@@ -47,6 +47,7 @@ function harness(startUrl, onNavigate = () => {}, page = null) {
     request: (requestId, url) => webRequest.onBeforeRequest.emit({ tabId: 7, requestId, url, type: 'main_frame' }),
     headers: (requestId, url, statusCode) =>
       webRequest.onHeadersReceived.emit({ tabId: 7, requestId, url, statusCode, type: 'main_frame' }),
+    requestFailed: requestId => webRequest.onErrorOccurred.emit({ tabId: 7, requestId, type: 'main_frame' }),
     async tick(ms) {
       const end = now + ms;
       await flush();
@@ -302,7 +303,7 @@ async function main() {
   await heavy.tick(600);
   assert.equal(heavyNav.settled, true, 'a parsed DOM ends the load wait after the grace period');
   assert.deepEqual(await heavyNav.result, { ok: true, url: 'https://example.com/heavy', load_pending: true });
-  assert.equal(heavy.pageInfoRequests, 2, 'asked once until parsed, once for the result');
+  assert.equal(heavy.pageInfoRequests, 1, 'asked until parsed; the result uses that answer (#739)');
   heavy.assertClean();
 
   // A parsed page whose load completes within the grace period is loaded, with no flag.
@@ -315,10 +316,68 @@ async function main() {
   await quick.tick(300);
   quickPage = ['https://example.com/quick', 'complete'];
   quick.update({ status: 'complete', url: 'https://example.com/quick' });
-  await quick.tick(0);
+  // #739: once a document has parsed, a 'complete' counts when it stands LATE_COMPLETE_MS later.
+  await quick.tick(99);
+  assert.equal(quickNav.settled, false, 'a parsed document\'s complete may be its late one');
+  await quick.tick(1);
   assert.equal(quickNav.settled, true);
   assert.deepEqual(await quickNav.result, { ok: true, url: 'https://example.com/quick' });
   quick.assertClean();
+
+  // #739: an app that boots after its DOM is parsed may not answer again for seconds. The grace
+  // ends on the answer it gave, not on one asked for when it ends.
+  let bootAnswers = 0;
+  const booting = harness('https://example.com/start', h => h.update({ status: 'loading' }),
+    () => bootAnswers++ ? new Promise(() => {}) : ['https://example.com/app', 'interactive']);
+  const bootingNav = start(booting, { action: 'navigate', url: 'https://example.com/app' });
+  await booting.tick(200);
+  booting.documentStart();
+  await booting.tick(1000);
+  assert.equal(bootingNav.settled, true, 'a busy parsed page ends the wait after the grace');
+  assert.deepEqual(await bootingNav.result, { ok: true, url: 'https://example.com/app', load_pending: true });
+  booting.assertClean();
+
+  // #739: a page that sends a new main-frame request after it parsed (a client-side redirect) is
+  // replaced once that request is answered; the grace waits for the next document instead. Leaving
+  // the parsed page, whose load is pending, ends that load with a late 'complete' (#561): not a load.
+  for (const [label, next, ending] of [['redirect', 'https://example.com/routed', 200], ['no document', null, 204],
+    ['failed request', null, 'failed']]) {
+    let routedPage = ['https://example.com/redirecting', 'interactive'];
+    const routed = harness('https://example.com/start', h => {
+      h.update({ status: 'loading' });
+      h.request('r1', 'https://example.com/redirecting');
+      h.headers('r1', 'https://example.com/redirecting', 200);
+    }, () => routedPage);
+    const routedNav = start(routed, { action: 'navigate', url: 'https://example.com/redirecting' });
+    await routed.tick(200);
+    routed.documentStart();
+    await routed.tick(400);
+    routed.request('r2', next || 'https://example.com/elsewhere');
+    routed.update({ status: 'complete' });
+    await routed.tick(3000);
+    assert.equal(routedNav.settled, false, `${label}: an unanswered request holds the grace`);
+    if (ending === 'failed') routed.requestFailed('r2');
+    else routed.headers('r2', next || 'https://example.com/elsewhere', ending);
+    if (next) {
+      await routed.tick(400);
+      assert.equal(routedNav.settled, false, `${label}: the answered request's document is about to start`);
+      routed.update({ status: 'loading' });
+      await routed.tick(200);
+      routed.documentStart();
+      routedPage = [next, 'loading'];
+      await routed.tick(1000);
+      assert.equal(routedNav.settled, false, `${label}: the next document has not parsed`);
+      routedPage = [next, 'interactive'];
+      await routed.tick(400);
+      assert.equal(routedNav.settled, false, `${label}: the grace restarts`);
+    }
+    // Without a next document the shown one is loaded: its late 'complete' stands.
+    await routed.tick(next ? 400 : 800);
+    assert.equal(routedNav.settled, true, label);
+    assert.deepEqual(await routedNav.result, {
+      ok: true, url: 'https://example.com/redirecting', ...(next ? { load_pending: true } : {}) });
+    routed.assertClean();
+  }
 
   // The document being navigated away from answers until the new one starts: its parsed DOM is
   // not the destination's. A frame's content script starting in it is not a new document either.

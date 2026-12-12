@@ -20,6 +20,15 @@ from mcp.client.stdio import stdio_client
 
 import real_browser_harness as harness
 
+# after(ms, fn) runs fn ms after the DOM is parsed, within the load wait's grace. A background tab's
+# timers wait at least 1 s; messages do not, and let the page answer in between.
+AFTER = """<script>function after(ms, fn) {
+  document.addEventListener('DOMContentLoaded', () => {
+    const start = Date.now(), channel = new MessageChannel();
+    channel.port1.onmessage = () => Date.now() - start < ms ? channel.port2.postMessage(0) : fn();
+    channel.port2.postMessage(0);
+  });
+}</script>"""
 PAGES = {
     "/start": """<!doctype html><title>Start</title><h1>Start</h1>
 <a href="/heavy">Listings</a> <a href="/plain">Plain</a>""",
@@ -29,7 +38,16 @@ PAGES = {
 <a href="/start">Back to start</a><img src="/held.png" alt="Home">""",
     # A parser-blocking script that never arrives: the document exists, but its DOM is not parsed.
     "/blocked": """<!doctype html><title>Blocked</title><script src="/held.js"></script><h1>Never parsed</h1>""",
+    # #739: a single-page app that boots after its DOM is parsed and keeps the page busy meanwhile.
+    "/booting": "<!doctype html>" + AFTER + """<title>Booting</title><h1>App</h1><img src="/held.png" alt="">
+<script>after(300, () => { for (const end = Date.now() + 3000; Date.now() < end;); });</script>""",
+    # #739: an app that replaces its first document after it is parsed; the next one is slow to answer.
+    "/redirecting": "<!doctype html>" + AFTER + """<title>Redirecting</title><h1>Redirecting</h1><img src="/held.png" alt="">
+<script>after(300, () => location.replace('/routed'));</script>""",
+    "/routed": """<!doctype html><title>Routed</title><h1>Routed app</h1><img src="/held.png" alt="">""",
 }
+# Seconds /routed takes to answer.
+ROUTED_DELAY = 1.5
 # Longer than the 15 s load wait; a test's cleanup ends the held requests sooner.
 HOLD_SECONDS = 40
 
@@ -40,6 +58,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         page = PAGES.get(self.path)
+        if self.path == "/routed":
+            time.sleep(ROUTED_DELAY)
         if page is None:  # /held.png, /held.js and /unanswered, a document that never answers
             self.release.wait(HOLD_SECONDS)
         try:
@@ -189,6 +209,39 @@ class RealBrowserNavigateWaitTests(harness.RealBrowserTestCase):
         self.assertEqual(result, {"ok": True, "load_pending": True, "tabId": result.get("tabId"), "url": url,
                                   "status": "loading"})
         self.assert_heavy_page_is_readable(result["tabId"])
+
+    def test_a_page_busy_after_it_is_parsed_is_not_a_timeout(self):
+        # #739: the page booting its app could not answer again when the grace ended.
+        url = f"{self.site.origin}/booting"
+        for name, call in (("new_tab", lambda: self.call("/api/new-tab", {"url": url, "wait": True})),
+                           ("navigate", lambda: self.call("/api/navigate", {"tabId": tab, "url": url}))):
+            with self.subTest(name):
+                tab = self.open_tab(f"{self.site.origin}/start")
+                result = call()
+                if name == "new_tab":
+                    self.addCleanup(self.call, "/api/close-tab", {"tabId": result.get("tabId")})
+                self.assertEqual({key: result.get(key) for key in ("ok", "timedOut", "load_pending", "url")},
+                                 {"ok": True, "timedOut": None, "load_pending": True, "url": url}, result)
+
+    def test_a_page_that_replaces_its_document_after_it_is_parsed_waits_for_the_next(self):
+        # #739: the parsed first document is not what the caller reads next; the next one is.
+        url, routed = f"{self.site.origin}/redirecting", f"{self.site.origin}/routed"
+        for name, call in (("new_tab", lambda: self.call("/api/new-tab", {"url": url, "wait": True})),
+                           ("navigate", lambda: self.call("/api/navigate", {"tabId": tab, "url": url}))):
+            with self.subTest(name):
+                tab = self.open_tab(f"{self.site.origin}/start")
+                result = call()
+                tab = result.get("tabId", tab)
+                if name == "new_tab":
+                    self.addCleanup(self.call, "/api/close-tab", {"tabId": tab})
+                self.assertEqual({key: result.get(key) for key in ("ok", "timedOut", "load_pending")},
+                                 {"ok": True, "timedOut": None, "load_pending": True}, result)
+                if name == "new_tab":
+                    self.assertEqual(result["url"], routed, result)
+                else:
+                    self.assertIn('heading "Routed app"', result.get("snapshot", ""), result)
+                info = self.call("/api/page-info", {"tabId": tab})
+                self.assertEqual((info["url"], info["readyState"]), (routed, "interactive"), info)
 
     def test_navigate_to_an_ordinary_page_still_waits_for_its_load(self):
         tab = self.open_tab(f"{self.site.origin}/start")

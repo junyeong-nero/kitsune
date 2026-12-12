@@ -191,6 +191,20 @@ class AuditEndpointTests(unittest.TestCase):
         self.assertEqual((entry["action"], entry["ok"], entry["params"]),
                          ("formFill", True, {"fields": {"#email": REDACTED}, "tabId": 9}))
 
+    def test_a_result_that_is_not_ok_is_recorded_as_not_ok(self):
+        # #739: a new tab that timed out has no error, but the caller received ok: false.
+        for reply, ok in (({"ok": False, "timedOut": True, "tabId": 3}, False),
+                          ({"ok": True, "load_pending": True, "tabId": 3}, True)):
+            with self.subTest(reply=reply), patch.object(bridge, "_audit_log", []), \
+                 patch.object(bridge, "_check_policy", return_value=None), \
+                 patch.object(bridge, "_invalidate_cache_for_action"), \
+                 patch.object(bridge, "send_to_extension", new_callable=AsyncMock, return_value=reply):
+                handler = self.handler({"url": "https://example.com/", "wait": True})
+                handler._held = Mock(return_value=False)
+                handler.handle_new_tab()
+                [entry] = bridge._audit_log
+                self.assertEqual((entry["action"], entry["ok"], entry["error"]), ("newTab", ok, None))
+
 
 class AuditClientTests(unittest.TestCase):
     """#303: entries name the client that sent the command, so a shared bridge's log tells clients apart."""
