@@ -59,6 +59,10 @@ with the token are not restricted.
 banking, mail or work SSO), require approval for actions you want to see first, and treat saved
 sessions, screenshots and logs as sensitive. Never paste real secrets into bug reports.
 
+Report a way around a protection privately, as the
+[security policy](https://github.com/junyeong-nero/kitsune/security/policy) describes, not in a
+public issue.
+
 ## Navigation domains
 
 `KITSUNE_ALLOWED_DOMAINS` and `KITSUNE_DENIED_DOMAINS` limit where agent tabs go. Set them,
