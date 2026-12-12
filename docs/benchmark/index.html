@@ -1,0 +1,2185 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Drive a recent Firefox-based browser you already have open from Python or an AI agent.">
+      
+      
+      
+        <link rel="canonical" href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">
+      
+      
+        <link rel="prev" href="../faq/">
+      
+      
+        <link rel="next" href="../philosophy/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>Benchmark and comparison - Kitsune</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#benchmark-and-comparison" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://junyeong-nero.github.io/kitsune/" title="Kitsune" class="md-header__button md-logo" aria-label="Kitsune" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Kitsune
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Benchmark and comparison
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/junyeong-nero/kitsune" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    junyeong-nero/kitsune
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://junyeong-nero.github.io/kitsune/" title="Kitsune" class="md-nav__button md-logo" aria-label="Kitsune" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Kitsune
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/junyeong-nero/kitsune" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    junyeong-nero/kitsune
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../browsers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported browsers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../try-it/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-it-works/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../your-tabs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tabs and approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../python-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checkpoint-resume/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Checkpoint and resume
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Help
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Help
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    About
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmark and comparison
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmark and comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#webarena-pro-six-tools-20-tasks-on-18-sites-2026-12-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        WebArena-Pro, six tools, 20 tasks on 18 sites (2026-12-04)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#webarena-pro-four-firefox-mcp-servers-13-tasks-2026-12-03" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        WebArena-Pro, four Firefox MCP servers, 13 tasks (2026-12-03)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#navigate-throughput-on-one-tab-and-on-four-2026-12-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Navigate throughput on one tab and on four (2026-12-01)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fixed-cost-in-tokens-2026-12-03" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed cost in tokens (2026-12-03)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../philosophy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Philosophy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#webarena-pro-six-tools-20-tasks-on-18-sites-2026-12-04" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        WebArena-Pro, six tools, 20 tasks on 18 sites (2026-12-04)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#webarena-pro-four-firefox-mcp-servers-13-tasks-2026-12-03" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        WebArena-Pro, four Firefox MCP servers, 13 tasks (2026-12-03)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#navigate-throughput-on-one-tab-and-on-four-2026-12-01" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Navigate throughput on one tab and on four (2026-12-01)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#fixed-cost-in-tokens-2026-12-03" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed cost in tokens (2026-12-03)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="benchmark-and-comparison">Benchmark and comparison<a class="headerlink" href="#benchmark-and-comparison" title="Permanent link">&para;</a></h1>
+<h2 id="webarena-pro-six-tools-20-tasks-on-18-sites-2026-12-04">WebArena-Pro, six tools, 20 tasks on 18 sites (2026-12-04)<a class="headerlink" href="#webarena-pro-six-tools-20-tasks-on-18-sites-2026-12-04" title="Permanent link">&para;</a></h2>
+<p>Kitsune, <a href="https://github.com/dh1011/firefox-mcp"><code>dh1011/firefox-mcp</code></a>,
+<a href="https://github.com/microsoft/playwright-mcp">Playwright MCP</a>,
+<a href="https://github.com/mozilla/firefox-mcp"><code>mozilla/firefox-mcp</code></a>, Aside and EgoLite ran 20 tasks from
+<a href="https://arxiv.org/abs/2611.17955">WebArena-Pro</a>. Each tool got one attempt per task under Claude Code
+(<code>claude-opus-5-5</code>, subscription): 120 attempts with a 600 s budget each. An attempt passes only with a full score
+from the task's backend-state and answer checks.</p>
+<ul>
+<li><strong>Tasks:</strong> a sample over 18 of WebArena-Pro's 20 sites, one or two tasks per site, drawn with a fixed seed from the
+  85 single-site tasks the benchmark can grade without an LLM judge. No tool's results were used to choose them.</li>
+<li><strong>Kitsune:</strong> <code>1104bad</code>, the 0.9.0 release.</li>
+<li><strong>Browsers:</strong> the four MCP servers ran Playwright's Firefox, headless, on a new profile per attempt. Aside and
+  EgoLite ran in their own Chromium apps on one existing profile.</li>
+</ul>
+<p><img alt="WebArena-Pro, 20 tasks on 18 sites, Claude Code, 2026-12-04. MCP servers: Kitsune 11/20, 209k input tokens and 13.4 tool calls per attempt; Playwright MCP 10/20, 649k, 37.3; mozilla/firefox-mcp 11/20, 1,421k, 76.4. Agentic browsers, the same run: Aside 9/19, 319k, 14.9; EgoLite 12/20, 532k, 17.8." src="https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-20.svg" /></p>
+<p>The figure shows five of the six tools; <code>dh1011/firefox-mcp</code> is in the table below. Its input and calls leave out one
+task (<code>wap-247</code>) for every tool, because four tools timed out on it and a timeout has no usage record.</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th style="text-align: right;">Passed</th>
+<th style="text-align: right;">Mean calls</th>
+<th style="text-align: right;">Tool errors</th>
+<th style="text-align: right;">Input on the 9 tasks every tool passed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>EgoLite 0.6.4</td>
+<td style="text-align: right;"><strong>12/20</strong></td>
+<td style="text-align: right;">17.9</td>
+<td style="text-align: right;">41</td>
+<td style="text-align: right;">4,368k</td>
+</tr>
+<tr>
+<td><strong>Kitsune</strong> <code>1104bad</code></td>
+<td style="text-align: right;">11/20</td>
+<td style="text-align: right;"><strong>13.7</strong></td>
+<td style="text-align: right;"><strong>23</strong></td>
+<td style="text-align: right;"><strong>1,427k</strong></td>
+</tr>
+<tr>
+<td><code>mozilla/firefox-mcp</code> <code>a8e26ab</code></td>
+<td style="text-align: right;">11/20</td>
+<td style="text-align: right;">74.4</td>
+<td style="text-align: right;">106</td>
+<td style="text-align: right;">15,880k</td>
+</tr>
+<tr>
+<td><code>dh1011/firefox-mcp</code> <code>64212a5</code></td>
+<td style="text-align: right;">10/20</td>
+<td style="text-align: right;">17.5</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">2,218k</td>
+</tr>
+<tr>
+<td>Playwright MCP 0.0.83</td>
+<td style="text-align: right;">10/20</td>
+<td style="text-align: right;">36.5</td>
+<td style="text-align: right;">34</td>
+<td style="text-align: right;">6,800k</td>
+</tr>
+<tr>
+<td>Aside 1.26</td>
+<td style="text-align: right;">9/19</td>
+<td style="text-align: right;">14.6</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">2,678k</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Pass rate did not rank the tools.</strong> Nine tasks passed on every tool and seven on none, so 16 of the 20 gave the
+  same result everywhere.</li>
+<li><strong>One task separated the tools, and Kitsune lost it.</strong> The task draws a board, shapes and text on Penpot's canvas.</li>
+<li>mozilla and EgoLite passed. Playwright MCP and Aside reached 0.67 of the score.</li>
+<li>Kitsune and dh1011 scored 0. Both send synthetic pointer events from an extension, and Penpot's canvas rejects
+    them. Kitsune's real-mouse click needs an OS helper and Accessibility permission that the benchmark runtime
+    does not have.</li>
+<li><strong>Two other splits were not about the tool.</strong></li>
+<li>On a flight task all six agents chose the same flight, and only Kitsune's answer passed the check.</li>
+<li>On a Notion task all six built the two tables, and only the kind EgoLite's agent chose was accepted.</li>
+<li><strong>Kitsune used the least input on the tasks every tool passed:</strong> 64% of dh1011's, 53% of Aside's, 33% of
+  EgoLite's, 21% of Playwright MCP's and 9% of mozilla's. Most of the gap to dh1011 comes from two file-management
+  tasks, and there is one repeat, so read that order as provisional.</li>
+<li><strong>The tasks nobody passed</strong> include two that need the content of songs, which no agent could hear, and one that
+  four tools could not finish in 600 seconds.</li>
+</ul>
+<p>Limits:</p>
+<ul>
+<li>One attempt per task.</li>
+<li>Aside and EgoLite did not run under the same conditions as the MCP servers: another browser engine, one profile
+  shared by all 18 sites, and a Korean UI on two sites. Aside is 9 of 19 because the benchmark could not sign it in
+  for one task.</li>
+<li>Input includes cache reads and is not billed cost.</li>
+<li>Grading has no LLM judge, so the scores are not comparable to the WebArena-Pro paper's.</li>
+</ul>
+<p>Per-task results, setup and the problems found while running are in the
+<a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-04-webarena-pro-six-arm-claude.md">full report</a>.</p>
+<h2 id="webarena-pro-four-firefox-mcp-servers-13-tasks-2026-12-03">WebArena-Pro, four Firefox MCP servers, 13 tasks (2026-12-03)<a class="headerlink" href="#webarena-pro-four-firefox-mcp-servers-13-tasks-2026-12-03" title="Permanent link">&para;</a></h2>
+<p>Kitsune, <a href="https://github.com/dh1011/firefox-mcp"><code>dh1011/firefox-mcp</code></a>,
+<a href="https://github.com/microsoft/playwright-mcp">Playwright MCP</a> and
+<a href="https://github.com/mozilla/firefox-mcp"><code>mozilla/firefox-mcp</code></a> ran 13 tasks from
+<a href="https://arxiv.org/abs/2611.17955">WebArena-Pro</a> (NeurIPS 2026 E&amp;D). The tasks are multi-step work on self-hosted
+apps, such as registering for a course that fits a schedule or replying to email. Each server got one attempt per
+task under Claude Code (<code>claude-opus-5-5</code>, subscription): 52 attempts with a 600 s budget each. An attempt passes
+only with a full score from the task's backend-state and answer checks.</p>
+<p>Kitsune is main <code>571ca21</code>, the code of the 0.9.0 release: the release commit changes only version numbers. All four
+servers ran Playwright's Firefox, headless, on throwaway profiles, signed in before the timer started.</p>
+<p><img alt="WebArena-Pro, 13 tasks, Claude Code. MCP servers, 2026-12-03: Kitsune 12/13, 86k input tokens and 8.1 tool calls per attempt; Playwright MCP 13/13, 239k, 16.4; mozilla/firefox-mcp 12/13, 411k, 32.8. Agentic browsers, the same 13 tasks from the 2026-11-20 run: Aside 12/13, 227k, 11.6; EgoLite 12/13, 176k, 7.8." src="https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-grouped.svg" /></p>
+<p>The figure shows three of the four servers; <code>dh1011/firefox-mcp</code> is in the table below. Its second group is Aside and
+EgoLite on the same 13 tasks, taken from the <a href="#webarena-pro-four-way-26-tasks-2026-11-20">2026-11-20 run</a>: a
+different day, in their own apps on existing profiles. Kitsune's row is from 2026-12-03; in the 2026-11-20 run
+Kitsune passed all 13 with 100k input and 8.2 calls per attempt. Both runs count calls and input the same
+way; an Aside or EgoLite call is one CLI command running a JavaScript snippet. Aside and EgoLite missed only the
+flight-number task below, with the same flight and no number.</p>
+<table>
+<thead>
+<tr>
+<th>Server</th>
+<th style="text-align: right;">Fixed tokens</th>
+<th style="text-align: right;">Passed</th>
+<th style="text-align: right;">Tool calls</th>
+<th style="text-align: right;">Tool errors</th>
+<th style="text-align: right;">Input, incl. cache</th>
+<th style="text-align: right;">Median s</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dh1011/firefox-mcp</code> <code>64212a5</code></td>
+<td style="text-align: right;"><strong>904</strong></td>
+<td style="text-align: right;">13/13</td>
+<td style="text-align: right;"><strong>90</strong></td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;"><strong>1,061k</strong></td>
+<td style="text-align: right;"><strong>29.3</strong></td>
+</tr>
+<tr>
+<td><strong>Kitsune</strong> <code>571ca21</code></td>
+<td style="text-align: right;">1,500</td>
+<td style="text-align: right;">12/13</td>
+<td style="text-align: right;">105</td>
+<td style="text-align: right;"><strong>4</strong></td>
+<td style="text-align: right;">1,113k</td>
+<td style="text-align: right;">32.6</td>
+</tr>
+<tr>
+<td>Playwright MCP 0.0.83</td>
+<td style="text-align: right;">6,796</td>
+<td style="text-align: right;">13/13</td>
+<td style="text-align: right;">213</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">3,112k</td>
+<td style="text-align: right;">30.9</td>
+</tr>
+<tr>
+<td><code>mozilla/firefox-mcp</code> <code>a8e26ab</code></td>
+<td style="text-align: right;">7,978</td>
+<td style="text-align: right;">12/13</td>
+<td style="text-align: right;">426</td>
+<td style="text-align: right;">22</td>
+<td style="text-align: right;">5,338k</td>
+<td style="text-align: right;">45.5</td>
+</tr>
+</tbody>
+</table>
+<p>Fixed tokens are the <code>tools/list</code> definitions plus the <code>initialize</code> instructions, which are sent with every request
+(see <a href="#fixed-cost-in-tokens-2026-12-03">below</a>). Calls, errors and input are totals over the 13 tasks.</p>
+<ul>
+<li><strong>Pass rate did not separate the servers.</strong> Both misses are the same task. Its answer check needs a flight
+  number. All four agents reported the same flight, and the Kitsune and mozilla answers left the number out. On
+  2026-12-02 all four failed this task the same way.</li>
+<li><strong>Kitsune and dh1011 cost about the same.</strong></li>
+<li>Kitsune used 5% more input in total, and 13% more on the 12 tasks all four passed (1,025k vs 911k).</li>
+<li>dh1011 was cheaper on 9 tasks and Kitsune on 4.</li>
+<li>dh1011's own total moved 5% between this run and 2026-12-02, with no change to the server, so the gap is within
+    run-to-run variation.</li>
+<li><strong>Playwright MCP used 2.8× Kitsune's input and mozilla 4.8×.</strong> They took 16 and 33 calls per task against 7–8 for
+  the two small-surface servers, and each call returns a snapshot.</li>
+<li><strong>Kitsune since 2026-12-02 (<code>71e7cd0</code>):</strong></li>
+<li>Its fixed cost fell from 2,577 to 1,500 tokens per request.</li>
+<li>Its total input fell only 4% (1,158k → 1,113k), because it made 105 calls instead of 96.</li>
+<li>The other three servers, unchanged, moved by 1–8%.</li>
+<li><strong>Kitsune's tool errors:</strong> four scripts stopped, each costing one extra call:</li>
+<li>a selector that matched two elements;</li>
+<li>a ref passed to <code>tab.query</code>;</li>
+<li>a stale ref;</li>
+<li>an element not found.</li>
+</ul>
+<p>Limits:</p>
+<ul>
+<li>One attempt per task; one-task pass differences and the Kitsune–dh1011 order are within noise.</li>
+<li>In earlier runs every tool passed 12 of the 13 tasks, and the 13th changed only with the answer's wording. The
+  set therefore compares cost, not success. After this run the benchmark replaced it with 33 new tasks
+  (<a href="https://github.com/junyeong-nero/kitsune-benchmark/pull/164">kitsune-benchmark#164</a>).</li>
+<li>One mozilla attempt was rerun: the site answered "Internal Server Error" on every page after the agent submitted
+  the correct form. Counting it instead, mozilla is 11/13.</li>
+<li>Grading has no LLM judge, so these scores are not comparable to the WebArena-Pro paper's. Input counts are usage
+  counters, not billed cost. The sites ran in a GitHub codespace over forwarded ports.</li>
+</ul>
+<p>Source: the <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-03-webarena-pro-four-arm-claude.md">kitsune-benchmark report</a>
+and its <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-03-webarena-pro-four-arm-claude.csv">per-attempt CSV</a>. The earlier four-way comparison with
+Aside and EgoLite, on 26 tasks under Claude Code and Codex, is under
+<a href="#webarena-pro-four-way-26-tasks-2026-11-20">Earlier results</a>.</p>
+<h2 id="navigate-throughput-on-one-tab-and-on-four-2026-12-01">Navigate throughput on one tab and on four (2026-12-01)<a class="headerlink" href="#navigate-throughput-on-one-tab-and-on-four-2026-12-01" title="Permanent link">&para;</a></h2>
+<p>In <code>wap-247</code> each TravelMap <code>navigate</code> in a script took about 3 s, and four <code>threading.Thread</code>s on
+four tabs were no faster than one tab
+(<a href="https://github.com/junyeong-nero/kitsune/issues/634">#634</a>). This measures where that time goes.</p>
+<p><strong>Method.</strong> <a href="https://github.com/junyeong-nero/kitsune/blob/main/scripts/navigate_throughput.py"><code>scripts/navigate_throughput.py</code></a>
+starts the real-browser harness (headless Zen 1.25b on a temporary profile, its own bridge and
+ports) and times the same navigations as a plain HTTP client (<code>urllib</code>), as direct
+<code>/api/navigate</code> requests and as <code>browser_run_python</code> scripts, on one tab and on four, while it
+samples <code>/api/scheduler</code> and reads the bridge audit log. Two sites:</p>
+<ul>
+<li>A local threaded fixture whose document answers after 0, 300 or 2000 ms and renders its content
+  client-side (a <code>fetch</code>, then a 50 ms timer), like a small SPA.</li>
+<li>TravelMap from <code>webarena-pro</code> (commit as checked out locally), run with uvicorn on the same host,
+  12 <code>/?city=…</code> pages. Each page is about 300 KB with 63 full-size images from Airbnb's CDN.</li>
+</ul>
+<p>The tables are from main <code>059a16c</code> on an Apple-silicon Mac that other test runs shared, so
+single numbers vary; the fixture rows repeated within a few percent across two runs.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">KITSUNE_E2E_BROWSER</span><span class="o">=</span>/Applications/Zen.app/Contents/MacOS/zen<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>scripts/navigate_throughput.py<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--pages<span class="w"> </span><span class="m">12</span><span class="w"> </span><span class="o">[</span>--url<span class="w"> </span>URL<span class="w"> </span>...<span class="o">]</span><span class="w"> </span><span class="o">[</span>--playwright-module<span class="w"> </span>DIR<span class="o">]</span>
+</code></pre></div>
+<p>Fixture, 12 navigations, total seconds:</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th style="text-align: right;">0 ms</th>
+<th style="text-align: right;">300 ms</th>
+<th style="text-align: right;">2000 ms</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HTTP client, one at a time</td>
+<td style="text-align: right;">0.03</td>
+<td style="text-align: right;">3.70</td>
+<td style="text-align: right;">24.11</td>
+</tr>
+<tr>
+<td>HTTP client, 4 at a time</td>
+<td style="text-align: right;">0.01</td>
+<td style="text-align: right;">0.92</td>
+<td style="text-align: right;">6.04</td>
+</tr>
+<tr>
+<td><code>/api/navigate</code>, 1 tab</td>
+<td style="text-align: right;">1.10</td>
+<td style="text-align: right;">4.69</td>
+<td style="text-align: right;">25.14</td>
+</tr>
+<tr>
+<td><code>/api/navigate</code>, 4 tabs from 4 threads</td>
+<td style="text-align: right;">0.30</td>
+<td style="text-align: right;">1.20</td>
+<td style="text-align: right;">6.30</td>
+</tr>
+<tr>
+<td>Script, loop on 1 tab</td>
+<td style="text-align: right;">0.59</td>
+<td style="text-align: right;">4.61</td>
+<td style="text-align: right;">25.02</td>
+</tr>
+<tr>
+<td>Script, 4 tabs with <code>threading.Thread</code></td>
+<td style="text-align: right;">0.65</td>
+<td style="text-align: right;">4.66</td>
+<td style="text-align: right;">25.05</td>
+</tr>
+<tr>
+<td>Script, <code>browser.parallel</code> on 4 tabs</td>
+<td style="text-align: right;">0.19</td>
+<td style="text-align: right;">1.18</td>
+<td style="text-align: right;">6.28</td>
+</tr>
+</tbody>
+</table>
+<p>An earlier run of 24 navigations had the same shape (2000 ms: 51.1 s with threads, 13.2 s with
+<code>browser.parallel</code>), and Playwright's Firefox took 51.0 s on one page and 12.3 s on four.</p>
+<p>TravelMap, 12 navigations:</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th style="text-align: right;">Total s</th>
+<th style="text-align: right;">s per page</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HTTP client, one at a time</td>
+<td style="text-align: right;">6.4</td>
+<td style="text-align: right;">0.53</td>
+</tr>
+<tr>
+<td>HTTP client, 4 at a time</td>
+<td style="text-align: right;">10.5</td>
+<td style="text-align: right;">0.88</td>
+</tr>
+<tr>
+<td>Script, loop on 1 tab</td>
+<td style="text-align: right;">23.8</td>
+<td style="text-align: right;">1.98</td>
+</tr>
+<tr>
+<td>Script, 4 tabs with <code>threading.Thread</code></td>
+<td style="text-align: right;">24.3</td>
+<td style="text-align: right;">2.03</td>
+</tr>
+<tr>
+<td>Script, <code>browser.parallel</code> on 4 tabs</td>
+<td style="text-align: right;">24.0</td>
+<td style="text-align: right;">2.00</td>
+</tr>
+</tbody>
+</table>
+<p>The HTTP rows were measured after that run, on a less busy host; at the start of the run the HTTP
+client had taken 4.3 s per page.</p>
+<p>One navigation on one tab, medians in ms. The page's timings are its Navigation Timing from the
+navigation's start; "navigate" is the call as the caller sees it:</p>
+<table>
+<thead>
+<tr>
+<th>Page</th>
+<th style="text-align: right;">First byte</th>
+<th style="text-align: right;">DOMContentLoaded</th>
+<th style="text-align: right;">Load event</th>
+<th style="text-align: right;">Navigate</th>
+<th style="text-align: right;">Without the snapshot</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fixture, 0 ms</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">32</td>
+<td style="text-align: right;">33</td>
+<td style="text-align: right;">43</td>
+<td style="text-align: right;">38</td>
+</tr>
+<tr>
+<td>Fixture, 300 ms</td>
+<td style="text-align: right;">312</td>
+<td style="text-align: right;">356</td>
+<td style="text-align: right;">360</td>
+<td style="text-align: right;">389</td>
+<td style="text-align: right;">372</td>
+</tr>
+<tr>
+<td>Fixture, 2000 ms</td>
+<td style="text-align: right;">2013</td>
+<td style="text-align: right;">2059</td>
+<td style="text-align: right;">2062</td>
+<td style="text-align: right;">2087</td>
+<td style="text-align: right;">2079</td>
+</tr>
+<tr>
+<td>TravelMap</td>
+<td style="text-align: right;">570–590</td>
+<td style="text-align: right;">630–640</td>
+<td style="text-align: right;">not yet, 17 of 20</td>
+<td style="text-align: right;">2170–2290</td>
+<td style="text-align: right;">1630–1640</td>
+</tr>
+</tbody>
+</table>
+<p>The bridge audit's time for each navigation was within 3 ms of the caller's.</p>
+<p><strong>Results.</strong></p>
+<ul>
+<li><strong>Across tabs, only a script's threads are serialized.</strong> Four direct <code>/api/navigate</code> requests on
+  four tabs ran together: <code>/api/scheduler</code> showed 4 tab scopes active at once and none queued, and
+  4 tabs took a quarter of the time of 1. In <code>browser_run_python</code> a script's browser calls run one
+  at a time (#647): with four threads each navigate call took about four times its bridge time
+  (8355 ms in the script, 2084 ms in the bridge at 2000 ms), and the navigations' summed bridge time
+  equalled the run's total. <code>browser.parallel</code> on four tabs ran as fast as direct requests.</li>
+<li><strong>On TravelMap, the site is the bottleneck.</strong> Its home page loads all 10,300 listings and filters
+  them in Python on every request, so concurrent requests share one interpreter and answer no
+  sooner: four at a time took longer than one at a time. <code>browser.parallel</code> on four tabs was no
+  faster than one tab there, while it was four times as fast on the fixture.</li>
+<li><strong>Background tabs load at full speed, but their page timers are slowed.</strong> Agent tabs are hidden
+  (<code>visibilityState</code> <code>hidden</code>); there a navigate ended 10–30 ms after the load event, and four of
+  them loaded in a quarter of one tab's time. The fixture's 50 ms render
+  timer fired 1000 ms after the load event in a hidden tab and 52 ms after it in the active tab
+  (Firefox's minimum timer delay in background tabs). A client-rendered page can thus need about a
+  second more before <code>tab.wait_for(text=...)</code> or <code>content=True</code> holds.</li>
+<li><strong>Kitsune's fixed cost per navigate is 10–30 ms after the load event</strong> on the fixture, of which
+  5–17 ms is the post-navigate snapshot. Over the HTTP client's time for the same document a
+  navigate adds 40–80 ms, which includes the browser parsing the page and running its script.</li>
+<li><strong>What a script may not need: on TravelMap a navigate took 1.6 s more than the first byte.</strong> The
+  page's load event waits for 63 large images; navigate stops waiting about 500 ms after the page's
+  DOM is parsed, with <code>load_pending</code> (#601), which with its 200 ms polling ended about 1 s after
+  DOMContentLoaded. The post-navigate snapshot of the 300 KB page took another 0.55–0.65 s. A
+  script that reads the page with <code>tab.text()</code> or <code>tab.query()</code> uses neither.</li>
+</ul>
+<p>Not reproduced: the Codespace and its SSH port forward, where the original ~3 s per page came
+from. The local TravelMap answered in 0.5 s per page and a navigate took about 2 s; a slower host
+would add to the server's part of that, not to Kitsune's.</p>
+<h2 id="fixed-cost-in-tokens-2026-12-03">Fixed cost in tokens (2026-12-03)<a class="headerlink" href="#fixed-cost-in-tokens-2026-12-03" title="Permanent link">&para;</a></h2>
+<p><code>tools/list</code> and the <code>initialize</code> instructions are resent with every request. In the 2026-12-02
+local-fixture run Kitsune <code>71e7cd0</code> and <code>dh1011/firefox-mcp</code> both passed 12/12, and Kitsune used 47%
+more input, most of it this fixed cost
+(<a href="https://github.com/junyeong-nero/kitsune/issues/698">#698</a>).</p>
+<p><strong>Method.</strong> <a href="https://github.com/junyeong-nero/kitsune/blob/main/scripts/count_tool_tokens.py"><code>scripts/count_tool_tokens.py</code></a>
+imports the server once per surface and counts with Anthropic's <code>count_tokens</code> API, model
+<code>claude-opus-5-5</code>: a one-word request with the definitions minus the same request without them,
+the tools as <code>tools</code>, the instructions as system text (the method of kitsune-benchmark's
+<code>scripts/mcp_tools_cost.py</code>). Totals include the 314-token tool-use preamble that one empty tool
+adds; per-tool figures are net of it, so they do not add up to the total exactly. The 71e7cd0
+column reproduces #698's figures.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">ANTHROPIC_API_KEY</span><span class="o">=</span>...<span class="w"> </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>scripts/count_tool_tokens.py<span class="w">   </span><span class="c1"># or ANTHROPIC_AUTH_TOKEN (OAuth)</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Code-first part</th>
+<th style="text-align: right;"><code>71e7cd0</code></th>
+<th style="text-align: right;"><code>e23efea</code> (#704)</th>
+<th style="text-align: right;"><code>28fc2e6</code> (#709)</th>
+<th style="text-align: right;"><code>223b7ba</code> (#710)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>browser_run_python</code></td>
+<td style="text-align: right;">857</td>
+<td style="text-align: right;">871</td>
+<td style="text-align: right;">871</td>
+<td style="text-align: right;">873</td>
+</tr>
+<tr>
+<td><code>browser_take_screenshot</code></td>
+<td style="text-align: right;">247</td>
+<td style="text-align: right;">275</td>
+<td style="text-align: right;">275</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><code>browser_tabs</code></td>
+<td style="text-align: right;">217</td>
+<td style="text-align: right;">225</td>
+<td style="text-align: right;">225</td>
+<td style="text-align: right;">150</td>
+</tr>
+<tr>
+<td><code>browser_resume</code></td>
+<td style="text-align: right;">228</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><code>browser_tools_call</code></td>
+<td style="text-align: right;">188</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><code>browser_ask_user</code></td>
+<td style="text-align: right;">185</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+</tr>
+<tr>
+<td><code>browser_recover</code></td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">511</td>
+<td style="text-align: right;">511, on demand</td>
+<td style="text-align: right;">511, on demand</td>
+</tr>
+<tr>
+<td><code>initialize</code> instructions</td>
+<td style="text-align: right;">201</td>
+<td style="text-align: right;">142</td>
+<td style="text-align: right;">142</td>
+<td style="text-align: right;">135</td>
+</tr>
+<tr>
+<td><strong>Total at session start</strong></td>
+<td style="text-align: right;"><strong>2,577</strong></td>
+<td style="text-align: right;"><strong>2,422</strong></td>
+<td style="text-align: right;"><strong>1,883</strong></td>
+<td style="text-align: right;"><strong>1,500</strong></td>
+</tr>
+<tr>
+<td>Total after a <code>needs_user</code> stop</td>
+<td style="text-align: right;">2,577</td>
+<td style="text-align: right;">2,422</td>
+<td style="text-align: right;">2,422</td>
+<td style="text-align: right;">2,039</td>
+</tr>
+<tr>
+<td>Legacy surface (<code>KITSUNE_SCRIPTING=0</code>)</td>
+<td style="text-align: right;">8,187</td>
+<td style="text-align: right;">8,211</td>
+<td style="text-align: right;">8,211</td>
+<td style="text-align: right;">8,211</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>
+<h1 id="704-made-browser_resume-browser_tools_call-and-browser_ask_user-601-tokens-the-actions">704 made <code>browser_resume</code>, <code>browser_tools_call</code> and <code>browser_ask_user</code> (601 tokens) the actions<a class="headerlink" href="#704-made-browser_resume-browser_tools_call-and-browser_ask_user-601-tokens-the-actions" title="Permanent link">&para;</a></h1>
+  of one tool, <code>browser_recover</code> (511). <code>browser_take_screenshot</code> and <code>browser_tabs</code> had grown by
+  36 with <code>tab_id</code> (#700) and what <code>browser_tabs new</code> returns (#701).</li>
+<li>
+<h1 id="709-lists-browser_recover-only-once-a-session-needs-it-539-at-session-start">709 lists <code>browser_recover</code> only once a session needs it: −539 at session start.<a class="headerlink" href="#709-lists-browser_recover-only-once-a-session-needs-it-539-at-session-start" title="Permanent link">&para;</a></h1>
+</li>
+<li>
+<h1 id="710-moved-screenshots-and-tab-management-into-scripts-browser_take_screenshot-left-the-list">710 moved screenshots and tab management into scripts: <code>browser_take_screenshot</code> left the list<a class="headerlink" href="#710-moved-screenshots-and-tab-management-into-scripts-browser_take_screenshot-left-the-list" title="Permanent link">&para;</a></h1>
+  and <code>browser_tabs</code> lists only the handoff request.</li>
+<li>At session start the fixed cost is 1,500 tokens, 42% less than at <code>71e7cd0</code>; <code>dh1011/firefox-mcp</code>
+  costs 904. On WebArena-Pro, total input at <code>571ca21</code> fell only 4% from <code>71e7cd0</code>
+  (<a href="#webarena-pro-four-firefox-mcp-servers-13-tasks-2026-12-03">above</a>), because calls rose from
+  96 to 105.</li>
+</ul>
+<h2 id="earlier-results">Earlier results<a class="headerlink" href="#earlier-results" title="Permanent link">&para;</a></h2>
+<h3 id="webarena-pro-four-way-26-tasks-2026-11-20">WebArena-Pro four-way, 26 tasks (2026-11-20)<a class="headerlink" href="#webarena-pro-four-way-26-tasks-2026-11-20" title="Permanent link">&para;</a></h3>
+<p>Aside, EgoLite, Playwright MCP and Kitsune on 26 tasks (19 test, 7 dev) from
+<a href="https://arxiv.org/abs/2611.17955">WebArena-Pro</a> (NeurIPS 2026 E&amp;D): multi-step work on 8 self-hosted apps, such as
+booking the cheapest weekend trip, registering for a course that fits a schedule or replying to every unread email.
+Two agents, Claude Code (<code>claude-opus-5-5</code>) and Codex (<code>gpt-6.1-sol</code>), one attempt per task: 208 attempts with a
+600 s budget each. An attempt passes only with a full score from the task's backend-state and answer checks.</p>
+<p>Kitsune's Claude Code row is v0.8.3: its 26 attempts were run again alone on 2026-11-25, on the same model, tasks,
+sites and grading, with an API key instead of a subscription. The other seven rows are from 2026-11-20, when Kitsune
+itself measured 13/26, 283k input and 14.0 tool calls per attempt under Claude Code. Kitsune's Codex row is that
+earlier build. The v0.8.3 run used commit <code>0a8ada9</code>; the release adds only the <code>kitsune setup</code> command on top, with
+no change to the server, tools or extension.</p>
+<p><img alt="Four-way benchmark, 26 WebArena-Pro tasks, 208 attempts. Passed, Claude Code / Codex: Kitsune 13/26 and 12/26; Playwright MCP 13/26 and 12/26; Aside 12/26 and 12/26; EgoLite 12/26 and 12/26. Mean input tokens per attempt: Kitsune 201k / 414k; Aside 463k / 512k; EgoLite 360k / 622k; Playwright MCP 660k / 809k. Mean tool calls: Kitsune 12.1 / 15.8; Aside 16.1 / 15.6; EgoLite 12.8 / 17.5; Playwright MCP 29.8 / 35.1." src="https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro.svg" /></p>
+<table>
+<thead>
+<tr>
+<th>Arm</th>
+<th style="text-align: right;">Passed (Claude / Codex)</th>
+<th style="text-align: right;">Mean score</th>
+<th style="text-align: right;">Tool calls / attempt</th>
+<th style="text-align: right;">Input / attempt, incl. cache</th>
+<th style="text-align: right;">Median s</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Kitsune</strong></td>
+<td style="text-align: right;">13/26 / 12/26</td>
+<td style="text-align: right;">0.64 / 0.57</td>
+<td style="text-align: right;"><strong>12.1</strong> / 15.8</td>
+<td style="text-align: right;"><strong>201k / 414k</strong></td>
+<td style="text-align: right;">45.5† / 70.3</td>
+</tr>
+<tr>
+<td>Playwright MCP</td>
+<td style="text-align: right;">13/26 / 12/26</td>
+<td style="text-align: right;">0.64 / 0.57</td>
+<td style="text-align: right;">29.8 / 35.1</td>
+<td style="text-align: right;">660k / 809k</td>
+<td style="text-align: right;"><strong>59.9</strong> / 64.0</td>
+</tr>
+<tr>
+<td>Aside (CLI REPL)</td>
+<td style="text-align: right;">12/26 / 12/26</td>
+<td style="text-align: right;">0.61 / 0.57</td>
+<td style="text-align: right;">16.1 / <strong>15.6</strong></td>
+<td style="text-align: right;">463k / 512k</td>
+<td style="text-align: right;">67.7 / <strong>58.6</strong></td>
+</tr>
+<tr>
+<td>EgoLite (CLI)</td>
+<td style="text-align: right;">12/26 / 12/26</td>
+<td style="text-align: right;">0.61 / 0.59</td>
+<td style="text-align: right;">12.8 / 17.5</td>
+<td style="text-align: right;">360k / 622k</td>
+<td style="text-align: right;">63.9 / 68.5</td>
+</tr>
+</tbody>
+</table>
+<p>† Measured on another day and with API-key billing, so this time is not compared with the other arms'. On
+2026-11-20 Kitsune's median was 59.9 s.</p>
+<p>By split: of the 19 test tasks, Kitsune and Playwright MCP passed 7 under Claude Code and Aside and EgoLite 6; every
+arm passed 6 under Codex. Every arm passed 6 of the 7 dev tasks under both agents.</p>
+<p>Totals on the 12 tasks every arm passed under each agent. They are not the same 12 under both. The percentages are
+ratios of those totals to Playwright MCP's, not reductions:</p>
+<table>
+<thead>
+<tr>
+<th>Arm</th>
+<th style="text-align: right;">Input, incl. cache (Claude / Codex)</th>
+<th style="text-align: right;">vs Playwright MCP</th>
+<th style="text-align: right;">Tool calls (Claude / Codex)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Kitsune</strong></td>
+<td style="text-align: right;"><strong>1.10M / 2.76M</strong></td>
+<td style="text-align: right;">40% / 87%</td>
+<td style="text-align: right;"><strong>90</strong> / 135</td>
+</tr>
+<tr>
+<td>Aside (CLI REPL)</td>
+<td style="text-align: right;">2.76M / 3.13M</td>
+<td style="text-align: right;">99% / 98%</td>
+<td style="text-align: right;">140 / <strong>128</strong></td>
+</tr>
+<tr>
+<td>EgoLite (CLI)</td>
+<td style="text-align: right;">2.14M / 3.74M</td>
+<td style="text-align: right;">77% / 117%</td>
+<td style="text-align: right;">94 / 133</td>
+</tr>
+<tr>
+<td>Playwright MCP</td>
+<td style="text-align: right;">2.78M / 3.19M</td>
+<td style="text-align: right;">100% / 100%</td>
+<td style="text-align: right;">201 / 258</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Success was tied.</strong> Under each agent all four arms passed the same 12 tasks. Under Claude Code, Kitsune and
+  Playwright MCP passed one more: its answer check needs the flight number, which their answers included and the
+  Aside and EgoLite answers left out.</li>
+<li><strong>Input:</strong> Kitsune used the least under both agents, but by how much depends on the agent and on which attempts
+  count. Per attempt it used 31% of Playwright MCP's input under Claude Code and 51% under Codex. On the tasks every
+  arm passed, where a short failed attempt cannot look cheap, it used 40% and 87%. From the 2026-11-20 build to
+  v0.8.3, Kitsune's input under Claude Code fell on the tasks it failed and stayed the same on the tasks it passed.</li>
+<li><strong>Tool calls:</strong> about half of Playwright MCP's under both agents. Per attempt Kitsune made the fewest under Claude
+  Code and Aside under Codex.</li>
+<li><strong>Time:</strong> no consistent difference. Under Codex, Kitsune had the highest median.</li>
+<li><strong>Kitsune's problems on 2026-11-20:</strong> navigation to image-heavy pages timed out 7 times under Claude Code and 3 times under
+  Codex, which stopped the script that made it (<a href="https://github.com/junyeong-nero/kitsune/issues/561">#561</a>). Under
+  Codex, 9 scripts ran into the 16 KB output limit. In one Claude Code task the agent asked which posts to save
+  instead of saving them.</li>
+</ul>
+<p>Limits:</p>
+<ul>
+<li>One attempt per task and agent; a one-task difference is within noise.</li>
+<li>Kitsune's Claude Code row is from a later day and build than the rows it is compared with, and was billed through
+  an API key, not a subscription. The model, tasks, sites and grading are the same.</li>
+<li>Grading has no LLM judge or UI evidence, so a rubric the backend check cannot prove fails. It is stricter than the
+  paper's grading, and these scores are not comparable to its 62.3%. Of the tasks no arm passed, the failing rubric
+  fell through to that judge in 11 of 13 under Claude Code and 12 of 14 under Codex.</li>
+<li>Browser environments differ: Aside and EgoLite drove the operator's profiles; Playwright MCP and Kitsune ran an
+  isolated headless Firefox.</li>
+<li>The sites ran in a GitHub codespace over forwarded ports.</li>
+<li>For CLI arms one tool call is one script that can batch actions. Input counts are usage counters, not billed cost.</li>
+<li>Four Claude Code attempts, one task that timed out in every arm, have no usage receipt. Their token use is unknown,
+  not zero, so Claude Code's input means and totals cover 25 attempts per arm.</li>
+</ul>
+<p>Source: the <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/b9e1fa8/docs/results/2026-11-20-webarena-pro-four-way.md">kitsune-benchmark report</a>
+and its <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/b9e1fa8/docs/results/2026-11-20-webarena-pro-four-way.csv">per-attempt CSV</a>,
+which has every attempt's status, score, time, tool calls, tool errors and token counts. Kitsune's Claude Code row:
+the <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.md">v0.8.3 check</a>
+and its <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/480b818/docs/results/2026-11-25-kitsune-main-0a8ada9-claude-api.csv">CSV</a>.</p>
+<h3 id="four-way-12-tasks-2026-11-19">Four-way, 12 tasks (2026-11-19)<a class="headerlink" href="#four-way-12-tasks-2026-11-19" title="Permanent link">&para;</a></h3>
+<p>Aside, EgoLite, Playwright MCP and Kitsune on 12 original local web tasks (forms, pagination, a native
+<code>confirm()</code> dialog, delayed content, shadow DOM, an iframe, a wizard) under two agents: Claude Code
+(<code>claude-opus-5-5</code>) and Codex (<code>gpt-6.1-sol</code>). One attempt per task, 96 attempts. An attempt passes only if
+the fixture server received exactly one correct submission.</p>
+<p><img alt="Four-way benchmark, 12 local tasks, 96 attempts. Passed, Claude Code / Codex: Kitsune 11/12 and 10/12; Aside 12/12 and 12/12; EgoLite 12/12 and 11/12; Playwright MCP 12/12 and 10/12. Mean input tokens per attempt: Kitsune 31k / 66k; Aside 53k / 79k; EgoLite 71k / 76k; Playwright MCP 65k / 93k. Mean tool calls: Kitsune 3.2 / 2.9; Aside 4.7 / 4.8; EgoLite 4.0 / 3.5; Playwright MCP 7.1 / 5.9." src="https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-four-way.svg" /></p>
+<table>
+<thead>
+<tr>
+<th>Arm</th>
+<th style="text-align: right;">Passed (Claude / Codex)</th>
+<th style="text-align: right;">Tool calls / attempt</th>
+<th style="text-align: right;">Input / attempt, incl. cache</th>
+<th style="text-align: right;">Median s</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Kitsune</strong></td>
+<td style="text-align: right;">11/12 / 10/12</td>
+<td style="text-align: right;"><strong>3.2 / 2.9</strong></td>
+<td style="text-align: right;"><strong>31k / 66k</strong></td>
+<td style="text-align: right;"><strong>15.6</strong> / 24.1</td>
+</tr>
+<tr>
+<td>Aside (CLI REPL)</td>
+<td style="text-align: right;">12/12 / 12/12</td>
+<td style="text-align: right;">4.7 / 4.8</td>
+<td style="text-align: right;">53k / 79k</td>
+<td style="text-align: right;">24.3 / 35.5</td>
+</tr>
+<tr>
+<td>EgoLite (CLI)</td>
+<td style="text-align: right;">12/12 / 11/12</td>
+<td style="text-align: right;">4.0 / 3.5</td>
+<td style="text-align: right;">71k / 76k</td>
+<td style="text-align: right;">17.0 / <strong>22.9</strong></td>
+</tr>
+<tr>
+<td>Playwright MCP</td>
+<td style="text-align: right;">12/12 / 10/12</td>
+<td style="text-align: right;">7.1 / 5.9</td>
+<td style="text-align: right;">65k / 93k</td>
+<td style="text-align: right;">17.6 / 32.4</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Cost:</strong> Kitsune made the fewest tool calls and used the least input under both agents. Under Claude Code it
+  used 47% of Playwright MCP's input at 79% of its cost. The order holds on the tasks every arm solved.</li>
+<li><strong>Kitsune's miss:</strong> the native <code>confirm()</code> task, under both agents. The open dialog blocked the click until it
+  timed out, and <code>browser_handle_dialog</code> set a policy for later dialogs instead of accepting the open one.</li>
+<li><strong>Other tools:</strong> EgoLite snapshots do not show checkbox state, so Codex saved the wrong preferences. Aside's
+  one-shot REPL calls lose snapshot refs (22 <code>RefStaleError</code>s). Playwright MCP had no tool errors; its two Codex
+  misses were Codex stalls.</li>
+</ul>
+<p>Limits:</p>
+<ul>
+<li>One attempt per task and agent; a one-task difference is within noise.</li>
+<li>Playwright MCP ran an isolated headless Firefox; the other three drove the operator's browser.</li>
+<li>For CLI arms one tool call is one script that can batch actions. Input tokens are not billed cost.</li>
+<li>The tasks are small and deterministic: no long navigation, real logins or visual reasoning.</li>
+</ul>
+<p>Source: <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-11-19-four-way-12-task.md">kitsune-benchmark report</a>.</p>
+<h3 id="before-2026-11-19">Before 2026-11-19<a class="headerlink" href="#before-2026-11-19" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Four-way comparison (2026-11-13):</strong> 23 conditions × 2 repeats under Codex <code>gpt-6.1-sol</code>; every arm
+  completed 46/46. Six-tool Kitsune used 2.9% less input than 14-tool Kitsune, 3.3% less than Aside and 26.3%
+  less than EgoLite, but its adjusted elapsed time was 4.8% and 6.6% higher than 14-tool Kitsune and Aside.
+  Aside used less input in 36/46 paired cells.</li>
+<li><strong>Five-way MiniWoB (2026-11-12):</strong> on 13 shared successful cells, Kitsune's then-default
+  14 tools used 34.1% less input than Playwright MCP, but 12.4% more than ego lite and 42.6% more
+  than Aside (<a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/4de2f72/docs/results/2026-11-12-five-way-main-79eb955.md">report</a>).</li>
+<li><strong>v0.7.2 vs Playwright MCP:</strong> Kitsune kept the user's tab in front in 28/28 tasks (Playwright
+  MCP 2/28), cost 0.56–0.97× on tasks both solved, and solved 96/98 tasks (Playwright MCP 98/98)
+  (<a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-11-04-opus-subscription-v0.7.2.md">report</a>).</li>
+</ul>
+<p>All reports: <a href="https://github.com/junyeong-nero/kitsune-benchmark/tree/main/docs/results">kitsune-benchmark</a>.</p>
+<h2 id="how-is-it-different">How is it different?<a class="headerlink" href="#how-is-it-different" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>If you want to…</th>
+<th>Consider</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hand tasks to an agent in the Firefox-family browser you use, with background tabs and approvals</td>
+<td><strong>Kitsune</strong></td>
+</tr>
+<tr>
+<td>Debug or profile pages in Firefox</td>
+<td><a href="https://github.com/mozilla/firefox-devtools-mcp">Firefox DevTools MCP</a></td>
+</tr>
+<tr>
+<td>Test across Chromium, Firefox and WebKit in browsers it launches</td>
+<td><a href="https://github.com/microsoft/playwright-mcp">Playwright MCP</a></td>
+</tr>
+<tr>
+<td>Drive the Chrome you already use</td>
+<td>A Chromium extension MCP such as <a href="https://github.com/BrowserMCP/mcp">Browser MCP</a></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+    
+  </body>
+</html>
