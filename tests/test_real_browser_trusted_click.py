@@ -242,6 +242,17 @@ class RealBrowserTrustedClickTests(_TrustedClickCase):
         self.assertIs(result["focused"], True, result)
         self.assertEqual(self.clicks(tab), [True])
 
+    def test_a_second_click_where_the_pointer_was_left_clicks_too(self):
+        # #733: xdotool's mousemove --sync waited 10 s for a pointer already at the point, and the
+        # click after it never came.
+        tab = self.shown_tab()
+        for count in (1, 2):
+            started = time.monotonic()
+            result = self.click(tab, focus=False, restorePointer=False)
+            self.assertTrue(result.get("ok"), result)
+            self.assertLess(time.monotonic() - started, 5, result)
+            self.assertEqual(self.clicks(tab), [True] * count)
+
     def test_clicks_in_a_maximized_window(self):
         # The bounds the extension reports and the window at the point must agree there too: a
         # maximized Windows window reaches past the screen's edges by its invisible borders, and
