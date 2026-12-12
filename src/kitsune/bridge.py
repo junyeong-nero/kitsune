@@ -521,6 +521,8 @@ def _x11():
             "XGetGeometry": (c_int, [c_void_p, c_ulong, POINTER(c_ulong), POINTER(c_int), POINTER(c_int),
                                      POINTER(c_uint), POINTER(c_uint), POINTER(c_uint), POINTER(c_uint)]),
             "XFree": (c_int, [c_void_p]),
+            "XQueryPointer": (c_int, [c_void_p, c_ulong, POINTER(c_ulong), POINTER(c_ulong), POINTER(c_int),
+                                      POINTER(c_int), POINTER(c_int), POINTER(c_int), POINTER(c_uint)]),
         }
         for name, (result, arguments) in signatures.items():
             getattr(lib, name).restype, getattr(lib, name).argtypes = result, arguments
@@ -583,6 +585,16 @@ class _X11Display:
             return None
         return x.value, y.value, width.value + 2 * border.value, height.value + 2 * border.value
 
+    def pointer(self):
+        """(x, y) of the pointer on the screen, or None when it is on another screen."""
+        root, child, x, y = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()
+        window_x, window_y, mask = ctypes.c_int(), ctypes.c_int(), ctypes.c_uint()
+        if not self.lib.XQueryPointer(self.display, self.root, ctypes.byref(root), ctypes.byref(child),
+                                      ctypes.byref(x), ctypes.byref(y), ctypes.byref(window_x),
+                                      ctypes.byref(window_y), ctypes.byref(mask)):
+            return None
+        return x.value, y.value
+
     def child_at(self, window, x, y):
         """The child of `window` that the screen shows at desktop point (x, y): its front mapped
         child there, or 0 when the point shows the window itself."""
@@ -639,6 +651,15 @@ def _linux_window_at(x, y):
     with _X11Display() as display:
         client = _x11_client_at(display, x, y)
         return _x11_window(display, client) if client else (0, "", None)
+
+
+def _linux_pointer():
+    """(x, y) of the pointer, or None when the X server cannot be asked."""
+    try:
+        with _X11Display() as display:
+            return display.pointer()
+    except OSError:
+        return None
 
 
 def _linux_process_name(pid):
@@ -1349,14 +1370,18 @@ def _linux_click_screen(x, y, restore_pointer=True, button="left", click_count=1
         return unavailable
     xdotool = shutil.which("xdotool")
     keys = "+".join(_XDOTOOL_KEYS[m] for m in modifiers)
-    command = [xdotool, "mousemove", "--sync", str(int(round(x))), str(int(round(y)))]
+    point = int(round(x)), int(round(y))
+    # #733: mousemove --sync waits for the pointer to move, which one already at the point never
+    # does. There the click needs no move, nor a move back.
+    moves = _linux_pointer() != point
+    command = [xdotool, "mousemove", "--sync", *map(str, point)] if moves else [xdotool]
     command += ["keydown", keys] if keys else []
     if hold:
         command += ["mousedown", _XDOTOOL_BUTTONS[button], "sleep", f"{hold:g}", "mouseup", _XDOTOOL_BUTTONS[button]]
     else:
         command += ["click"] + (["--repeat", "2"] if click_count == 2 else []) + [_XDOTOOL_BUTTONS[button]]
     command += ["keyup", keys] if keys else []
-    if restore_pointer:
+    if restore_pointer and moves:
         # The X server handles the click before this move back to where the first mousemove started.
         command += ["mousemove", "restore"]
     # A failed run may have stopped after a key or the held button went down; release them.
