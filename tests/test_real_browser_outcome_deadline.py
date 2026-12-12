@@ -116,7 +116,10 @@ class RealBrowserOutcomeDeadlineTests(harness.RealBrowserTestCase):
 
     def assert_timed_out_near_deadline(self, result, wall_ms):
         self.assertIs(result.get("ok"), False, result)
-        self.assertNotIn("code", result)  # observed from the page, not a command timeout
+        # The page's own timeout, which the wait route codes since #574 (_coded_wait_timeout), not a
+        # command timeout: that one comes with its own code and without this hint.
+        self.assertEqual((result.get("code"), result.get("retryable")), ("timeout", True), result)
+        self.assertIn("did not hold in time", result.get("hint", ""), result)
         if "observationIncomplete" in result:
             # A final read the throttled tab did not answer in time (#292) is reported as such.
             self.assertIs(result["observationIncomplete"], True, result)
