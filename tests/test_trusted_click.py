@@ -401,8 +401,33 @@ class NativeClickTests(unittest.TestCase):
             self.assertIsNone(bridge._mac_accessibility_trusted())
 
     def linux(self):
+        # The pointer is elsewhere unless a test says so (#733).
+        pointer = patch.object(bridge, "_linux_pointer", return_value=(500, 500))
+        pointer.start()
+        self.addCleanup(pointer.stop)
         return patch.object(bridge.sys, "platform", "linux"), \
             patch.dict(os.environ, {"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"})
+
+    def test_linux_clicks_without_moving_a_pointer_already_at_the_point(self):
+        # #733: mousemove --sync waits forever for a pointer that is already where it is sent.
+        platform, env = self.linux()
+        for pointer in ((10, 20), None):
+            for restore, modifiers in ((True, ()), (False, ()), (True, ("Shift",))):
+                with self.subTest(pointer=pointer, restore=restore, modifiers=modifiers), platform, env, \
+                     patch.object(bridge, "_linux_pointer", return_value=pointer), \
+                     patch.object(bridge.shutil, "which", return_value="/usr/bin/xdotool"), \
+                     patch.object(bridge.subprocess, "run", return_value=completed()) as run:
+                    result = bridge._native_click_screen(10.4, 19.6, restore, "left", 1, modifiers)
+                self.assertEqual(result, {"ok": True, "backend": "xdotool", "pointerRestored": restore})
+                keys = ["keydown", "shift", "click", "1", "keyup", "shift"] if modifiers else ["click", "1"]
+                # A pointer that cannot be read is moved as before.
+                moved = [] if pointer else ["mousemove", "--sync", "10", "20"]
+                back = ["mousemove", "restore"] if restore and not pointer else []
+                self.assertEqual(run.call_args.args[0], ["/usr/bin/xdotool", *moved, *keys, *back])
+
+    def test_linux_pointer_is_none_without_an_x_server(self):
+        with patch.object(bridge, "_x11", side_effect=OSError("libX11 missing")):
+            self.assertIsNone(bridge._linux_pointer())
 
     def test_linux_clicks_with_xdotool(self):
         platform, env = self.linux()
@@ -976,6 +1001,9 @@ class FakeX11:
 
     def rect(self, window):
         return self.windows[window].get("rect")
+
+    def pointer(self):
+        return 0, 0  # away from every click point here (#733)
 
     def child_at(self, window, x, y):
         if window == self.root:
