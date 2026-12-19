@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 import unittest
@@ -27,6 +28,12 @@ def _exited(pid):
     return False
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def docs_block(heading):
+    """The first python block after heading in docs/python-api.md, as a script would be given it."""
+    section = ROOT.joinpath("docs/python-api.md").read_text(encoding="utf-8").split(heading, 1)[1]
+    return textwrap.dedent(re.search(r"```python\n(.*?)```", section, re.S)[1])
 # A successful action's reply as the bridge returns it (#575), with fields a script result leaves out.
 DELTA = {"ok": True, "tag": "button", "text": "Save", "visibilityState": "hidden", "target_ref": "e6",
          "snapshot": '- button "Save" [ref=e6]\n- text "Saved Ada"\n- button "Undo save" [ref=e24]',
@@ -1258,6 +1265,118 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
             client, timeout=0.5, tab_id=7)
         self.assertEqual(mixed["code"], "script_timeout", mixed)
         self.assertNotIn("as you go", mixed["hint"], "a direct write keeps the general hint")
+
+    async def test_the_documented_batch_loop_ends_before_a_limit_and_the_next_script_goes_on_from_it(self):
+        # #782: the loop of docs/python-api.md, run as it is written there. It stops itself, so the
+        # script ends ok with its rows and where the next script goes on; no call is refused.
+        loop = docs_block("**Bounded batches:**")
+
+        class Site(Client):
+            """A listing of 200 links; a detail page has none, and takes `pause` seconds to read."""
+            url, text, pause = None, "page", 0
+
+            def request(self, method, route, **kwargs):
+                self.calls.append((method, route, kwargs))
+                if route == "/api/navigate":
+                    self.url = kwargs["json"]["url"]
+                    return {"ok": True}
+                if route == "/api/query":
+                    listed = self.url == "https://example.com/listings"
+                    return {"items": [{"href": "/p%d" % n} for n in range(200)] if listed else []}
+                time.sleep(self.pause)
+                return {"text": self.text}
+
+        # A whole script: the two opening calls, then 49 pages at two calls each.
+        site = Site()
+        first = await script_runner.run_python(loop, site, tab_id=7)
+        self.assertTrue(first.get("ok"), first)
+        self.assertEqual((first["result"]["next"], first["result"]["of"], first["result"]["rows"]), (49, 200, ["page"] * 49))
+        self.assertEqual(len(site.calls), 100)
+        # The next script starts on the last page the first one read: it returns to the listing.
+        second = await script_runner.run_python(loop.replace("start = 0", "start = 49"), site, tab_id=7)
+        self.assertTrue(second.get("ok"), second)
+        self.assertEqual((second["result"]["next"], second["result"]["of"], len(second["result"]["rows"])), (98, 200, 49))
+        self.assertEqual(site.calls[102][2]["json"]["url"], "/p49")
+        # A call limit that is nearer: no page is navigated to and then not read.
+        site = Site()
+        with patch.object(script_runner, "OPERATION_LIMIT", 7):
+            calls = await script_runner.run_python(loop, site, tab_id=7)
+        self.assertEqual((calls.get("ok"), calls["result"]), (True, {"next": 2, "of": 200, "rows": ["page"] * 2}))
+        self.assertEqual(len(site.calls), 6)
+        # A deadline that is nearer.
+        site = Site()
+        site.pause = 0.5
+        seconds = await script_runner.run_python(loop, site, timeout=8, tab_id=7)
+        self.assertTrue(seconds.get("ok"), seconds)
+        self.assertEqual(seconds["result"]["next"], len(seconds["result"]["rows"]))
+        self.assertTrue(0 < seconds["result"]["next"] < 49, seconds)
+        # Rows that would fill the reply: the loop stops while the result is whole, so "next" is in it.
+        for text in ("Home\n" * 100, "\u30da\u30fc\u30b8" * 200):
+            site = Site()
+            site.text = text
+            full = await script_runner.run_python(loop, site, tab_id=7)
+            self.assertEqual((full.get("ok"), "truncated" in full), (True, False), full)
+            self.assertEqual(full["result"]["next"], len(full["result"]["rows"]))
+            self.assertTrue(0 < full["result"]["next"] < 49, full["result"]["next"])
+
+    async def test_what_a_limit_keeps_is_the_output_and_the_result_not_other_variables(self):
+        # #782: what docs/python-api.md says is recoverable, at both limits.
+        collect = ("rows = []\n{keep}"
+                   "for page in range(10):\n"
+                   "    rows.append(tab.text()){progress}\n"
+                   "print('done', rows)")
+        for limit, run in (("script_operation_limit", {}), ("script_timeout", {"timeout": 2})):
+            pause = "; time.sleep(0.3)" if limit == "script_timeout" else ""
+            with self.subTest(limit=limit), patch.object(script_runner, "OPERATION_LIMIT",
+                                                         3 if limit == "script_operation_limit" else 100):
+                def script(**parts):
+                    return script_runner.run_python(collect.format(**parts), Client({"/api/page-text": {"text": "p"}}),
+                                                    tab_id=7, **run)
+                # Only printed after the loop: the rows are lost, and the hint says what to do.
+                lost = await script(keep="", progress=pause)
+                self.assertEqual((lost["code"], lost["output"]), (limit, ""), lost)
+                self.assertNotIn("result", lost)
+                self.assertIn("print or set result as you go", lost["hint"])
+                self.assertIn("browser.calls_left and browser.seconds_left", lost["hint"])
+                # Printed as it goes: every row read is in the output.
+                printed = await script(keep="", progress="; print(page)" + pause)
+                self.assertEqual(printed["code"], limit, printed)
+                self.assertTrue(printed["output"].startswith("0\n1\n"), printed)
+                self.assertNotIn("done", printed["output"])
+                # result set before the loop to the list the loop fills: the rows read are returned.
+                kept = await script(keep="result = rows\n", progress=pause)
+                self.assertEqual(kept["code"], limit, kept)
+                self.assertTrue(kept["result"] and set(kept["result"]) == {"p"}, kept)
+                self.assertEqual(kept["output"], "")
+        # A deadline that passes while the script sleeps or computes reaches no browser call: the
+        # worker is stopped, with what it printed and without its result.
+        asleep = await script_runner.run_python(
+            "result = ['kept?']\nprint('printed')\ntime.sleep(30)", Client(), timeout=0.3, tab_id=7)
+        self.assertEqual((asleep["code"], asleep["output"]), ("script_timeout", "printed\n"), asleep)
+        self.assertNotIn("result", asleep)
+        # Asleep past the deadline and done within the 2 s before the worker is stopped: it ends ok.
+        awake = await script_runner.run_python("result = [1]\ntab.text()\ntime.sleep(1)",
+                                               Client({"/api/page-text": {"text": "p"}}), timeout=0.5, tab_id=7)
+        self.assertEqual((awake.get("ok"), awake.get("result")), (True, [1]), awake)
+        with patch.object(script_runner, "OPERATION_LIMIT", 3):
+            # A browser call after the limit, here in finally: that call stops the script, without result.
+            cleanup = await script_runner.run_python(
+                "result = []\ntry:\n    for page in range(10):\n        result.append(tab.text())\n        print(page)\n"
+                "finally:\n    tab.close()", Client({"/api/page-text": {"text": "p"}}), tab_id=7)
+            self.assertEqual((cleanup["code"], cleanup["output"]), ("script_operation_limit", "0\n1\n2\n"), cleanup)
+            self.assertNotIn("result", cleanup)
+            # A result that is not JSON is dropped without a word.
+            a_set = await script_runner.run_python("result = set()\nfor page in range(10):\n    result.add(tab.text())",
+                                                   Client({"/api/page-text": {"text": "p"}}), tab_id=7)
+            self.assertEqual((a_set["code"], a_set["error"]), ("script_operation_limit", "Script reached its 3 browser operations"))
+            self.assertNotIn("result", a_set)
+        # A stop that is not a limit, here a failed navigation: what was printed, and not result.
+        pages = iter([{"ok": True}, {"ok": True}, {"error": "failed", "code": "navigation_failed"}])
+        failed = await script_runner.run_python(
+            "result = []\nfor page in range(5):\n    tab.navigate('/p%d' % page)\n    result.append(tab.text())\n    print(page)",
+            Client({"/api/navigate": lambda: next(pages), "/api/page-text": {"text": "p"}}), tab_id=7)
+        self.assertEqual((failed["code"], failed["output"]), ("script_operation_failed", "0\n1\n"), failed)
+        self.assertNotIn("result", failed)
 
     async def test_a_limit_after_a_write_keeps_the_replay_warning(self):
         with patch.object(script_runner, "OPERATION_LIMIT", 1):

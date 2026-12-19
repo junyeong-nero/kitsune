@@ -29,8 +29,8 @@ Each call starts with fresh variables; tabs persist. Keep tab ids and get a tab 
 in all. Filter in Python and return only what the next step needs. Output over the limit is cut
 (`truncated: true`); a match missing from cut output is not missing from the page.
 
-A script makes at most 100 browser calls, with a 30 s default deadline (120 s max).
-`help(tab.query)` prints a method's signature; check it instead of guessing arguments.
+A script makes at most 100 browser calls, in 30 s by default (120 s max). In a loop, print or set
+`result` as you go: a limit keeps only those. `help(tab.query)` prints a signature: don't guess one.
 
 ## Look, act, verify
 

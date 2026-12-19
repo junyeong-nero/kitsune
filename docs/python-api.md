@@ -94,6 +94,29 @@ result = tab.snapshot()
 | Timeout | 30 s default, 120 s max (worker killed 2 s past deadline) |
 
 - Check remaining budget with `browser.calls_left` and `browser.seconds_left`.
+- **What a limit keeps:** everything the script printed, and its `result` variable as it is when the script stops. A `result` that is not JSON, such as a set, is dropped without a word. Other variables are not returned: a list that is only printed after the loop is lost with the loop. So in a loop, print as you go, or set `result` to the collection before the loop and fill it in place. Three stops keep what was printed and not `result`:
+    - a browser call made after the limit, in `finally` or after catching `ScriptLimit`: that call stops the script;
+    - a script still sleeping or computing 2 s after its deadline, which reaches no browser call and is stopped there;
+    - a stop that is not a limit: a failed action or a Python error. Print what would be costly to read again.
+- **Bounded batches:** A loop that checks its budget stops itself before a limit, ends `ok`, and says where the next script goes on:
+
+    ```python
+    listing = "https://example.com/listings"
+    start = 0                              # the next script starts at the "next" this one returned
+    tab.navigate(listing)                  # the loop leaves the listing, so every script returns to it
+    urls = [row["href"] for row in tab.query("a.listing", ["href"], limit=200)]
+    rows = []
+    result = {"next": start, "of": len(urls), "rows": rows}   # set first: kept if a limit comes anyway
+    for url in urls[start:]:
+        if browser.calls_left < 2 or browser.seconds_left < 5 or len(json.dumps(result)) > 12000:
+            break                          # a page costs two calls, and a reply holds 16,000 bytes
+        tab.navigate(url)
+        rows.append(tab.text()[:300])
+        result["next"] += 1
+    ```
+
+    The two opening calls leave 98 of a script's 100, so one script reads 49 pages, and a slow site reaches the 30 s default deadline sooner: pass `timeout` (up to 120) for a longer batch. `output` and `result` share 16,000 bytes, and a `result` over that is cut to the start of its JSON text: that is why the loop stops at 12,000 and `next` comes before `rows`. Going on by index takes a listing that keeps its order from one script to the next.
+
 - Hitting the 101st call or the deadline raises `ScriptLimit` (`script_operation_limit` or `script_timeout`) without sending the call. Because `ScriptLimit` inherits from `BaseException`, `except Exception` / `except KitsuneError` won't swallow it, while `finally` and `except ScriptLimit` still run so you can print partial progress.
 - An in-flight call interrupted by the deadline is marked `unknown` in `operations` (the bridge may still complete it—read the page before retrying writes).
 

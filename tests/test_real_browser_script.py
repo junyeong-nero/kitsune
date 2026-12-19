@@ -12,6 +12,7 @@ from mcp.client.stdio import stdio_client
 
 from kitsune import script_runner
 import real_browser_harness as harness
+from test_script_runner import docs_block
 from test_real_browser_python_api import _Site
 
 # #570: the visible text and the snapshot of this page are each over the 16 KB output limit. The
@@ -66,6 +67,9 @@ const again = () => { side.innerHTML = side.innerHTML; };
 <button onclick="side.setAttribute('aria-label', 'Direct messages'); again()">Switch</button>
 <section></section></main>"""),
     # #776: a list of three pages, the last without a Next link, and a page with two of them.
+    # #782: a listing of 60 pages, and one whose second page answers after a short deadline.
+    "/listing": ("Listing", " ".join(f'<a class=listing href="/item{n}">Item {n}</a>' for n in range(60))),
+    "/listing3": ("Listing", " ".join(f'<a class=listing href="{path}">Next</a>' for path in ("/item0", "/slow", "/item2"))),
     "/rows1": ("Rows 1", '<ul><li>Row 1</li><li>Row 2</li></ul><a href="/rows2">Next</a>'),
     "/rows2": ("Rows 2", '<ul><li>Row 3</li><li>Row 4</li></ul><a href="/rows1">Previous</a> <a href="/rows3">Next</a>'),
     "/rows3": ("Rows 3", '<ul><li>Row 5</li></ul><a href="/rows2">Previous</a>'),
@@ -82,6 +86,8 @@ class _NavSite(BaseHTTPRequestHandler):
         if self.path == "/slow":  # #618: answers after a short script's deadline
             time.sleep(4)
         title, body = PAGES.get(self.path, (self.path.strip("/").capitalize(), "<p>Arrived</p>"))
+        if self.path.startswith("/item"):  # #782: a page of /listing says which it is
+            body = f"<p>Item {self.path[5:]}</p>"
         data = f"<!doctype html><title>{title}</title>{body}".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -419,6 +425,41 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
                              (100, {"/api/navigate": 1, "/api/page-text": 99}))
             self.assertLess(len(json.dumps(payload["operations"])), 500)
         self.run_scenario(run)
+
+    def test_a_loop_in_bounded_batches_reads_more_pages_than_one_script_may_and_a_deadline_keeps_its_result(self):
+        # #782: the loop of docs/python-api.md, "Bounded batches", run as it is written there. 60
+        # pages at two calls each are more than one script's 100 calls: the first script stops
+        # itself at 49, and the second returns to the listing and goes on from there.
+        def batch(listing, start):
+            loop = docs_block("**Bounded batches:**")
+            return loop.replace("https://example.com/listings", self.nav.origin + listing).replace("start = 0", f"start = {start}")
+
+        async def run(session, tab_id):
+            async def script(code, timeout):
+                reply = await session.call_tool("browser_run_python", {
+                    "code": f"tab = browser.tab({tab_id})\n" + code, "timeout": timeout})
+                return reply.isError, json.loads(reply.content[0].text)
+
+            failed, first = await script(batch("/listing", 0), 120)
+            self.assertFalse(failed, first)
+            self.assertEqual((first["result"]["next"], first["result"]["of"]), (49, 60))
+            self.assertEqual(first["result"]["rows"], [f"Item {n}" for n in range(49)])
+            self.assertEqual(first["operations"]["count"], 100)
+            # The tab is on the last page the first script read, which lists nothing.
+            failed, second = await script(batch("/listing", first["result"]["next"]), 120)
+            self.assertFalse(failed, second)
+            self.assertEqual(second["result"], {"next": 60, "of": 60, "rows": [f"Item {n}" for n in range(49, 60)]})
+
+            # A deadline that comes anyway, during a slow page: the script ends as a timeout with the
+            # result it had set, so the page it read is not lost and "next" says where to go on.
+            slow = batch("/listing3", 0).replace("browser.seconds_left < 5", "browser.seconds_left < 1")
+            failed, cut = await script(slow, 3)
+            self.assertTrue(failed, cut)
+            self.assertEqual(cut["code"], "script_timeout", cut)
+            self.assertEqual(cut["result"], {"next": 1, "of": 3, "rows": ["Item 0"]})
+            self.assertEqual([entry["status"] for entry in cut["operations"]], ["ok", "ok", "ok", "ok", "unknown"])
+            self.assertIn("print or set result as you go", cut["hint"])
+        asyncio.run(asyncio.wait_for(self.scenario(run), 240))  # 110 navigations: over run_scenario's minute when loaded
 
     def test_a_dismissed_confirm_is_reported_and_accepted_from_a_script(self):
         async def run(session, tab_id):
