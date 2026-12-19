@@ -679,6 +679,54 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertEqual(json.loads(waited.content[0].text).get("result"), ["stale_ref", "Inbox"], waited)
         self.run_scenario(run)
 
+    # -- #780: what a read returns, and what a query takes --------------
+
+    def test_a_mistaken_read_says_what_to_write_instead_and_that_works(self):
+        async def run(session, tab_id):
+            async def script(code):
+                ran = await session.call_tool("browser_run_python", {"code": f"tab = browser.tab({tab_id})\n" + code})
+                return json.loads(ran.content[0].text)
+
+            self.assertTrue((await script(f"tab.navigate({self.nav.origin + '/rows2'!r})"))["ok"])
+            # A wait without a condition, written for a pause.
+            failed = await script("tab.wait_for(timeout=10000)")
+            self.assertEqual(failed["code"], "script_error", failed)
+            self.assertIn("ValueError: wait_for needs a condition: pass one of target, text,", failed["output"])
+            self.assertIn("To pause without one, time.sleep(seconds)", failed["output"])
+            self.assertEqual(failed["operations"], [])
+            # The tab's id read from tab.info().
+            failed = await script("result = tab.info()['id']")
+            self.assertIn("tab.info() has no 'id'; the tab's id is tab.id. It describes the page: ", failed["output"])
+            self.assertIn("readyState, ", failed["output"])
+            # A query row's bounds read as tab.bounds(target)'s dict.
+            shape = "a query row's bounds is [x, y, width, height]: x, y, width, height = row['bounds']"
+            for read in ("['x']", ".get('x')"):
+                failed = await script(f"result = tab.query('a', ['bounds'])[0]['bounds']{read}")
+                self.assertEqual(failed["code"], "script_error", failed)
+                self.assertIn(shape, failed["output"])
+            # A ref asked of a query: the rows come without one, and the warning says where refs are.
+            asked = await script("result = tab.query('a', ['ref', 'text'])")
+            self.assertEqual(asked.get("result"), [{"tag": "a", "text": "Previous"}, {"tag": "a", "text": "Next"}], asked)
+            self.assertIn("Query fields ref: no such field or attribute on any row; a query row has no ref: "
+                          "tab.snapshot(target) and tab.find(text) list refs", asked["output"])
+            # An action's `>> nth=` chain passed to a query, which a script can catch.
+            caught = await script("try:\n    tab.query('a >> nth=1')\nexcept KitsuneError as error:\n"
+                                  "    result = [error.code, error.hint]")
+            self.assertEqual(caught["result"][0], "unsupported_selector", caught)
+            self.assertIn(">> chains", caught["result"][1])
+            self.assertTrue(caught["result"][1].endswith("For the nth match, index the rows: tab.query(css, limit=500)[n]."),
+                            caught)
+            # What each message says to write instead works.
+            fixed = await script(
+                "x, y, width, height = tab.query('a', ['bounds'])[0]['bounds']\n"
+                "box = tab.bounds('a')\n"
+                "ref = re.search(r'link \"Next\" \\[ref=(e\\d+)\\]', tab.snapshot(target='a >> nth=1')).group(1)\n"
+                "time.sleep(0.1)\n"
+                "result = [tab.id, [x, width] == [round(box['x']), round(box['width'])], "
+                "tab.query('a')[1]['text'], tab.find('Next')[0]['ref'] == ref, tab.info()['title']]")
+            self.assertEqual(fixed.get("result"), [tab_id, True, "Next", True, "Rows 2"], fixed)
+        self.run_scenario(run)
+
     # -- #776: a target that may be missing --------------
 
     def test_a_script_pages_to_the_last_page_with_a_wait_it_can_catch_and_a_missed_click_still_stops(self):

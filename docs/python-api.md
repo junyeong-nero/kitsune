@@ -215,7 +215,7 @@ Also available: `browser.windows` (`list()`, `create(url=None, incognito=False)`
 | `find(query)` | Elements matching a plain-English description (e.g., `"login button"`), best first |
 | `forms()` | Form fields with labels and values |
 | `links(internal_only=False)` | Page links |
-| `info()` | URL, title, `readyState`, dimensions, scroll position, recent dialogs |
+| `info()` | URL, title, `readyState`, dimensions, scroll position, recent dialogs. The tab's id is `tab.id`, not a key here |
 | `screenshot(path=None, target=None, full_page=False, format="png", preview=False)` | Image bytes (optionally saved to `path`; `preview=True` downscales for models) |
 | `evaluate(function, target=None)` | JSON result of a JS function *(developer build only; use `window.wrappedJSObject` for page globals)* |
 | `dom(target=None, max_depth=None)` | Interactive elements as nested dicts |
@@ -226,7 +226,7 @@ Also available: `browser.windows` (`list()`, `create(url=None, incognito=False)`
 - **Redaction & truncation warnings:** Sensitive values are automatically redacted ([Sensitive-field redaction](api-reference.md#sensitive-field-redaction)). Reads clipped by bridge limits emit a `UserWarning`—pass a narrower `target` (or use `snapshot(target, text=True)` / `query()` instead of `text()`).
 - **Higher script caps:** Because script reads aren't sent directly to the model, `text()` allows up to 500,000 characters (vs. 20,000 for the direct tool), and `query(..., fields=["value"])` / `forms()` return full values up to 100,000 characters so scripts can read-modify-write fields cleanly. Values still clipped end in `…`, set `valueClipped: True`, and warn.
 - **`snapshot()` live regions:** Even with `text=False`, `<output>` and `role="status"` / `"alert"` / `"log"` elements include their text (`status "…"`).
-- **`query()` fields & warnings:** Built-in fields are `text` (400 chars), `html` (inner markup), `href` and `src` (always resolved to absolute URLs), `value`, `alt`, `id`, `name`, `bounds`, and `attrs`. Any other field name is read as an HTML attribute; unknown fields with no matches emit a warning suggesting the right built-in field (e.g., `innerHTML` → `html`, `innerText`/`textContent` → `text`, `className` → `class`). `query()` also warns when results exceed the default 50 or hard 500 cap (not when an explicit `limit` truncates), or when a selector mistakes an ARIA role or snapshot annotation for a tag/attribute.
+- **`query()` fields & warnings:** Built-in fields are `text` (400 chars), `html` (inner markup), `href` and `src` (always resolved to absolute URLs), `value`, `alt`, `id`, `name`, `bounds` (a list, `[x, y, width, height]`; `tab.bounds(target)` returns a dict), and `attrs`. A row has no `ref`: `tab.snapshot(target)` and `tab.find(text)` list refs. Any other field name is read as an HTML attribute; unknown fields with no matches emit a warning suggesting the right built-in field (e.g., `innerHTML` → `html`, `innerText`/`textContent` → `text`, `className` → `class`). `query()` also warns when results exceed the default 50 or hard 500 cap (not when an explicit `limit` truncates), or when a selector mistakes an ARIA role or snapshot annotation for a tag/attribute.
 
 ### Selector contract by method
 
@@ -234,7 +234,7 @@ Also available: `browser.windows` (`list()`, `create(url=None, incognito=False)`
 | --- | --- | --- | --- | --- |
 | Actions (`click`, `fill`, …) | Yes | Yes | Yes | Strict: refuses ambiguous matches |
 | `snapshot(target)` | Yes | Yes | Yes | First match |
-| `query(selector)` | Yes | No | No | Current document only |
+| `query(selector)` | Yes | No | No | Current document only; for an action's `css >> nth=2`, index the rows: `tab.query(css, limit=500)[2]` (a query lists 50 rows unless told, and at most 500) |
 | `wait_for(target=)` | Yes | Yes | Yes | CSS/refs: first visible match; Playwright-style: strict unless `first=True` |
 
 `tab.find(query)` does not take `text`/`regex` arguments like `browser_find`. Filter a scoped read
@@ -312,6 +312,9 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 | `js=` | JS expression returns a non-empty value *(developer build only)* |
 | `network_idle=True` | No new network resource for 500 ms |
 | `content=True` | Page has real content (not empty, no standalone loading placeholder, no `aria-busy`) |
+
+A wait needs one of these conditions: `tab.wait_for(timeout=10000)` alone raises `ValueError`. To
+pause without a condition, use `time.sleep(seconds)`.
 
 ## Batches, parallel tabs, and workflows
 

@@ -988,6 +988,11 @@ async function testMethodSelectorContractMatrix() {
     assert.equal(rejected.retryable, false);
     assert.match(rejected.hint, /CSS/);
     assert.match(rejected.hint, /tab\.query/);
+    // #780: a script passed an action's `>> nth=` chain. The hint says what a query does instead.
+    assert.match(rejected.hint, /does not resolve :has-text, text=\/role=, >> chains or snapshot refs\./);
+    // With the limit: a query lists 50 rows unless told, and an action's nth counts every match.
+    assert.equal(rejected.hint.endsWith(' For the nth match, index the rows: tab.query(css, limit=500)[n].'),
+      selector.includes('>> nth='), selector);
   }
   assert.deepEqual(clicks(dom.pages), [0, 5, 0], 'rejected forms never click');
 

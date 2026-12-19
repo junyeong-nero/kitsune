@@ -49,6 +49,32 @@ _QUERY_MAX_LIMIT = 500
 # that holds what they want. The built-in fields are the content script's QUERY_BUILTIN_FIELDS.
 _QUERY_PROPERTY_FIELDS = {"innertext": "text", "textcontent": "text", "classname": "class"}
 _QUERY_BUILTIN_FIELDS = "text, html, href, value, src, alt, id, name, bounds, attrs"
+# #780: scripts read a query row's bounds as the dict tab.bounds(target) returns.
+_QUERY_BOUNDS_SHAPE = ("a query row's bounds is [x, y, width, height]: x, y, width, height = row['bounds']. "
+                       "tab.bounds(target) returns the dict")
+
+
+class _QueryBounds(list):
+    """A query row's bounds, [x, y, width, height]: a list that says so when it is read as a dict (#780)."""
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            raise TypeError(_QUERY_BOUNDS_SHAPE)
+        return super().__getitem__(key)
+
+    def __getattr__(self, name):
+        raise AttributeError(f"'list' object has no attribute {name!r}: {_QUERY_BOUNDS_SHAPE}")
+
+
+class _PageInfo(dict):
+    """tab.info()'s dict: a key it lacks says what it has, and where a tab's id is (#780)."""
+
+    def __missing__(self, key):
+        where = "; the tab's id is tab.id" if key in ("id", "tabId", "tab_id") else ""
+        # Only keys that read as names: the page can add keys of its own to the reply, and what it
+        # chose to call them does not belong in an error Kitsune words.
+        has = ", ".join(sorted(name for name in self if isinstance(name, str) and name.isidentifier()))
+        raise KeyError(f"tab.info() has no {key!r}{where}. It describes the page: {has}")
 
 
 def _target(target, name: str = "target", note: str = "") -> str:
@@ -681,8 +707,9 @@ class Tab:
     # -- Reading ---------------------------------------------------
 
     def info(self) -> dict:
-        """url, title, readyState, lang, sizes, scroll position, element counts and recent dialogs."""
-        return self._request("/api/page-info")
+        """url, title, readyState, lang, sizes, scroll position, element counts and recent dialogs.
+        The tab's id is tab.id, not a key of this dict."""
+        return _PageInfo(self._request("/api/page-info"))
 
     def text(self) -> str:
         """The page's visible text; "" for an HTTP error the browser shows without a document.
@@ -744,7 +771,9 @@ class Tab:
         Current document only: no shadow/frame traversal, snapshot refs or Playwright forms
         such as :has-text or text=. 50 rows unless limit is given, at most 500; text is clipped to
         400 characters and value to 100,000 (the direct MCP tool's 400), a cut value ending with …
-        and its row having valueClipped. Other field names are read as attributes. A warning
+        and its row having valueClipped. bounds is [x, y, width, height] (tab.bounds(target) returns
+        a dict). Other field names are read as attributes; a row has no ref (tab.snapshot(target)
+        and tab.find(text) list refs). A warning
         reports more matches than the default limit or 500 rows, clipped fields, and a field
         no row has (the html field is the inner markup; tab.html(target) is the outerHTML;
         innerText and textContent are text, className is class).
@@ -772,12 +801,18 @@ class Tab:
             markup = [name for name in unknown if name.lower() in ("outerhtml", "innerhtml")]
             uses = [f"{_QUERY_PROPERTY_FIELDS[name.lower()]} for {name}" for name in unknown
                     if name.lower() in _QUERY_PROPERTY_FIELDS]
+            refs = [name for name in unknown if name.lower() == "ref"]  # #780
             advice = (["use " + ", ".join(uses)] if uses else []) + (
-                ["use html for the inner markup or tab.html(target) for one element's outerHTML"] if markup else [])
-            if len(markup) + len(uses) < len(unknown):
+                ["use html for the inner markup or tab.html(target) for one element's outerHTML"] if markup else []) + (
+                ["a query row has no ref: tab.snapshot(target) and tab.find(text) list refs, and actions take the "
+                 "CSS selector too"] if refs else [])
+            if len(markup) + len(uses) + len(refs) < len(unknown):
                 advice.append(f"the fields are {_QUERY_BUILTIN_FIELDS}, and any other name is read as an attribute")
             warnings.warn(f"Query fields {', '.join(unknown)}: no such field or attribute on any row; "
                           + "; ".join(advice), stacklevel=2)
+        for item in result["items"]:
+            if isinstance(item, dict) and isinstance(item.get("bounds"), list):
+                item["bounds"] = _QueryBounds(item["bounds"])
         return result["items"]
 
     def html(self, target: str) -> str:
@@ -1216,7 +1251,13 @@ class Tab:
         script stops even if it catches, as after a failed write.
         """
         conditions = (target, text, text_gone, url, title, js)
-        if sum(condition is not None for condition in conditions) + bool(network_idle) + bool(content) != 1:
+        given = sum(condition is not None for condition in conditions) + bool(network_idle) + bool(content)
+        if not given:
+            # #780: tab.wait_for(timeout=10000) was written for a pause.
+            raise ValueError("wait_for needs a condition: pass one of target, text, text_gone, url, title, js, "
+                             "network_idle, content, as in tab.wait_for(text='Saved', timeout=10000). "
+                             "To pause without one, time.sleep(seconds)")
+        if given != 1:
             raise ValueError("Pass exactly one of target, text, text_gone, url, title, js, network_idle, content")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
