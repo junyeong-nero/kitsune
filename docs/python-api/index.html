@@ -1,0 +1,2811 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Drive a recent Firefox-based browser you already have open from Python or an AI agent.">
+      
+      
+      
+        <link rel="canonical" href="https://junyeong-nero.github.io/kitsune/docs/python-api/">
+      
+      
+        <link rel="prev" href="../configuration/">
+      
+      
+        <link rel="next" href="../checkpoint-resume/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>Python API - Kitsune</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#python-api" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="https://junyeong-nero.github.io/kitsune/" title="Kitsune" class="md-header__button md-logo" aria-label="Kitsune" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Kitsune
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Python API
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/junyeong-nero/kitsune" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    junyeong-nero/kitsune
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="https://junyeong-nero.github.io/kitsune/" title="Kitsune" class="md-nav__button md-logo" aria-label="Kitsune" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Kitsune
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/junyeong-nero/kitsune" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    junyeong-nero/kitsune
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../browsers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported browsers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../try-it/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Try it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-it-works/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How it works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../your-tabs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your tabs and approvals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#connecting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connecting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-scripting-through-mcp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python scripting through MCP
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python scripting through MCP">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#runtime-environment-and-tabs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runtime environment and tabs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#returning-values-and-screenshots" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Returning values and screenshots
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#execution-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Execution limits
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#errors-approvals-and-side-channel-reports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors, approvals, and side-channel reports
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#site-helpers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Site helpers
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Site helpers">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#layout-and-usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layout and usage
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tabs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tabs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Tabs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#browser-tab-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser tab methods
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tab-lifecycle-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tab lifecycle methods
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reading">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#selector-contract-by-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Selector contract by method
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#code-editors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Code editors
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#inspecting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inspecting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#acting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acting
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Acting">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#editing-and-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Editing and focus
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#settling-read-the-result-wait-for-a-condition-sleep-last" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settling: read the result, wait for a condition, sleep last
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#waiting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Waiting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#batches-parallel-tabs-and-workflows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Batches, parallel tabs, and workflows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#browser-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser data
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ask-before-act" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ask-before-act
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bridge-administration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bridge administration
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../checkpoint-resume/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Checkpoint and resume
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Help
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Help
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    About
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmark/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmark and comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../philosophy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Philosophy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#connecting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connecting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#python-scripting-through-mcp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python scripting through MCP
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python scripting through MCP">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#runtime-environment-and-tabs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runtime environment and tabs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#returning-values-and-screenshots" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Returning values and screenshots
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#execution-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Execution limits
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#errors-approvals-and-side-channel-reports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors, approvals, and side-channel reports
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#site-helpers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Site helpers
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Site helpers">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#layout-and-usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Layout and usage
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tabs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tabs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Tabs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#browser-tab-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser tab methods
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tab-lifecycle-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tab lifecycle methods
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reading">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#selector-contract-by-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Selector contract by method
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#code-editors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Code editors
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#inspecting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inspecting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#acting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acting
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Acting">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#editing-and-focus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Editing and focus
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#settling-read-the-result-wait-for-a-condition-sleep-last" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settling: read the result, wait for a condition, sleep last
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#waiting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Waiting
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#batches-parallel-tabs-and-workflows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Batches, parallel tabs, and workflows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#browser-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser data
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ask-before-act" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ask-before-act
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bridge-administration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bridge administration
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="python-api">Python API<a class="headerlink" href="#python-api" title="Permanent link">&para;</a></h1>
+<p>The <code>kitsune</code> package lets you drive your open Firefox-based browser directly from Python through
+the same extension and local bridge used by the MCP server. It exposes every capability—including
+<code>storage</code> and <code>history</code>—under the same <a href="../api-reference/#shared-browser">shared-browser rules</a>.</p>
+<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>kitsune-browser<span class="w">      </span><span class="c1"># or: uv add kitsune-browser</span>
+</code></pre></div>
+<p>Make sure the Kitsune browser extension is <a href="../installation/">installed</a>, and keep <code>kitsune-browser</code>
+on the same version as your MCP clients since they share one bridge.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">kitsune</span>
+
+<span class="n">browser</span> <span class="o">=</span> <span class="n">kitsune</span><span class="o">.</span><span class="n">connect</span><span class="p">()</span>                              <span class="c1"># starts the bridge if needed</span>
+<span class="n">tab</span> <span class="o">=</span> <span class="n">browser</span><span class="o">.</span><span class="n">new_tab</span><span class="p">(</span><span class="s2">"https://news.ycombinator.com"</span><span class="p">)</span>    <span class="c1"># opens in the background</span>
+<span class="k">for</span> <span class="n">link</span> <span class="ow">in</span> <span class="n">tab</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">".titleline &gt; a"</span><span class="p">,</span> <span class="n">fields</span><span class="o">=</span><span class="p">[</span><span class="s2">"text"</span><span class="p">,</span> <span class="s2">"href"</span><span class="p">],</span> <span class="n">limit</span><span class="o">=</span><span class="mi">3</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">link</span><span class="p">[</span><span class="s2">"text"</span><span class="p">],</span> <span class="n">link</span><span class="p">[</span><span class="s2">"href"</span><span class="p">])</span>
+<span class="n">tab</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</code></pre></div>
+<h2 id="connecting">Connecting<a class="headerlink" href="#connecting" title="Permanent link">&para;</a></h2>
+<p><code>kitsune.connect()</code> starts the shared bridge if none is running, waits for the extension to connect,
+and returns a <code>Browser</code> instance (or raises <code>ConnectionFailed</code>).</p>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Default</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>user_tabs</code></td>
+<td><code>"read-only"</code></td>
+<td><code>"writable"</code> allows writing your tabs without handoff (<a href="../your-tabs/#protecting-your-tabs">Protecting your tabs</a>)</td>
+</tr>
+<tr>
+<td><code>confirm</code></td>
+<td><code>None</code></td>
+<td>Callback deciding held actions; see <a href="#ask-before-act">Ask-before-act</a></td>
+</tr>
+<tr>
+<td><code>replace_bridge</code></td>
+<td><code>False</code></td>
+<td>Replace a running bridge from another build (drops existing clients' state)</td>
+</tr>
+</tbody>
+</table>
+<p><code>KITSUNE_HTTP_PORT</code>, <code>KITSUNE_TOKEN</code>, and <code>KITSUNE_HOME</code> select the bridge
+(<a href="../configuration/">Configuration</a>). Connecting to a bridge from another build raises
+<code>ConnectionFailed</code> (<code>bridge_version_mismatch</code>).</p>
+<p>If your application already manages a <code>BridgeClient</code>, wrap it via <code>Browser(existing_client)</code> to
+preserve its identity and permissions. <code>Browser</code> is a thin API wrapper, not a sandbox.</p>
+<h2 id="python-scripting-through-mcp">Python scripting through MCP<a class="headerlink" href="#python-scripting-through-mcp" title="Permanent link">&para;</a></h2>
+<p><code>browser_run_python(code, timeout=30)</code> is part of the <a href="../tools/#default-tools">default tool surface</a>.</p>
+<div class="admonition warning">
+<p class="admonition-title">Local Python—not a sandbox</p>
+<p><code>browser_run_python</code> runs standard local Python with full host file, environment, subprocess,
+and network access. Approvals and tab protection govern the supplied browser API, not arbitrary
+Python code. Set <code>KITSUNE_SCRIPTING=0</code> for clients you do not trust with local code execution.</p>
+</div>
+<div class="highlight"><pre><span></span><code><span class="k">for</span> <span class="n">target</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"#name"</span><span class="p">:</span> <span class="s2">"Ada"</span><span class="p">,</span> <span class="s2">"#note"</span><span class="p">:</span> <span class="s2">"Please review."</span><span class="p">}</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+    <span class="n">tab</span><span class="o">.</span><span class="n">fill</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">tab</span><span class="o">.</span><span class="n">snapshot</span><span class="p">()</span>
+</code></pre></div>
+<h3 id="runtime-environment-and-tabs">Runtime environment and tabs<a class="headerlink" href="#runtime-environment-and-tabs" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Pre-bound objects:</strong> <code>browser</code> is wired into the current MCP session (<strong>do not</strong> call <code>kitsune.connect()</code>), and <code>tab</code> points to the MCP-selected tab (or your active tab if none is selected). <code>time</code>, <code>re</code>, and <code>json</code> are preloaded; import any other module normally.</li>
+<li><strong>Tab management:</strong> Scripts handle tab operations directly—<code>browser.tabs()</code> returns tab dicts (wrap with <code>browser.tab(t["id"])</code>), <code>browser.new_tab(url)</code> opens a background tab, <code>browser.tab(id)</code> works on any tab without switching your view, and <code>tab.close()</code> closes it. Scripts do not change the MCP tab selection.</li>
+<li><strong>Fresh state per run:</strong> Every call runs with fresh local variables and a temporary working directory (browser tabs persist). Top-level <code>await</code> is not supported.</li>
+<li><strong>Introspection:</strong> Use <code>help(tab.query)</code> to print any method signature; invalid arguments raise <code>TypeError</code> with the signature included. A <code>NameError</code> hints to re-fetch tabs via <code>browser.tab(id)</code>.</li>
+</ul>
+<h3 id="returning-values-and-screenshots">Returning values and screenshots<a class="headerlink" href="#returning-values-and-screenshots" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Output channels:</strong> Return data via <code>print(...)</code> or by assigning a JSON-serializable <code>result</code>. Intermediate reads are not sent to the model.</li>
+<li>
+<p><strong>Returning images:</strong> Assign PNG or JPEG bytes to <code>result</code> to send an image directly to the model:</p>
+<div class="highlight"><pre><span></span><code><span class="n">result</span> <span class="o">=</span> <span class="n">browser</span><span class="o">.</span><span class="n">tab</span><span class="p">(</span><span class="n">tab_id</span><span class="p">)</span><span class="o">.</span><span class="n">screenshot</span><span class="p">(</span><span class="n">preview</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<p><code>preview=True</code> downscales captures over ~950,000 base64 characters to JPEG (matching <code>browser_take_screenshot</code>), avoiding oversized client payloads.</p>
+</li>
+<li>
+<p><strong>Automatic last-action snapshot:</strong> If a script prints nothing and leaves <code>result</code> unassigned (<code>result = None</code> counts as assigned), Kitsune automatically returns the post-action snapshot of its last successful action (<code>click</code>, <code>double_click</code>, <code>drag</code>, <code>type</code>, <code>fill</code>, <code>select_option</code>, <code>check</code>, <code>press</code>, <code>hover</code>, <code>navigate</code>, or a navigating <code>submit_form</code>):
+  <code>{"last_action": "/api/click", "snapshot": "…", "snapshot_delta": true}</code> along with its <a href="../api-reference/#post-action-snapshots">post-action metadata</a>. Nothing is auto-returned after reads, waits, non-navigating submits, pending navigations, or <code>KITSUNE_POST_ACTION_SNAPSHOT=full</code>.</p>
+</li>
+<li>
+<p><strong>Keeping output bounded:</strong> Filter long pages in Python before returning:</p>
+<div class="highlight"><pre><span></span><code><span class="n">links</span> <span class="o">=</span> <span class="n">tab</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">"nav a[href]"</span><span class="p">,</span> <span class="n">fields</span><span class="o">=</span><span class="p">[</span><span class="s2">"text"</span><span class="p">,</span> <span class="s2">"href"</span><span class="p">],</span> <span class="n">limit</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
+<span class="n">matches</span> <span class="o">=</span> <span class="p">[</span><span class="n">l</span> <span class="k">for</span> <span class="n">l</span> <span class="ow">in</span> <span class="n">links</span> <span class="k">if</span> <span class="s2">"delivery"</span> <span class="ow">in</span> <span class="n">l</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"text"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span><span class="o">.</span><span class="n">casefold</span><span class="p">()]</span>
+<span class="n">result</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"matches"</span><span class="p">:</span> <span class="n">matches</span><span class="p">[:</span><span class="mi">5</span><span class="p">],</span> <span class="s2">"more"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">matches</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">5</span><span class="p">}</span>
+</code></pre></div>
+<p>Output exceeding the 16,000-byte cap is truncated rather than failed (<code>ok: true</code>, <code>truncated: true</code>, <code>dropped_bytes</code>). <code>print()</code> output gets priority up to 16,000 bytes, and <code>result</code> receives whatever space remains. Never treat missing items in truncated output as absent from the page—run a smaller read-only query instead.</p>
+</li>
+</ul>
+<h3 id="execution-limits">Execution limits<a class="headerlink" href="#execution-limits" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Code size</td>
+<td>64,000 bytes</td>
+</tr>
+<tr>
+<td>Combined <code>output</code> + <code>result</code></td>
+<td>16,000 bytes (UTF-8)</td>
+</tr>
+<tr>
+<td>Browser API calls</td>
+<td>100 per script</td>
+</tr>
+<tr>
+<td>Timeout</td>
+<td>30 s default, 120 s max (worker killed 2 s past deadline)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Check remaining budget with <code>browser.calls_left</code> and <code>browser.seconds_left</code>.</li>
+<li><strong>What a limit keeps:</strong> everything the script printed, and its <code>result</code> variable as it is when the script stops. A <code>result</code> that is not JSON, such as a set, is dropped without a word. Other variables are not returned: a list that is only printed after the loop is lost with the loop. So in a loop, print as you go, or set <code>result</code> to the collection before the loop and fill it in place. Three stops keep what was printed and not <code>result</code>:<ul>
+<li>a browser call made after the limit, in <code>finally</code> or after catching <code>ScriptLimit</code>: that call stops the script;</li>
+<li>a script still sleeping or computing 2 s after its deadline, which reaches no browser call and is stopped there;</li>
+<li>a stop that is not a limit: a failed action or a Python error. Print what would be costly to read again.</li>
+</ul>
+</li>
+<li>
+<p><strong>Bounded batches:</strong> A loop that checks its budget stops itself before a limit, ends <code>ok</code>, and says where the next script goes on:</p>
+<div class="highlight"><pre><span></span><code><span class="n">listing</span> <span class="o">=</span> <span class="s2">"https://example.com/listings"</span>
+<span class="n">start</span> <span class="o">=</span> <span class="mi">0</span>                              <span class="c1"># the next script starts at the "next" this one returned</span>
+<span class="n">tab</span><span class="o">.</span><span class="n">navigate</span><span class="p">(</span><span class="n">listing</span><span class="p">)</span>                  <span class="c1"># the loop leaves the listing, so every script returns to it</span>
+<span class="n">urls</span> <span class="o">=</span> <span class="p">[</span><span class="n">row</span><span class="p">[</span><span class="s2">"href"</span><span class="p">]</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">tab</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">"a.listing"</span><span class="p">,</span> <span class="p">[</span><span class="s2">"href"</span><span class="p">],</span> <span class="n">limit</span><span class="o">=</span><span class="mi">200</span><span class="p">)]</span>
+<span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
+<span class="n">result</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"next"</span><span class="p">:</span> <span class="n">start</span><span class="p">,</span> <span class="s2">"of"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">urls</span><span class="p">),</span> <span class="s2">"rows"</span><span class="p">:</span> <span class="n">rows</span><span class="p">}</span>   <span class="c1"># set first: kept if a limit comes anyway</span>
+<span class="k">for</span> <span class="n">url</span> <span class="ow">in</span> <span class="n">urls</span><span class="p">[</span><span class="n">start</span><span class="p">:]:</span>
+    <span class="k">if</span> <span class="n">browser</span><span class="o">.</span><span class="n">calls_left</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="ow">or</span> <span class="n">browser</span><span class="o">.</span><span class="n">seconds_left</span> <span class="o">&lt;</span> <span class="mi">5</span> <span class="ow">or</span> <span class="nb">len</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">result</span><span class="p">))</span> <span class="o">&gt;</span> <span class="mi">12000</span><span class="p">:</span>
+        <span class="k">break</span>                          <span class="c1"># a page costs two calls, and a reply holds 16,000 bytes</span>
+    <span class="n">tab</span><span class="o">.</span><span class="n">navigate</span><span class="p">(</span><span class="n">url</span><span class="p">)</span>
+    <span class="n">rows</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">tab</span><span class="o">.</span><span class="n">text</span><span class="p">()[:</span><span class="mi">300</span><span class="p">])</span>
+    <span class="n">result</span><span class="p">[</span><span class="s2">"next"</span><span class="p">]</span> <span class="o">+=</span> <span class="mi">1</span>
+</code></pre></div>
+<p>The two opening calls leave 98 of a script's 100, so one script reads 49 pages, and a slow site reaches the 30 s default deadline sooner: pass <code>timeout</code> (up to 120) for a longer batch. <code>output</code> and <code>result</code> share 16,000 bytes, and a <code>result</code> over that is cut to the start of its JSON text: that is why the loop stops at 12,000 and <code>next</code> comes before <code>rows</code>. Going on by index takes a listing that keeps its order from one script to the next.</p>
+</li>
+<li>
+<p>Hitting the 101st call or the deadline raises <code>ScriptLimit</code> (<code>script_operation_limit</code> or <code>script_timeout</code>) without sending the call. Because <code>ScriptLimit</code> inherits from <code>BaseException</code>, <code>except Exception</code> / <code>except KitsuneError</code> won't swallow it, while <code>finally</code> and <code>except ScriptLimit</code> still run so you can print partial progress.</p>
+</li>
+<li>An in-flight call interrupted by the deadline is marked <code>unknown</code> in <code>operations</code> (the bridge may still complete it—read the page before retrying writes).</li>
+<li><strong>The client's own deadline (#775):</strong> <code>timeout</code> is the script's deadline. The MCP client has a request timeout of its own, which Kitsune cannot see: a client that waits 60 s returns only its own timeout error for a script that asked for 120 s, with no reply to read. Keep <code>timeout</code> below the client's request timeout, or raise the client's. A client that asks for progress is sent a notification every 10 s while a script runs, which keeps a client waiting that resets its timeout on progress. When the client gives up first:<ul>
+<li><strong>It cancels the call</strong> (clients on the TypeScript SDK do): the script is stopped at once and nothing more is sent. The operation in flight is not recalled; it may still take effect. The next script's reply carries <code>previous_script</code>, once: <code>{"code": "client_cancelled", "operations": [...], "output": "...", "seconds_ago": 4, "hint": "..."}</code>. <code>operations</code> lists every call that script had sent; a call that is not listed was never sent. The one in flight is <code>unknown</code> until the bridge has answered it, and stays <code>unknown</code> when the wait for that answer timed out; a call that was waiting for the user's approval of its tool is <code>failed</code>, since it was not sent again. <code>output</code> is the last 2,000 characters it printed. When several scripts were cancelled since the last reply, <code>previous_script</code> is the last of them and its <code>earlier</code> lists the others, oldest first.</li>
+<li><strong>It only stops waiting</strong> (clients on the Python SDK do): the script runs to its end, writes included, and its reply is dropped. Kitsune cannot tell that this happened, so no reply says so unasked.</li>
+<li><strong>Either way, do not run the script again.</strong> In a new script, <code>browser.last_script</code> is the reply of the script that ended last (or the cancelled one's record), with <code>seconds_ago</code>; <code>None</code> when there was none. While a script the client stopped waiting for is still running, it is <code>{"code": "script_running", ...}</code>: wait, at most that script's <code>timeout</code>, and read it in another script. A script that was still running when a later one started comes first once it has ended, so the scripts run while waiting do not take its place. <code>browser.last_script</code> is as it was when the script started. Read it, then the page, and run only what is left.</li>
+</ul>
+</li>
+</ul>
+<h3 id="errors-approvals-and-side-channel-reports">Errors, approvals, and side-channel reports<a class="headerlink" href="#errors-approvals-and-side-channel-reports" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Catchable read/wait errors:</strong> Failed <code>text</code>, <code>snapshot</code>, <code>find</code>, <code>query</code>, <code>forms</code>, <code>info</code>, and <code>wait_for</code> (except <code>js=</code>) calls raise <code>TimedOut</code> or <code>KitsuneError</code> (both preloaded), which scripts may catch to keep going.</li>
+<li><strong>Fatal stops:</strong> Any other failed API call—and any policy/approval refusal (<code>needs_user</code>, read-only tab, <code>paused_by_user</code>), reads included—terminates the script immediately (uncatchable). Printed output up to the failure is returned; earlier writes remain applied, so inspect the page and run only the remaining steps.<ul>
+<li>Tools requiring <a href="../your-tabs/#tools-that-need-your-approval">extension approval</a> pause the script mid-run without consuming timeout budget.</li>
+<li>Other approval holds stop with <code>failed_operation.recovery_tool</code> for <code>browser_recover(action="tool")</code>.</li>
+<li>Errors before any write note that nothing was written so a fixed script can safely rerun; hints automatically reference Python methods (<code>tab.snapshot()</code>, <code>tab.wait_for(...)</code>), and so does a <code>stale_ref</code> error's text (<code>stale ref, call tab.snapshot() again</code>).</li>
+</ul>
+</li>
+<li>
+<p><strong>Targets that may be missing:</strong> A click whose target matches nothing (<code>not_found</code>) or several elements (<code>ambiguous_target</code>) sends nothing, but it is an action, so it stops the script even inside <code>try</code>/<code>except</code>; the stop's <code>hint</code> says so. Check such a target first with a wait, which is catchable:</p>
+<div class="highlight"><pre><span></span><code><span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
+<span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+    <span class="n">rows</span> <span class="o">+=</span> <span class="n">tab</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">"tr"</span><span class="p">,</span> <span class="p">[</span><span class="s2">"text"</span><span class="p">])</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">tab</span><span class="o">.</span><span class="n">wait_for</span><span class="p">(</span><span class="n">target</span><span class="o">=</span><span class="s1">'role=link[name="Next"]'</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="mi">500</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">KitsuneError</span><span class="p">:</span>   <span class="c1"># TimedOut on the last page; ambiguous_target lists error.result["state"]["candidates"]</span>
+        <span class="k">break</span>
+    <span class="n">tab</span><span class="o">.</span><span class="n">click</span><span class="p">(</span><span class="s1">'role=link[name="Next"]'</span><span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">rows</span>
+</code></pre></div>
+<p>A target that is there is found in a few milliseconds; one that is not costs the timeout, once. Give the wait time to read the page: one too short to answer (<code>timeout=1</code>) times out even when the target is there. A <code>text=</code> or <code>role=</code> target resolves as the click does, so the wait raises <code>ambiguous_target</code> when several match; a CSS target checks the first match only, so count those with <code>tab.query(css)</code>.</p>
+</li>
+<li>
+<p><strong>Smart ref remapping:</strong> When a navigation invalidates a <code>tab.snapshot()</code> ref on an agent's own tab, Kitsune automatically follows it if the new page has a unique matching link (same name &amp; URL) or returns to the original URL with a unique matching input (<code>textbox</code>, <code>searchbox</code>, <code>combobox</code>, <code>spinbutton</code> with same name, tag, <code>type</code>, <code>name</code>, <code>id</code>), reporting <code>remapped: {from, to, role, name}</code>. All other stale refs fail with <code>stale_ref</code>. A ref whose element the page rendered again without navigating (<code>element_removed</code>) is never followed; when exactly one element with its role and name is where it was, the failure's <code>state.same_element</code> and <code>hint</code> name that element's ref (<a href="../api-reference/#ref-lifetime">Ref lifetime</a>).</p>
+</li>
+<li><strong>Automatic side-channel fields:</strong> Regardless of what the script prints, the response surfaces recent <code>dialogs</code> (plus <code>dialog_hint</code> for auto-dismissed confirm/prompt dialogs—call <code>tab.handle_dialogs(accept=True)</code> and retry), started <code>downloads</code> (<a href="../api-reference/#downloads-an-action-starts">details</a>), and blocked-domain <code>navigation_warnings</code> (<a href="../security/#navigation-domains">Navigation domains</a>)—up to 5 each, tagged with their <code>operation</code> index.</li>
+<li><strong>Operation trace:</strong> <code>operations</code> records <code>{route, status, tab_id}</code> per call (plus <code>remapped</code> and <code>method: "GET"</code> when applicable). Above 10 operations it compacts into <code>{count, by_route, tab_id, notable, last}</code>.</li>
+</ul>
+<p><a href="../installation/#agent-skill">Setup</a> installs the <code>kitsune-browser</code> agent skill
+(<a href="https://github.com/junyeong-nero/kitsune/blob/main/src/kitsune/skill/SKILL.md">source</a>), a compact
+workflow guide clients load when browser tasks start.</p>
+<h3 id="site-helpers">Site helpers<a class="headerlink" href="#site-helpers" title="Permanent link">&para;</a></h3>
+<p>Site helpers let scripts reuse Python functions saved for specific websites.</p>
+<div class="admonition warning">
+<p class="admonition-title">Off by default—explicit approval required</p>
+<p>Set <code>KITSUNE_HELPERS=1</code> in your MCP client environment to enable helpers. Because helpers run as
+local Python whose source is not shown in the invoking script, <strong>every helper file (and its
+optional notes file) must be approved in the toolbar popup</strong> before loading—and re-approved
+whenever either file changes by even one byte. Always read the files on disk before approving.</p>
+</div>
+<h4 id="layout-and-usage">Layout and usage<a class="headerlink" href="#layout-and-usage" title="Permanent link">&para;</a></h4>
+<p>Save one module per domain under <code>~/.kitsune/helpers/</code> (<code>$KITSUNE_HOME/helpers/</code>—create the directory
+yourself):</p>
+<div class="highlight"><pre><span></span><code>~/.kitsune/helpers/example.com.py   # accessed as helpers.example_com
+~/.kitsune/helpers/example.com.md   # optional notes
+</code></pre></div>
+<p>Write ordinary functions that accept <code>tab</code> or <code>browser</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># ~/.kitsune/helpers/example.com.py</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">search</span><span class="p">(</span><span class="n">tab</span><span class="p">,</span> <span class="n">query</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Search the shop and return result titles."""</span>
+    <span class="n">tab</span><span class="o">.</span><span class="n">fill</span><span class="p">(</span><span class="s2">"input[name=q]"</span><span class="p">,</span> <span class="n">query</span><span class="p">)</span>
+    <span class="n">tab</span><span class="o">.</span><span class="n">press</span><span class="p">(</span><span class="s2">"Enter"</span><span class="p">)</span>
+    <span class="n">tab</span><span class="o">.</span><span class="n">wait_for</span><span class="p">(</span><span class="n">target</span><span class="o">=</span><span class="s2">".results"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">[</span><span class="n">r</span><span class="p">[</span><span class="s2">"text"</span><span class="p">]</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">tab</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">".results h2"</span><span class="p">,</span> <span class="n">fields</span><span class="o">=</span><span class="p">[</span><span class="s2">"text"</span><span class="p">])]</span>
+</code></pre></div>
+<p>Call them from any <code>browser_run_python</code> script (dots and hyphens become underscores):</p>
+<div class="highlight"><pre><span></span><code><span class="n">result</span> <span class="o">=</span> <span class="n">helpers</span><span class="o">.</span><span class="n">example_com</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="n">tab</span><span class="p">,</span> <span class="s2">"green tea"</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li><strong>Live reload &amp; discovery:</strong> <code>helpers.&lt;name&gt;</code> loads from disk on first access per script. Use <code>help(helpers.example_com)</code> to inspect functions and <code>print(helpers)</code> to list available helpers.</li>
+<li><strong>Domain matching:</strong> Matches the tab's hostname (ignoring leading <code>www.</code>) or its nearest parent domain (<code>docs.example.com</code> → <code>example.com.py</code>) on <code>http</code>/<code>https</code> tabs.</li>
+<li><strong>Session hint:</strong> The first script result in a session touching a tab with an approved helper adds a one-line <code>helpers</code> summary naming its functions, notes file, and modification date:
+  <code>"helpers": "example.com (search; notes example.com.md; modified 2026-12-01) -&gt; help(helpers.example_com)"</code>.
+  <em>(The tool schema does not advertise helpers—ask your agent to save a helper once it figures out a site.)</em></li>
+</ul>
+<details class="note">
+<summary>Approval mechanics and error details</summary>
+<ul>
+<li><strong>Approval card:</strong> Triggered in the toolbar popup when a script requests a helper or works on its domain. Shows domain, path, size, last-modified time, whether notes exist, and <strong>Approve</strong> / <strong>Decline</strong> (read the file at the listed path before approving).</li>
+<li><strong>Storage &amp; limits:</strong> Decisions are stored in extension storage (not <code>~/.kitsune/</code>). Files over 1,000,000 bytes are rejected (<code>too_large</code>). Deleting a file prevents loading; click <strong>Decline</strong> in the popup to dismiss its card. All loads (<code>loadHelper</code>) and decisions (<code>helperApproval</code>) are recorded with file SHA-256 in the <a href="../api-reference/#audit-log">audit log</a>.</li>
+<li><strong>Errors:</strong> Unapproved helpers raise <code>HelperNotApproved</code> (subclass of <code>AttributeError</code> and <code>KitsuneError</code>) with <code>error.state["decision"]</code> in <code>pending</code>, <code>declined</code>, <code>too_large</code>, or <code>unchecked</code>. Missing helpers raise <code>AttributeError</code>; broken imports raise <code>ImportError</code>.</li>
+<li><strong>Not a sandbox:</strong> Approval stops a well-behaved agent from blindly running unreviewed code via Kitsune's hint, but local Python scripts can still <code>exec</code> files directly. Treat helpers as starting points—sites change.</li>
+</ul>
+</details>
+<h2 id="tabs">Tabs<a class="headerlink" href="#tabs" title="Permanent link">&para;</a></h2>
+<h3 id="browser-tab-methods"><code>Browser</code> tab methods<a class="headerlink" href="#browser-tab-methods" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tabs()</code></td>
+<td><code>list[dict]</code> with <code>id</code>, <code>url</code>, <code>title</code>, <code>active</code>, <code>windowId</code>, <code>index</code>, <code>owned</code></td>
+</tr>
+<tr>
+<td><code>new_tab(url="about:blank", wait=True, timeout=15000)</code></td>
+<td><code>Tab</code> for a new background tab (raises <code>TimedOut</code> with <code>error.result["tabId"]</code> if DOM isn't parsed in time)</td>
+</tr>
+<tr>
+<td><code>tab(tab_id)</code></td>
+<td><code>Tab</code> for an existing tab</td>
+</tr>
+<tr>
+<td><code>active_tab()</code></td>
+<td>The tab currently in view (<code>ambiguous_target</code> if multiple windows are open)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="tab-lifecycle-methods"><code>Tab</code> lifecycle methods<a class="headerlink" href="#tab-lifecycle-methods" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>close(force=False)</code></td>
+<td>Close an agent-owned tab (<code>force=True</code> bypasses <code>beforeunload</code>)</td>
+</tr>
+<tr>
+<td><code>show()</code></td>
+<td>Switch browser view to this tab</td>
+</tr>
+<tr>
+<td><code>wake()</code></td>
+<td>Reload a discarded tab</td>
+</tr>
+<tr>
+<td><code>duplicate()</code></td>
+<td>Open a background copy</td>
+</tr>
+<tr>
+<td><code>pin()</code>, <code>mute()</code>, <code>zoom()</code>, <code>set_zoom(factor)</code></td>
+<td>Manage tab state</td>
+</tr>
+<tr>
+<td><code>move(window_id=None, index=-1)</code>, <code>detach()</code>, <code>resize_window(width, height)</code></td>
+<td>Move or resize window/tab</td>
+</tr>
+<tr>
+<td><code>tag(name)</code></td>
+<td>Tag the tab (<code>browser.tags.tab(name)</code>, <code>.list()</code>, <code>.remove(name)</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Also available: <code>browser.windows</code> (<code>list()</code>, <code>create(url=None, incognito=False)</code>, <code>close(id)</code>,
+<code>focus(id)</code>) and <code>browser.pool</code> (<code>create(size, url)</code>, <code>acquire()</code>, <code>release(tab)</code>).</p>
+<h2 id="reading">Reading<a class="headerlink" href="#reading" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th><code>Tab</code> method</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>text()</code></td>
+<td>Visible page text (up to 500,000 chars)</td>
+</tr>
+<tr>
+<td><code>snapshot(target=None, *, max_depth=None, text=False)</code></td>
+<td>Accessibility-style tree with refs (<a href="../api-reference/#browser_snapshottab_idnone-selectornone-refnone-max_depthnone-textfalse">Snapshots</a>)</td>
+</tr>
+<tr>
+<td><code>markdown(target=None)</code></td>
+<td>Page or subtree as Markdown (input/textarea targets return their exact value, a code editor its exact lines)</td>
+</tr>
+<tr>
+<td><code>editor(target)</code></td>
+<td>A <a href="#code-editors">code editor</a>'s lines as they are, with their numbers in the file and what the editor has not mounted</td>
+</tr>
+<tr>
+<td><code>html(target)</code></td>
+<td>Element's <code>outerHTML</code> (pass <code>"html"</code> for the full page)</td>
+</tr>
+<tr>
+<td><code>query(selector, fields=None, *, limit=None)</code></td>
+<td>Extracted fields from matching elements (default 50 rows, max 500)</td>
+</tr>
+<tr>
+<td><code>find(query)</code></td>
+<td>Elements matching a plain-English description (e.g., <code>"login button"</code>), best first</td>
+</tr>
+<tr>
+<td><code>forms()</code></td>
+<td>Form fields with labels and values</td>
+</tr>
+<tr>
+<td><code>links(internal_only=False)</code></td>
+<td>Page links</td>
+</tr>
+<tr>
+<td><code>info()</code></td>
+<td>URL, title, <code>readyState</code>, dimensions, scroll position, recent dialogs. The tab's id is <code>tab.id</code>, not a key here</td>
+</tr>
+<tr>
+<td><code>screenshot(path=None, target=None, full_page=False, format="png", preview=False)</code></td>
+<td>Image bytes (optionally saved to <code>path</code>; <code>preview=True</code> downscales for models)</td>
+</tr>
+<tr>
+<td><code>evaluate(function, target=None)</code></td>
+<td>JSON result of a JS function <em>(developer build only; use <code>window.wrappedJSObject</code> for page globals)</em></td>
+</tr>
+<tr>
+<td><code>dom(target=None, max_depth=None)</code></td>
+<td>Interactive elements as nested dicts</td>
+</tr>
+<tr>
+<td><code>images()</code>, <code>iframes()</code>, <code>meta()</code>, <code>structured_data()</code>, <code>readability()</code></td>
+<td>Media, frames, metadata, JSON-LD/Open Graph, main article</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Reading details and caps:</strong></p>
+<ul>
+<li><strong>Redaction &amp; truncation warnings:</strong> Sensitive values are automatically redacted (<a href="../api-reference/#sensitive-field-redaction">Sensitive-field redaction</a>). Reads clipped by bridge limits emit a <code>UserWarning</code>—pass a narrower <code>target</code> (or use <code>snapshot(target, text=True)</code> / <code>query()</code> instead of <code>text()</code>).</li>
+<li><strong>Higher script caps:</strong> Because script reads aren't sent directly to the model, <code>text()</code> allows up to 500,000 characters (vs. 20,000 for the direct tool), and <code>query(..., fields=["value"])</code> / <code>forms()</code> return full values up to 100,000 characters so scripts can read-modify-write fields cleanly. Values still clipped end in <code>…</code>, set <code>valueClipped: True</code>, and warn.</li>
+<li><strong><code>snapshot()</code> live regions:</strong> Even with <code>text=False</code>, <code>&lt;output&gt;</code> and <code>role="status"</code> / <code>"alert"</code> / <code>"log"</code> elements include their text (<code>status "…"</code>).</li>
+<li><strong><code>query()</code> fields &amp; warnings:</strong> Built-in fields are <code>text</code> (400 chars), <code>html</code> (inner markup), <code>href</code> and <code>src</code> (always resolved to absolute URLs), <code>value</code>, <code>alt</code>, <code>id</code>, <code>name</code>, <code>bounds</code> (a list, <code>[x, y, width, height]</code>; <code>tab.bounds(target)</code> returns a dict), and <code>attrs</code>. A row has no <code>ref</code>: <code>tab.snapshot(target)</code> and <code>tab.find(text)</code> list refs. Any other field name is read as an HTML attribute; unknown fields with no matches emit a warning suggesting the right built-in field (e.g., <code>innerHTML</code> → <code>html</code>, <code>innerText</code>/<code>textContent</code> → <code>text</code>, <code>className</code> → <code>class</code>). <code>query()</code> also warns when results exceed the default 50 or hard 500 cap (not when an explicit <code>limit</code> truncates), or when a selector mistakes an ARIA role or snapshot annotation for a tag/attribute.</li>
+</ul>
+<h3 id="selector-contract-by-method">Selector contract by method<a class="headerlink" href="#selector-contract-by-method" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>CSS</th>
+<th>Ref (<code>e12</code>)</th>
+<th><a href="../api-reference/#target-selectors">Playwright-style</a></th>
+<th>Matching rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Actions (<code>click</code>, <code>fill</code>, …)</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Strict: refuses ambiguous matches</td>
+</tr>
+<tr>
+<td><code>snapshot(target)</code></td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>First match</td>
+</tr>
+<tr>
+<td><code>query(selector)</code></td>
+<td>Yes</td>
+<td>No</td>
+<td>No</td>
+<td>Current document only; for an action's <code>css &gt;&gt; nth=2</code>, index the rows: <code>tab.query(css, limit=500)[2]</code> (a query lists 50 rows unless told, and at most 500)</td>
+</tr>
+<tr>
+<td><code>wait_for(target=)</code></td>
+<td>Yes</td>
+<td>Yes</td>
+<td>Yes</td>
+<td>CSS/refs: first visible match; Playwright-style: strict unless <code>first=True</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>tab.find(query)</code> does not take <code>text</code>/<code>regex</code> arguments like <code>browser_find</code>. Filter a scoped read
+in Python instead:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="n">lines</span> <span class="o">=</span> <span class="n">tab</span><span class="o">.</span><span class="n">snapshot</span><span class="p">(</span><span class="s2">"main"</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span>
+<span class="n">result</span> <span class="o">=</span> <span class="p">[</span><span class="n">line</span> <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">lines</span> <span class="k">if</span> <span class="n">re</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="sa">r</span><span class="s2">"원|USD"</span><span class="p">,</span> <span class="n">line</span><span class="p">)][:</span><span class="mi">10</span><span class="p">]</span>
+</code></pre></div>
+<h3 id="code-editors">Code editors<a class="headerlink" href="#code-editors" title="Permanent link">&para;</a></h3>
+<p>A code editor such as CodeMirror keeps each line of a file in its own element, so its text has a
+shape that the other reads lose: <code>tab.query(".cm-line", ["text"])</code> trims each line's indentation,
+and the page's Markdown collapses its spaces. <code>tab.editor(target)</code> reads an editor with
+preformatted text as its lines, each as it is. The target is the editable element (CodeMirror's
+<code>.cm-content</code>), a part of it, or an element that holds it (<code>.cm-editor</code>):</p>
+<div class="highlight"><pre><span></span><code><span class="n">part</span> <span class="o">=</span> <span class="n">tab</span><span class="o">.</span><span class="n">editor</span><span class="p">(</span><span class="s2">".cm-content"</span><span class="p">)</span>
+<span class="c1"># {"lines": ["import os", "def area(w, h):", "    return w * h"], "numbers": [1, 41, 42],</span>
+<span class="c1">#  "partial": True, "above": 0, "below": 77, "estimated": False}</span>
+</code></pre></div>
+<p><code>tab.markdown(target)</code> reads an editor as it reads any element, as Markdown: a rich-text editor's
+headings, links and lists are what that is for. A <code>query</code> whose rows are an editor's lines warns
+when the <code>text</code> field trimmed their indentation or the editor holds only part of its file.</p>
+<p><strong>The page may hold only part of the file.</strong> An editor of a long file mounts the lines in view and
+leaves empty space for the rest; CodeMirror also keeps the line with the cursor, so a read is
+often line 1 and then the lines in view. <code>partial</code> is then <code>True</code>, and <code>numbers[i]</code> is the number
+of <code>lines[i]</code> in the file, from 1, with a jump where lines are left out. <code>above</code> and <code>below</code>
+count the lines before the first and after the last. The numbers come from the height of the
+space the editor leaves.</p>
+<p><strong><code>estimated</code> says when not to trust the numbers:</strong></p>
+<ul>
+<li>the editor wraps long lines, so the height of that space is not a count of lines;</li>
+<li>the editor shows something in place of text: a folded block, or the middle of a very long line.
+  Such a stand-in is not read as text and the result counts them in <code>replaced</code>. Unfold before
+  reading;</li>
+<li>the editor is not displayed, and nothing can be measured (<code>numbers</code> is <code>None</code>).</li>
+</ul>
+<p><strong>Before replacing an editor's text, read all of it:</strong> scroll the editor's scroll container and
+read again, placing each line at its number, until a read has <code>below == 0</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="n">editor</span><span class="p">,</span> <span class="n">scroller</span> <span class="o">=</span> <span class="s2">".cm-content"</span><span class="p">,</span> <span class="s2">".cm-scroller"</span>
+<span class="n">step</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">tab</span><span class="o">.</span><span class="n">bounds</span><span class="p">(</span><span class="n">scroller</span><span class="p">)[</span><span class="s2">"height"</span><span class="p">])</span>
+<span class="n">tab</span><span class="o">.</span><span class="n">scroll</span><span class="p">(</span><span class="s2">"top"</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">scroller</span><span class="p">)</span>
+<span class="n">found</span> <span class="o">=</span> <span class="p">{}</span>                                   <span class="c1"># line number -&gt; line</span>
+<span class="n">result</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"complete"</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span> <span class="s2">"lines"</span><span class="p">:</span> <span class="n">found</span><span class="p">}</span>  <span class="c1"># set first: a limit keeps result</span>
+<span class="n">part</span> <span class="o">=</span> <span class="n">tab</span><span class="o">.</span><span class="n">editor</span><span class="p">(</span><span class="n">editor</span><span class="p">)</span>
+<span class="k">while</span> <span class="ow">not</span> <span class="n">part</span><span class="p">[</span><span class="s2">"estimated"</span><span class="p">]:</span>
+    <span class="n">found</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">part</span><span class="p">[</span><span class="s2">"numbers"</span><span class="p">],</span> <span class="n">part</span><span class="p">[</span><span class="s2">"lines"</span><span class="p">]))</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">part</span><span class="p">[</span><span class="s2">"below"</span><span class="p">]:</span>
+        <span class="k">break</span>
+    <span class="n">last</span> <span class="o">=</span> <span class="n">part</span><span class="p">[</span><span class="s2">"numbers"</span><span class="p">][</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">tab</span><span class="o">.</span><span class="n">scroll</span><span class="p">(</span><span class="s2">"down"</span><span class="p">,</span> <span class="n">step</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">scroller</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">6</span><span class="p">):</span>                       <span class="c1"># a scroll does not wait: until other lines are mounted</span>
+        <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="mf">0.5</span><span class="p">)</span>
+        <span class="n">part</span> <span class="o">=</span> <span class="n">tab</span><span class="o">.</span><span class="n">editor</span><span class="p">(</span><span class="n">editor</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">part</span><span class="p">[</span><span class="s2">"estimated"</span><span class="p">]</span> <span class="ow">or</span> <span class="n">part</span><span class="p">[</span><span class="s2">"numbers"</span><span class="p">][</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="n">last</span><span class="p">:</span>
+            <span class="k">break</span>
+<span class="n">result</span><span class="p">[</span><span class="s2">"complete"</span><span class="p">]</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">part</span><span class="p">[</span><span class="s2">"estimated"</span><span class="p">]</span> <span class="ow">and</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">found</span><span class="p">)</span> <span class="o">==</span> <span class="nb">list</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">found</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
+</code></pre></div>
+<p>The file is then <code>"\n".join(found[n] for n in sorted(found))</code>. <code>complete</code> stays <code>False</code> when the
+reads left a hole, a read was estimated, or a limit ended the script. Then do not replace the
+text from what was read: go on in another script, or read the file another way the app offers,
+such as a raw view or a download link. Each window costs three or four of a script's 100 calls
+and about a second, so a file of a few hundred lines takes most of a script's calls and a
+<code>timeout</code> above the default 30 s, and <code>result</code> holds 16,000 bytes
+(<a href="#execution-limits">Execution limits</a>). To go on in another script, leave out the scroll to the
+top and add to the lines the script before returned. An editor with sensitive text
+is not read this way, and an editor that draws its lines outside an editable element (Monaco) is
+not recognized: <code>tab.editor</code> raises <code>ValueError</code> for both.</p>
+<h2 id="inspecting">Inspecting<a class="headerlink" href="#inspecting" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th><code>Tab</code> method</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bounds(target)</code></td>
+<td>Element bounding box, viewport/page sizes, <code>inView</code></td>
+</tr>
+<tr>
+<td><code>computed_style(target, properties=None)</code></td>
+<td>Computed CSS properties</td>
+</tr>
+<tr>
+<td><code>explain_selector(selector)</code></td>
+<td>Match count, sample matches, and suggestions</td>
+</tr>
+<tr>
+<td><code>full_page_metrics()</code></td>
+<td>Document size, viewport, scroll, device pixel ratio</td>
+</tr>
+<tr>
+<td><code>highlight(target)</code>, <code>clear_highlight()</code></td>
+<td>Visually outline an element</td>
+</tr>
+<tr>
+<td><code>watch_console(enabled=True)</code>, <code>console_logs(since=None, level=None)</code></td>
+<td>Console output</td>
+</tr>
+<tr>
+<td><code>network.start()</code>, <code>.requests(since=0)</code>, <code>.stop()</code>, <code>.clear()</code>, <code>.resources()</code></td>
+<td>Resource-timing network entries (no headers or bodies)</td>
+</tr>
+</tbody>
+</table>
+<p>Request interception: <code>browser.intercept</code> (<code>add(patterns, effect="block")</code>, <code>rules()</code>, <code>log()</code>,
+<code>clear()</code>).</p>
+<h2 id="acting">Acting<a class="headerlink" href="#acting" title="Permanent link">&para;</a></h2>
+<p>Targets accept a ref, CSS selector, or <a href="../api-reference/#target-selectors">Playwright-style selector</a>.
+Write actions require a unique match (<code>ambiguous_target</code> otherwise; pass <code>first=True</code> to pick the
+first). <code>click</code> and <code>hover</code> treat duplicate links pointing to the same URL—or a single stronger
+<code>text=</code> match—as unambiguous and report <code>matches</code> (<a href="../api-reference/#strict-selectors">Strict selectors</a>).</p>
+<table>
+<thead>
+<tr>
+<th><code>Tab</code> method</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>navigate(url)</code>, <code>back()</code>, <code>forward()</code>, <code>reload(bypass_cache=False)</code></td>
+<td>Navigate (<code>url</code> may be relative, e.g. <code>"/deals/48"</code>; invalid URLs fail with <code>invalid_url</code>)</td>
+</tr>
+<tr>
+<td><code>click(target, button=None, modifiers=None, hold_ms=0)</code>, <code>double_click(target)</code></td>
+<td>Synthetic click (<code>hold_ms</code> for press-and-hold)</td>
+</tr>
+<tr>
+<td><code>hover(target, duration_ms=0, steps=None)</code></td>
+<td>Synthetic hover (<code>duration_ms</code>/<code>steps</code> for hover-intent menus)</td>
+</tr>
+<tr>
+<td><code>fill(target, value)</code></td>
+<td>Replace a field's value</td>
+</tr>
+<tr>
+<td><code>type(target, text, clear=False)</code></td>
+<td>Append to input/textarea, or insert at caret in contenteditable</td>
+</tr>
+<tr>
+<td><code>fill_form(fields)</code></td>
+<td>Fill multiple fields keyed by ref, selector, name, label, or placeholder</td>
+</tr>
+<tr>
+<td><code>press(key, target=None, modifiers=None, text=None)</code></td>
+<td>Key press (e.g., <code>"Enter"</code> with <code>{"ctrl": True}</code>)</td>
+</tr>
+<tr>
+<td><code>select_option(target, value, by_text=False)</code></td>
+<td>Select an <code>&lt;option&gt;</code></td>
+</tr>
+<tr>
+<td><code>check(target, checked=True)</code>, <code>uncheck(target)</code></td>
+<td>Toggle checkbox/radio, including ARIA <code>checkbox</code>/<code>switch</code>/<code>radio</code> (<a href="../api-reference/#post-apicheck">details</a>)</td>
+</tr>
+<tr>
+<td><code>scroll(direction="down", amount=500, target=None)</code></td>
+<td>Scroll page or element</td>
+</tr>
+<tr>
+<td><code>submit_form(target=None)</code></td>
+<td>Submit a form</td>
+</tr>
+<tr>
+<td><code>handle_dialogs(accept=True, prompt_text=None)</code></td>
+<td>Set policy for upcoming alert/confirm/prompt dialogs</td>
+</tr>
+<tr>
+<td><code>focus(target)</code>, <code>blur(target=None)</code></td>
+<td>Move or clear focus</td>
+</tr>
+<tr>
+<td><code>drag(source, destination, from_offset=None, to_offset=None)</code></td>
+<td>HTML5 drag (or pointer events); <code>(dx, dy)</code> offsets support canvas drags (<a href="../api-reference/#post-apidrag">details</a>)</td>
+</tr>
+<tr>
+<td><code>insert(target, text, html=False, clear=False)</code></td>
+<td>Insert text/HTML at an editor caret</td>
+</tr>
+<tr>
+<td><code>upload_files(paths, target=None)</code>, <code>drop(target, paths=None, data=None)</code></td>
+<td>Upload files to an input, or simulate drag-and-drop</td>
+</tr>
+<tr>
+<td><code>trusted_click(target=None, …, restore_pointer=True, button="left", click_count=1, modifiers=None, hold_ms=0)</code></td>
+<td>Real OS-level click; moves your mouse cursor (<a href="../api-reference/#browser_trusted_clickselector-x0-y0-coordinate_spaceviewport-focusfalse-tab_idnone-firstfalse-restore_pointertrue-buttonleft-click_count1-modifiersnone-hold_ms0">details</a>)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Action behavior notes:</strong></p>
+<ul>
+<li><strong>Dispatched ≠ succeeded:</strong> <code>ok: True</code> only means the event was dispatched. Pass <code>expect={"text": "Saved"}</code> to verify the outcome (<code>outcome_not_observed</code> on mismatch; <a href="../api-reference/#action-outcomes">Action outcomes</a>), and <code>wait=True</code> to wait until the target is actionable (<a href="../api-reference/#actionability-wait">Actionability wait</a>).</li>
+<li><strong>Rich return values:</strong> Actions include <code>opened_tabs</code>, <code>opened_popup</code> on clicks/hovers (<a href="../api-reference/#opened-popups">Opened popups</a>), and a delta <code>snapshot</code> with refs (<a href="../api-reference/#post-action-snapshots">Post-action snapshots</a>)—avoid extra full <code>snapshot()</code> calls when the delta is enough. <code>scroll</code>, <code>fill_form</code>, <code>back</code>, <code>close</code> and <code>handle_dialogs</code> return no <code>snapshot</code>: a scroll does not wait for the page, so read what it brought into view with <code>wait_for</code> or a snapshot.</li>
+<li><strong>Rendering warnings:</strong> If a <code>navigate</code>, <code>new_tab</code>, or click leaves the page still rendering (empty body, <code>Loading...</code>, or <code>aria-busy</code>), the result notes <code>rendering</code> and emits a one-time warning suggesting <code>wait_for(content=True)</code> on the next read (suppressed if you call <code>wait_for</code> first or the page finishes rendering before the read).</li>
+</ul>
+<h3 id="editing-and-focus">Editing and focus<a class="headerlink" href="#editing-and-focus" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>fill</code> replaces the entire value; <code>type</code> appends (or inserts at the caret in contenteditable). For caret-sensitive edits in native inputs, use <code>press</code> with a character.</li>
+<li><code>press(target=...)</code> dispatches to that element without focusing it; omit <code>target</code> to send to the currently focused element. Inspect <code>effect</code> and <code>prevented</code>—and read the page—rather than relying on <code>ok</code> alone.</li>
+</ul>
+<h3 id="settling-read-the-result-wait-for-a-condition-sleep-last">Settling: read the result, wait for a condition, sleep last<a class="headerlink" href="#settling-read-the-result-wait-for-a-condition-sleep-last" title="Permanent link">&para;</a></h3>
+<p>An action does not return at dispatch. <code>click</code>, <code>double_click</code>, <code>hover</code>, <code>drag</code>, <code>press</code>, <code>type</code>,
+<code>fill</code>, <code>select_option</code> and <code>check</code> wait for the page to settle, then return what changed in
+<code>r["snapshot"]</code>:</p>
+<ul>
+<li>at least 400 ms after the action in a visible tab and 1.1 s in a hidden one, where Firefox slows
+  page timers (in a visible tab a plain field write has no minimum, nor has a key the page handled
+  once it has changed the page);</li>
+<li>then until the page has made no DOM change for 150 ms and the requests the action started are done;</li>
+<li>for at most 1.5 s, or 4 s while such requests are pending.</li>
+</ul>
+<p>An action that loads another page, such as a click on a link, also waits for that page, for up to
+10 s, and returns its full snapshot with <code>navigated</code>. <code>navigate</code> and a navigating <code>submit_form</code> wait
+for the new document and return its snapshot; a <code>submit_form</code> the page handles itself settles like
+a click. <code>scroll</code> and <code>fill_form</code> return at once, without a snapshot
+(<a href="../api-reference/#post-action-snapshots">Post-action snapshots</a>).</p>
+<p>So the page's first reaction needs no <code>time.sleep</code>: it is in the result. Settling does not mean
+that the app has finished, though. Check the result, then wait for a condition for what comes later:</p>
+<div class="highlight"><pre><span></span><code><span class="n">r</span> <span class="o">=</span> <span class="n">tab</span><span class="o">.</span><span class="n">click</span><span class="p">(</span><span class="s2">"text=Place order"</span><span class="p">)</span>
+<span class="k">if</span> <span class="s2">"Order placed"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">r</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"snapshot"</span><span class="p">,</span> <span class="s2">""</span><span class="p">):</span>       <span class="c1"># the first reaction is here already</span>
+    <span class="n">tab</span><span class="o">.</span><span class="n">wait_for</span><span class="p">(</span><span class="n">text</span><span class="o">=</span><span class="s2">"Order placed"</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="mi">10000</span><span class="p">)</span>   <span class="c1"># a later one: returns when it is there</span>
+</code></pre></div>
+<p><code>r.get</code>, since a result has no <code>snapshot</code> when the page could not be read (<code>snapshot_error</code>) or
+the bridge runs with <code>KITSUNE_POST_ACTION_SNAPSHOT=0</code>, which also turns the settle wait off.</p>
+<ul>
+<li><strong>Delayed rendering:</strong> A confirmation after a slow request, a debounced search, a job the server
+  finishes seconds later or a page that polls can change the page after the settle wait has ended.
+  Wait for what you expect: <code>wait_for(text=...)</code>, <code>text_gone="Loading"</code>, <code>target=</code>, <code>url=</code> for a
+  redirect, or <code>content=True</code> for a page that is still rendering. A wait returns as soon as its
+  condition holds, so a generous <code>timeout</code> costs nothing on a quick page, and its <code>TimedOut</code> is
+  catchable. <code>text</code> and <code>text_gone</code> match a substring of the whole page's text: <code>text_gone="Item 1"</code>
+  does not hold while <code>Item 11</code> is shown.</li>
+<li>
+<p><strong>Virtualized lists:</strong> A long list or grid keeps only the rows near the view in the page, so
+  <code>tab.text()</code> and <code>tab.query()</code> read those and no others. Scroll its container and read again
+  until the rows differ, since a scroll does not wait and no wait condition says that the rows
+  changed (a list may keep the row that left the view, and a row's text may be part of another's):</p>
+<div class="highlight"><pre><span></span><code><span class="n">result</span> <span class="o">=</span> <span class="n">seen</span> <span class="o">=</span> <span class="p">[]</span>                     <span class="c1"># set first: a limit keeps result</span>
+<span class="n">rows</span> <span class="o">=</span> <span class="kc">None</span>
+<span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">6</span><span class="p">):</span>                 <span class="c1"># up to 3 s for the list to show the rows it scrolled to</span>
+        <span class="n">now</span> <span class="o">=</span> <span class="p">[</span><span class="n">row</span><span class="p">[</span><span class="s2">"text"</span><span class="p">]</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">tab</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">"#list li"</span><span class="p">,</span> <span class="p">[</span><span class="s2">"text"</span><span class="p">])]</span>
+        <span class="k">if</span> <span class="n">now</span> <span class="o">!=</span> <span class="n">rows</span><span class="p">:</span>
+            <span class="k">break</span>
+        <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="mf">0.5</span><span class="p">)</span>
+    <span class="n">rows</span> <span class="o">=</span> <span class="n">now</span>
+    <span class="n">seen</span> <span class="o">+=</span> <span class="p">[</span><span class="n">row</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">rows</span> <span class="k">if</span> <span class="n">row</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">seen</span><span class="p">]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">tab</span><span class="o">.</span><span class="n">scroll</span><span class="p">(</span><span class="s2">"down"</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="s2">"#list"</span><span class="p">)[</span><span class="s2">"scrolled_by"</span><span class="p">]:</span>
+        <span class="k">break</span>                          <span class="c1"># the container did not move: the end of the list</span>
+</code></pre></div>
+<p>Scroll by about the container's height. A step costs three or four of a script's 100 calls, so
+a list of more than some twenty-five steps ends at that limit with the rows so far in <code>result</code>
+(<a href="#execution-limits">Execution limits</a>); the list stays where it is, and the next script goes on
+from there. Rows with the same text are kept once.</p>
+</li>
+<li>
+<p><strong>When a sleep is right:</strong> When nothing on the page says that the work is done (an animation that
+  has to finish, a debounce with no visible state, a site's rate limit), <code>time.sleep</code> is the tool.
+  Keep it short and say why in a comment. A sleep after every action spends the script's deadline
+  on waiting the actions have already done.</p>
+</li>
+</ul>
+<h2 id="waiting">Waiting<a class="headerlink" href="#waiting" title="Permanent link">&para;</a></h2>
+<p><code>tab.wait_for(...)</code> waits up to <code>timeout</code> ms (default <code>10000</code>) for one condition, raising <code>TimedOut</code>
+(<code>code="timeout"</code>, <code>retryable=True</code>) if it expires:</p>
+<table>
+<thead>
+<tr>
+<th>Condition</th>
+<th>Resolves when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>target=</code></td>
+<td>First visible match (CSS/ref) or unambiguous match (Playwright-style, unless <code>first=True</code>). Tip: <code>tab.click(target, wait=True)</code> waits and clicks in one call.</td>
+</tr>
+<tr>
+<td><code>text=</code>, <code>text_gone=</code></td>
+<td>Visible text contains (or no longer contains) the literal string</td>
+</tr>
+<tr>
+<td><code>url=</code>, <code>title=</code></td>
+<td>URL or title matches a JS regular expression</td>
+</tr>
+<tr>
+<td><code>js=</code></td>
+<td>JS expression returns a non-empty value <em>(developer build only)</em></td>
+</tr>
+<tr>
+<td><code>network_idle=True</code></td>
+<td>No new network resource for 500 ms</td>
+</tr>
+<tr>
+<td><code>content=True</code></td>
+<td>Page has real content (not empty, no standalone loading placeholder, no <code>aria-busy</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>A wait needs one of these conditions: <code>tab.wait_for(timeout=10000)</code> alone raises <code>ValueError</code>. To
+pause without a condition, use <code>time.sleep(seconds)</code>.</p>
+<h2 id="batches-parallel-tabs-and-workflows">Batches, parallel tabs, and workflows<a class="headerlink" href="#batches-parallel-tabs-and-workflows" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>browser.batch(commands, tab=None)</code></td>
+<td>Run <a href="../api-reference/#post-apibatch">batch commands</a> in one request</td>
+</tr>
+<tr>
+<td><code>browser.parallel(sequences)</code></td>
+<td>Run one command sequence per tab concurrently</td>
+</tr>
+<tr>
+<td><code>browser.workflow(name, variables)</code></td>
+<td>Run a named workflow (<code>browser.workflows()</code> lists available ones)</td>
+</tr>
+<tr>
+<td><code>browser.retry(command, max_attempts=3)</code></td>
+<td>Retry retryable failures automatically</td>
+</tr>
+<tr>
+<td><code>browser.keep_alive(tabs)</code> / <code>stop_keep_alive()</code></td>
+<td>Prevent background tabs from unloading</td>
+</tr>
+<tr>
+<td><code>browser.broadcast(tabs, command)</code></td>
+<td>Run one command across multiple tabs</td>
+</tr>
+<tr>
+<td><code>browser.sync_barrier(tabs, predicate)</code></td>
+<td>Wait for a JS predicate across all given tabs</td>
+</tr>
+</tbody>
+</table>
+<p>Container calls return <code>results</code> and <code>progress</code> instead of raising on step failures. An incomplete
+call returns <code>call</code> and <code>resume_token</code> for <code>browser.resume(...)</code>
+(<a href="../checkpoint-resume/">Checkpoint and resume</a>).</p>
+<div class="admonition tip">
+<p class="admonition-title">Use <code>browser.parallel</code> instead of Python threads inside <code>browser_run_python</code></p>
+<p>Inside <code>browser_run_python</code>, browser API calls are serialized—spawning <code>threading.Thread</code>s across
+four tabs runs no faster than one tab. Use <code>browser.parallel</code> to drive multiple tabs concurrently
+(in local benchmarks, 12 one-second navigations dropped from 13 s with threads to 3.2 s with
+<code>browser.parallel</code>).</p>
+<ul>
+<li>Run <code>help(browser.parallel)</code> for a multi-tab reading example.</li>
+<li>Results are indexed by sequence and step: <code>r["results"][seq][step]</code> (unlike <code>browser.batch</code>'s <code>results[0]</code>).</li>
+<li>Step failures populate <code>error</code> without stopping the sequence; upfront rejections (<code>tab_required</code>, <code>tab_owned</code>) raise immediately.</li>
+<li>Shorthand step names <code>text</code>, <code>info</code>, <code>back</code>, and <code>forward</code> map to <code>pageText</code>, <code>pageInfo</code>, <code>goBack</code>, and <code>goForward</code>.</li>
+</ul>
+</div>
+<h2 id="browser-data">Browser data<a class="headerlink" href="#browser-data" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Accesses</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tab.local_storage</code>, <code>tab.session_storage</code> (<code>.get</code>, <code>.set</code>, <code>.remove</code>, <code>.clear</code>, <code>.items</code>)</td>
+<td>Page storage</td>
+</tr>
+<tr>
+<td><code>browser.cookies</code> (<code>.get</code>, <code>.set</code>, <code>.remove</code>, <code>.clear</code>)</td>
+<td>Browser cookies</td>
+</tr>
+<tr>
+<td><code>browser.clipboard.read()</code>, <code>.write(text)</code></td>
+<td>System clipboard</td>
+</tr>
+<tr>
+<td><code>browser.downloads.start(url, filename=None)</code>, <code>.list(query=None)</code>, <code>.cancel(id)</code></td>
+<td>Downloads</td>
+</tr>
+<tr>
+<td><code>browser.sessions.save(name, urls=None)</code>, <code>.load(name)</code>, <code>.list()</code>, <code>.delete(name)</code></td>
+<td>Saved cookies and <code>localStorage</code> on disk</td>
+</tr>
+<tr>
+<td><code>browser.clear_browsing_data(types, since=None)</code></td>
+<td>Clear data kinds (e.g., <code>["cache"]</code>; <code>types</code> is required)</td>
+</tr>
+<tr>
+<td><code>browser.history.search(query="", since=None, limit=20)</code>, <code>.visits(url)</code></td>
+<td>Browsing history, newest first</td>
+</tr>
+<tr>
+<td><code>browser.bookmarks.search(query="", limit=20)</code></td>
+<td>Bookmarks</td>
+</tr>
+</tbody>
+</table>
+<p>History and bookmarks require enabling <strong>Allow history and bookmarks</strong> in Kitsune's options;
+otherwise they raise <code>permission_required</code> (<a href="../api-reference/#history-and-bookmarks">History and bookmarks</a>).</p>
+<h2 id="errors">Errors<a class="headerlink" href="#errors" title="Permanent link">&para;</a></h2>
+<p>Failures raise <code>KitsuneError</code> with <code>code</code>, <code>retryable</code>, <code>hint</code>, <code>state</code>, and the raw <code>result</code>
+(<a href="../api-reference/#action-errors">Action errors</a>). Branch on <code>code</code>. When <code>retryable</code> is <code>False</code>, a
+write may already have taken effect—inspect the page before repeating it.</p>
+<table>
+<thead>
+<tr>
+<th>Exception</th>
+<th>Raised for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ConfirmationRequired</code></td>
+<td>Action held for approval (<code>token</code>, <code>expires_in</code>, <code>message</code>, <code>detail</code>)</td>
+</tr>
+<tr>
+<td><code>ConnectionFailed</code> (<code>ConnectionError</code>)</td>
+<td><a href="../api-reference/#connection-diagnosis">Connection errors</a>, <code>bridge_disconnected</code>, <code>bridge_version_mismatch</code></td>
+</tr>
+<tr>
+<td><code>TimedOut</code> (<code>TimeoutError</code>)</td>
+<td>Timeouts and expired waits</td>
+</tr>
+<tr>
+<td><code>KitsuneError</code></td>
+<td>All other errors (<code>stale_ref</code>, <code>ambiguous_target</code>, <code>outcome_not_observed</code>, …)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="ask-before-act">Ask-before-act<a class="headerlink" href="#ask-before-act" title="Permanent link">&para;</a></h2>
+<p>With <a href="../api-reference/#ask-before-act">ask-before-act</a> enabled, held actions raise
+<code>ConfirmationRequired</code>. Either retry with <code>confirm=error.token</code> within <code>error.expires_in</code> seconds,
+or pass a <code>confirm</code> callback to <code>connect()</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">ask</span><span class="p">(</span><span class="n">held</span><span class="p">):</span>
+    <span class="k">return</span> <span class="nb">input</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">held</span><span class="si">}</span><span class="s2"> -- allow? [y/N] "</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="o">==</span> <span class="s2">"y"</span>
+
+<span class="n">browser</span> <span class="o">=</span> <span class="n">kitsune</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">confirm</span><span class="o">=</span><span class="n">ask</span><span class="p">)</span>
+</code></pre></div>
+<p>Writes to user tabs raise <code>user_tab_read_only</code> instead—confirmation tokens never override tab
+permissions. While Kitsune is <a href="../your-tabs/#pause">paused</a> in the toolbar popup, every browser call
+raises <code>KitsuneError</code> (<code>paused_by_user</code>); <code>browser.status()</code> still answers with <code>paused: True</code>.</p>
+<h2 id="bridge-administration">Bridge administration<a class="headerlink" href="#bridge-administration" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th><code>Browser</code> method</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>status()</code>, <code>version()</code>, <code>health()</code></td>
+<td>Connection state, <a href="../api-reference/#connection-diagnosis">diagnosis</a>, and versions</td>
+</tr>
+<tr>
+<td><code>logs(limit=200)</code>, <code>audit(limit=100, since=None)</code></td>
+<td>Bridge log and <a href="../api-reference/#audit-log">audit log</a></td>
+</tr>
+<tr>
+<td><code>scheduler()</code></td>
+<td>Pending commands and active tab locks</td>
+</tr>
+<tr>
+<td><code>policy.get()</code>, <code>policy.set(allow=None, deny=None, readonly=None, ask=None, ...)</code></td>
+<td>Read or update bridge policy</td>
+</tr>
+<tr>
+<td><code>cache(action="status", seconds=None)</code>, <code>reload_extension()</code></td>
+<td>Manage read cache; reload the extension</td>
+</tr>
+</tbody>
+</table>
+<p>Call any raw <a href="../api-reference/#http-bridge-endpoints">HTTP bridge route</a> via
+<code>browser.request(route, body=None, timeout=15)</code>, e.g.
+<code>browser.request("/api/full-page-metrics", {"tabId": tab.id})</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.top", "search.suggest", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+    
+  </body>
+</html>
