@@ -71,6 +71,7 @@ result = tab.snapshot()
     ```
 
     `preview=True` downscales captures over ~950,000 base64 characters to JPEG (matching `browser_take_screenshot`), avoiding oversized client payloads.
+
 - **Automatic last-action snapshot:** If a script prints nothing and leaves `result` unassigned (`result = None` counts as assigned), Kitsune automatically returns the post-action snapshot of its last successful action (`click`, `double_click`, `drag`, `type`, `fill`, `select_option`, `check`, `press`, `hover`, `navigate`, or a navigating `submit_form`):
   `{"last_action": "/api/click", "snapshot": "…", "snapshot_delta": true}` along with its [post-action metadata](api-reference.md#post-action-snapshots). Nothing is auto-returned after reads, waits, non-navigating submits, pending navigations, or `KITSUNE_POST_ACTION_SNAPSHOT=full`.
 - **Keeping output bounded:** Filter long pages in Python before returning:
@@ -298,6 +299,73 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 
 - `fill` replaces the entire value; `type` appends (or inserts at the caret in contenteditable). For caret-sensitive edits in native inputs, use `press` with a character.
 - `press(target=...)` dispatches to that element without focusing it; omit `target` to send to the currently focused element. Inspect `effect` and `prevented`—and read the page—rather than relying on `ok` alone.
+
+### Settling: read the result, wait for a condition, sleep last
+
+An action does not return at dispatch. `click`, `double_click`, `hover`, `drag`, `press`, `type`,
+`fill`, `select_option` and `check` wait for the page to settle, then return what changed in
+`r["snapshot"]`:
+
+- at least 400 ms after the action in a visible tab and 1.1 s in a hidden one, where Firefox slows
+  page timers (in a visible tab a plain field write has no minimum, nor has a key the page handled
+  once it has changed the page);
+- then until the page has made no DOM change for 150 ms and the requests the action started are done;
+- for at most 1.5 s, or 4 s while such requests are pending.
+
+An action that loads another page, such as a click on a link, also waits for that page, for up to
+10 s, and returns its full snapshot with `navigated`. `navigate` and a navigating `submit_form` wait
+for the new document and return its snapshot; a `submit_form` the page handles itself settles like
+a click. `scroll` and `fill_form` return at once, without a snapshot
+([Post-action snapshots](api-reference.md#post-action-snapshots)).
+
+So the page's first reaction needs no `time.sleep`: it is in the result. Settling does not mean
+that the app has finished, though. Check the result, then wait for a condition for what comes later:
+
+```python
+r = tab.click("text=Place order")
+if "Order placed" not in r.get("snapshot", ""):       # the first reaction is here already
+    tab.wait_for(text="Order placed", timeout=10000)   # a later one: returns when it is there
+```
+
+`r.get`, since a result has no `snapshot` when the page could not be read (`snapshot_error`) or
+the bridge runs with `KITSUNE_POST_ACTION_SNAPSHOT=0`, which also turns the settle wait off.
+
+- **Delayed rendering:** A confirmation after a slow request, a debounced search, a job the server
+  finishes seconds later or a page that polls can change the page after the settle wait has ended.
+  Wait for what you expect: `wait_for(text=...)`, `text_gone="Loading"`, `target=`, `url=` for a
+  redirect, or `content=True` for a page that is still rendering. A wait returns as soon as its
+  condition holds, so a generous `timeout` costs nothing on a quick page, and its `TimedOut` is
+  catchable. `text` and `text_gone` match a substring of the whole page's text: `text_gone="Item 1"`
+  does not hold while `Item 11` is shown.
+- **Virtualized lists:** A long list or grid keeps only the rows near the view in the page, so
+  `tab.text()` and `tab.query()` read those and no others. Scroll its container and read again
+  until the rows differ, since a scroll does not wait and no wait condition says that the rows
+  changed (a list may keep the row that left the view, and a row's text may be part of another's):
+
+    ```python
+    result = seen = []                     # set first: a limit keeps result
+    rows = None
+    while True:
+        for _ in range(6):                 # up to 3 s for the list to show the rows it scrolled to
+            now = [row["text"] for row in tab.query("#list li", ["text"])]
+            if now != rows:
+                break
+            time.sleep(0.5)
+        rows = now
+        seen += [row for row in rows if row not in seen]
+        if not tab.scroll("down", 300, target="#list")["scrolled_by"]:
+            break                          # the container did not move: the end of the list
+    ```
+
+    Scroll by about the container's height. A step costs three or four of a script's 100 calls, so
+    a list of more than some twenty-five steps ends at that limit with the rows so far in `result`
+    ([Execution limits](#execution-limits)); the list stays where it is, and the next script goes on
+    from there. Rows with the same text are kept once.
+
+- **When a sleep is right:** When nothing on the page says that the work is done (an animation that
+  has to finish, a debounce with no visible state, a site's rate limit), `time.sleep` is the tool.
+  Keep it short and say why in a comment. A sleep after every action spends the script's deadline
+  on waiting the actions have already done.
 
 ## Waiting
 

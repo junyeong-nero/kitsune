@@ -405,6 +405,11 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         shown = " ".join(result["output"].split())
         self.assertIn("a failed click, like any failed action, stops the script even if it catches", shown)
         self.assertIn("try: tab.wait_for(target=..., timeout=500), then except KitsuneError:", shown)
+        # #781: and that the click has waited for the page, so what it changed needs no sleep.
+        self.assertIn("The click returns once the page has reacted", shown)
+        self.assertIn("no sleep is needed to read that.", shown)
+        self.assertIn("A click that loads another page also waits for it, up to 10 s", shown)
+        self.assertIn("For what comes later, wait for it: tab.wait_for(text=", shown)
 
     async def test_every_read_route_delivers_its_failure_and_no_other_route_does(self):
         failure = {"error": "The tab is loading", "code": "navigating", "retryable": True}

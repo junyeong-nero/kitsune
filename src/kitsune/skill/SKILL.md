@@ -49,13 +49,13 @@ one match, else `ambiguous_target`; `first=True` takes the first. `fill` replace
 `type` appends. Other actions: `click`, `fill_form`, `select_option`, `check`, `press`, `hover`,
 `scroll`, `navigate`, `back`. Of these, `scroll`, `fill_form` and `back` return no snapshot.
 
-**Verify.** An action returns what it changed, with refs, in `r['snapshot']`. `ok: True` only
-means the action was dispatched. Pass `expect={"text": "Saved"}` to fail with
-`outcome_not_observed` when the effect doesn't appear, or wait for it:
+**Verify.** An action waits for the page's first reaction and returns what changed, with refs, in
+`r['snapshot']`: read that before you sleep. `ok: True` only means the action was dispatched.
 
 ```python
-r = tab.click("e15")
-tab.wait_for(text="Order placed", timeout=10000)   # raises TimedOut
+r = tab.click("e15")     # with expect={"text": "Saved"}: outcome_not_observed when it doesn't show
+if "Order placed" not in r.get("snapshot", ""):        # what comes later: wait for it, don't sleep
+    tab.wait_for(text="Order placed", timeout=10000)   # raises TimedOut
 ```
 
 A ref dies when the page loads another document. Use the refs in `navigate`'s `r['snapshot']`, or

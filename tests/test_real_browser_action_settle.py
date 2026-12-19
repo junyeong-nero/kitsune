@@ -8,9 +8,12 @@ tabs are hidden, where Firefox delays page timers to at least 1 s.
 """
 import asyncio
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 import re
+import textwrap
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlparse
 
 from kitsune import script_runner
@@ -83,6 +86,30 @@ done.ondrop = event => { event.preventDefault(); setTimeout(() => {
   done.append(document.getElementById('card'));
   document.getElementById('moved').textContent = 'Task A moved to Done';
 }, 250); };
+</script>""",
+    # #781: an order the page acknowledges at once and confirms after the settle wait has ended.
+    "/order": """<!doctype html><meta charset="utf-8"><title>order</title><button>Place order</button>
+<p id=state role=status></p><script>
+document.querySelector('button').onclick = () => {
+  setTimeout(() => { document.getElementById('state').textContent = 'Order received'; }, 250);
+  setTimeout(() => { document.getElementById('state').textContent = 'Order placed'; }, 3000);
+};
+</script>""",
+    # #781: a virtualized list: of 40 rows only those in view are in the page, rendered a moment
+    # after a scroll.
+    "/virtual": """<!doctype html><meta charset="utf-8"><title>virtual</title>
+<div id=list style="height: 300px; overflow: auto"><ul style="position: relative; height: 1200px; margin: 0; padding: 0"></ul></div>
+<script>
+const box = document.getElementById('list'), rows = box.firstElementChild;
+// ?keep=12 keeps that many rows above the view in the page, as a list with overscan does.
+const keep = +new URLSearchParams(location.search).get('keep') || 0;
+const render = () => {
+  const top = Math.floor(box.scrollTop / 30), first = Math.max(0, top - keep), last = Math.min(40, top + 12);
+  rows.innerHTML = Array.from({ length: last - first }, (_, i) =>
+    `<li style="position: absolute; top: ${(first + i) * 30}px; height: 30px; list-style: none">Item ${first + i + 1}</li>`).join('');
+};
+render();
+box.addEventListener('scroll', () => setTimeout(render, 200));
 </script>""",
     # #774: a list that adds rows a moment after it is scrolled to its end.
     "/feed": """<!doctype html><meta charset="utf-8"><title>feed</title>
@@ -281,6 +308,57 @@ class RealBrowserActionSettleTests(harness.RealBrowserTestCase):
         scrolled = run(feed, "r = tab.scroll('bottom'); result = ['snapshot' in r, r['ok']]")
         self.assertEqual(scrolled.get("result"), [False, True], scrolled)
         self.assertNotIn("result", run(feed, "tab.scroll('top')"))
+
+    # -- #781: what docs/python-api.md says about settling, as a script runs it ----------------
+
+    def test_a_script_reads_the_first_reaction_in_the_result_and_waits_for_a_later_one(self):
+        tab = self.open_tab(f"{self.site.origin}/order")
+        code = ("start = time.monotonic()\n"
+                "r = tab.click('text=Place order')\n"
+                "first = ['Order received' in r['snapshot'], 'Order placed' in r['snapshot']]\n"
+                "if 'Order placed' not in r.get('snapshot', ''):\n"
+                "    waited = tab.wait_for(text='Order placed', timeout=10000)['ok']\n"
+                "result = [first, waited, time.monotonic() - start]")
+        ran = asyncio.run(script_runner.run_python(code, _SuiteBridge(self.call), tab_id=tab))
+        self.assertTrue(ran.get("ok"), ran)
+        first, waited, total = ran["result"]
+        # The click waited for the page's first reaction, which no sleep was needed to read, and
+        # not for the one that came after its settle wait;
+        self.assertEqual(first, [True, False])
+        # that one is what the wait is for, and it returns when the text is there, not at its timeout.
+        self.assertIs(waited, True)
+        self.assertGreater(total, 2.9)
+        self.assertLess(total, 8)
+        self.assertNotIn("sleep", code)
+
+    def test_a_script_reads_a_virtualized_list_by_scrolling_and_reading_until_its_rows_differ(self):
+        # The loop of docs/python-api.md, "Virtualized lists", run as it is written there.
+        section = Path(__file__).parent.parent.joinpath("docs/python-api.md").read_text(encoding="utf-8")
+        loop = textwrap.dedent(re.search(r"```python\n(.*?)```", section.split("**Virtualized lists:**", 1)[1], re.S)[1])
+        everything = [f"Item {n}" for n in range(1, 41)]
+        # Row texts that are part of one another (Item 1, Item 11), and a list that keeps the rows
+        # above the view in the page: waiting for the first row's text to go ends neither.
+        for page in ("/virtual", "/virtual?keep=12"):
+            with self.subTest(page=page):
+                tab = self.open_tab(self.site.origin + page)
+                self.assertNotIn("Item 40", self.call("/api/page-text", {"tabId": tab})["text"])
+                ran = asyncio.run(script_runner.run_python(loop, _SuiteBridge(self.call), tab_id=tab))
+                self.assertTrue(ran.get("ok"), ran)
+                self.assertEqual(ran["result"], everything)
+                # To 300, 600 and 900 px, and a fourth scroll that does not move, which ends the loop.
+                self.assertEqual(ran["operations"]["by_route"]["/api/scroll"], 4)
+                self.assertEqual(ran["operations"].get("notable", []), [])
+        # A list longer than one script's calls: the limit keeps the rows read, and the next script
+        # goes on from where the list stands.
+        tab = self.open_tab(self.site.origin + "/virtual")
+        with patch.object(script_runner, "OPERATION_LIMIT", 6):
+            cut = asyncio.run(script_runner.run_python(loop, _SuiteBridge(self.call), tab_id=tab))
+        self.assertEqual(cut["code"], "script_operation_limit", cut)
+        self.assertEqual(cut["result"][:12], everything[:12])
+        self.assertLess(len(cut["result"]), 40)
+        rest = asyncio.run(script_runner.run_python(loop, _SuiteBridge(self.call), tab_id=tab))
+        self.assertTrue(rest.get("ok"), rest)
+        self.assertEqual(sorted(set(cut["result"]) | set(rest["result"]), key=everything.index), everything)
 
 
 if __name__ == "__main__":
