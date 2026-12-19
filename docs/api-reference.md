@@ -4388,6 +4388,54 @@ The Chrome build installs them from its main-world script (not checked in a real
 page that checks `event.isTrusted` still ignores synthetic input; for that, use
 [`browser_trusted_drag`](#browser_trusted_dragselector-to_selector-tab_idnone-steps10-firstfalse) (macOS).
 
+### POST /api/markdown
+`{ "selector": "main" }`, `{ "ref": "e12" }` or no target for the page; `"lines": true` with a target
+for an editor's lines.
+
+Returns `{ "markdown": "...", "length": N }`, cut at 80,000 characters (`truncated`). An `<input>` or
+`<textarea>` target reads as its exact value (#629).
+
+**An editor's lines (#777):** with `"lines": true` and a target, an editor with preformatted text
+reads as its lines. That is an editable element whose `white-space` is `pre`, `pre-wrap` or
+`break-spaces`, such as CodeMirror's `.cm-content`; the target may also be a part of one, or an
+element that holds one (`.cm-editor`). `markdown` is then the lines joined by `\n`, each as it
+is: indentation, trailing spaces and blank lines are kept. A block element or a `<br>` ends a
+line, and a block that holds only a `<br>` is an empty line. The reply adds `editor`:
+
+```json
+{ "markdown": "import os\n    if value:\n        return value", "length": 44,
+  "editor": { "lines": 3, "partial": true, "above": 0, "below": 77, "runs": [[1, 1], [41, 2]] } }
+```
+
+Without `lines`, and for a target that is no such editor, the reply is Markdown as for any
+other element and has no `editor`: rich-text editors are preformatted too, so the style alone
+does not make a read one of lines.
+
+An editor of a long file mounts only the lines in view and stands in for the rest with empty
+blocks of their height (CodeMirror's `.cm-gap`). `partial: true` says that the page holds part
+of the file. Each block counts as the lines of the median line's height that fit in it, which
+gives every line its number in the file, from 1: `runs` is `[first number, count]` for each
+stretch of lines with no block among them. CodeMirror keeps the line with the cursor mounted
+when it is out of view, so a read is often line 1, a block, then the lines in view. `above`
+and `below` count the lines before the first line read and after the last. An editor that
+holds all of its text has only `lines`.
+
+`estimated: true` says that the numbers may be wrong:
+
+- the editor's `white-space` is not `pre`, so lines can wrap and a block's height is not a count
+  of lines;
+- the editor is not displayed, so nothing has a height (`partial` without `runs`);
+- the editor shows something in place of text, as a folded block or the middle of a very long
+  line. That is an element inside the editor that is not editable. Its text is not the file's
+  and is left out; unless it is `aria-hidden`, as a placeholder is, it is counted in `replaced`.
+
+`POST /api/query` adds `editor` when its rows are lines of such an editor and
+lose something by it: `trimmed` when the `text` field took a row's indentation, and the
+coverage above when the rows are the editor or its lines and the editor is `partial`. An
+editor with sensitive text (see [Sensitive-field redaction](#sensitive-field-redaction)) is
+not read as lines. An editor that draws its lines outside an editable element, such as Monaco,
+is not recognized.
+
 ### POST /api/find
 `{ "query": "search text" }` or `{ "selector": "a.link" }`
 

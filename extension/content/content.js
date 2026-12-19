@@ -856,7 +856,7 @@
       'getBounds':             () => getBounds(msg.selector),
       'getComputedStyle':      () => getComputedStyleFor(msg.selector, msg.properties),
       'getReadability':        () => getReadability(),
-      'getMarkdown':           () => getMarkdown(msg.selector),
+      'getMarkdown':           () => getMarkdown(msg.selector, msg.lines === true),
       'selectOption':          () => selectOption(msg.selector, msg.value, msg.byText, msg.first, msg.values),
       'checkBox':              () => checkBox(msg.selector, msg.checked, msg.first),
       'focusElement':          () => focusEl(msg.selector, msg.first),
@@ -5679,7 +5679,18 @@
     const unknownFields = !items.length ? [] : [...new Set(want.map(String))]
       .filter(f => !QUERY_BUILTIN_FIELDS.has(f) && !items.some(row => Object.hasOwn(row, f)));
     const roleHint = nodes.length ? null : roleSelectorHint(selector, false) || snapshotStateSelectorHint(selector);
+    // Rows that are lines of a preformatted editor (#777), when that loses something: the text
+    // field trimmed the indentation of a row (trimmed), or the rows are the editor or its lines and
+    // the editor has not mounted its whole file (partial). editor says so. A link in a rich-text
+    // editor, or its paragraphs when nothing is trimmed, are rows like any other.
+    const editorHost = nodes.length ? preformattedEditorOf(nodes[0]) : null;
+    const trimmed = !!editorHost && want.includes('text') && Array.from(nodes).slice(0, items.length)
+      .some(el => /^[ \t]+\S/.test(renderedText(el)));
+    const ofEditor = editorHost && (trimmed || nodes[0] === editorHost || nodes[0].parentElement === editorHost);
+    const { lines: editorText, ...editorCoverage } = (ofEditor && editorLines(editorHost)) || {};
+    const editorRead = editorText && (trimmed || editorCoverage.partial);
     return { count: items.length, total: nodes.length, truncated: nodes.length > items.length, items,
+             ...(editorRead && { editor: { lines: editorText.length, ...editorCoverage, ...(trimmed && { trimmed }) } }),
              ...(Object.keys(clipped).length && { clipped }), ...(unknownFields.length && { unknownFields }),
              ...(roleHint && { hint: roleHint }) };
   }
@@ -5859,14 +5870,133 @@
     };
   }
 
+  // ── Preformatted editors (#777) ──
+  // An editor whose white-space is preformatted keeps the spaces and line breaks of its text:
+  // in a code editor (CodeMirror's .cm-content) indentation and blank lines are content. A
+  // query's text field trims a line and Markdown collapses its spaces, so a caller that asks for
+  // such an editor's lines gets them as they are (tab.editor). Rich-text editors are preformatted
+  // too (ProseMirror, Quill, Slate and Lexical all set pre-wrap or break-spaces, as CodeMirror
+  // does when it wraps lines), so the style does not say that an editor holds code: nothing reads
+  // as lines unless it was asked for, and Markdown reads every editor as it did.
+  function isPreformattedEditor(el) {
+    if (!el || !isEditableRegion(el)) return false;
+    // Not pre-line, which keeps line breaks and collapses the spaces an indentation is made of.
+    return ['pre', 'pre-wrap', 'break-spaces'].includes(styleOf(el)?.whiteSpace);
+  }
+
+  // The editor that holds el, as its editing host; null for anything else.
+  function preformattedEditorOf(el) {
+    let host = null;
+    for (let node = el; node && isEditableRegion(node); node = node.parentElement) host = node;
+    return isPreformattedEditor(host) ? host : null;
+  }
+
+  // The editor a request for el's lines means: the one el is or is in, else the one el holds
+  // when it holds one (CodeMirror's .cm-editor and .cm-scroller around its .cm-content).
+  function editorFor(el) {
+    if (isEditableRegion(el)) return preformattedEditorOf(el);
+    const hosts = Array.from(el.querySelectorAll?.('[contenteditable]') || []).filter(isEditingHost);
+    return hosts.length === 1 ? preformattedEditorOf(hosts[0]) : null;
+  }
+
+  // Elements that are empty by nature: no stand-in for lines an editor has not mounted.
+  const EDITOR_VOID_TAGS = new Set(['IMG', 'HR', 'VIDEO', 'AUDIO', 'CANVAS', 'IFRAME', 'EMBED', 'OBJECT', 'INPUT', 'svg']);
+
+  // root's text as the lines it shows, each as it is: a block element or a <br> ends a line, and a
+  // block that holds only a <br> is an empty line. null when root's text is sensitive.
+  //
+  // An editor of a long file mounts the lines in view and stands in for the rest with empty
+  // blocks of their height (CodeMirror's .cm-gap), so only part of the file is in the page:
+  // partial. Each such block counts as the lines of the median line's height that fit in it,
+  // which gives every line its number in the file: runs is [[first number, count], ...], one run
+  // for each stretch of lines without a block among them. CodeMirror keeps the line with the
+  // cursor mounted when it is out of view, so a read is often line 1, a block, then the lines
+  // in view. above and below count the lines before the first and after the last.
+  //
+  // estimated: the numbers are not known to be right. Lines that wrap are taller than one line,
+  // so the count of a block is a guess unless white-space is pre; an editor that is not displayed
+  // has no heights at all (no runs then); and something the editor shows in place of text, as a
+  // folded block or the middle of a very long line, hides lines or text without a block. Such a
+  // stand-in is an element inside the editor that is not editable: its text is not the file's
+  // (a placeholder, an inline suggestion) and is left out, and unless it is aria-hidden, as a
+  // placeholder is, it is counted in replaced.
+  function editorLines(root) {
+    if (holdsSensitiveText(root) || redactedText(root) !== root.textContent) return null;
+    const lines = [], heights = [], gaps = [];
+    let current = null, replaced = 0;
+    const close = () => { if (current !== null) { lines.push(current); current = null; } };
+    const heightOf = el => el.getBoundingClientRect?.().height || 0;
+    const walk = node => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) {
+          child.textContent.split('\n').forEach((part, i) => {
+            if (i) close();
+            current = (current ?? '') + part;
+          });
+        } else if (child.nodeType !== 1) continue;
+        else if (child.tagName === 'BR') {
+          current ??= '';
+          close();
+        } else if (separatesText(child) && !child.firstChild && !EDITOR_VOID_TAGS.has(child.tagName)) {
+          close();
+          gaps.push({ at: lines.length, height: heightOf(child) });
+        } else if (child.contentEditable === 'false') {
+          if (separatesText(child)) close();
+          if (child.getAttribute('aria-hidden') !== 'true') replaced++;
+        } else if (!separatesText(child)) walk(child);
+        else {
+          close();
+          const before = lines.length;
+          walk(child);
+          close();
+          if (lines.length === before + 1 && heightOf(child) > 0) heights.push(heightOf(child));
+        }
+      }
+    };
+    walk(root);
+    close();
+    const lineHeight = heights.sort((a, b) => a - b)[Math.floor(heights.length / 2)] || 0;
+    // A block of less than half a line is spacing, not a line left out.
+    const hidden = lineHeight ? gaps.map(gap => ({ at: gap.at, count: Math.round(gap.height / lineHeight) }))
+      .filter(gap => gap.count) : [];
+    // Blocks that cannot be measured may stand for lines: the editor is not displayed.
+    const unmeasured = !lineHeight && gaps.length > 0 && lines.length > 0;
+    const replacedText = replaced ? { replaced } : {};
+    if (!hidden.length && !unmeasured) return { lines, ...(replaced ? { estimated: true, ...replacedText } : {}) };
+    if (unmeasured) return { lines, partial: true, estimated: true, ...replacedText };
+    const runs = [];
+    let number = 1, next = 0;
+    lines.forEach((_, i) => {
+      const before = number;
+      while (next < hidden.length && hidden[next].at <= i) number += hidden[next++].count;
+      if (!runs.length || number !== before) runs.push([number, 0]);
+      runs.at(-1)[1]++;
+      number++;
+    });
+    const below = hidden.slice(next).reduce((sum, gap) => sum + gap.count, 0);
+    return { lines, partial: true, above: lines.length ? runs[0][0] - 1 : 0, below, runs,
+      ...(styleOf(root)?.whiteSpace !== 'pre' || replaced ? { estimated: true } : {}), ...replacedText };
+  }
+
   // ── Markdown export (in-house, DOM walker) ──
-  function getMarkdown(selector) {
+  function getMarkdown(selector, asLines = false) {
     const root = selector ? resolveElement(selector) : document.body;
     if (!root) return notFound();
     // A field reads as its exact value, line breaks included, so a value query clipped can be read in full (#629).
     if (['INPUT', 'TEXTAREA'].includes(root.tagName)) {
       const value = isSensitiveField(root) ? '' : String(root.value ?? '');
       return { markdown: value.slice(0, 80000), length: value.length, ...(value.length > 80000 && { truncated: true }) };
+    }
+    // Asked for an editor's lines (#777): those of the editor root is, is in or holds. editor says
+    // how many, and what of the file the page does not hold. A root that is no such editor reads
+    // as Markdown, without editor.
+    const host = asLines && selector ? editorFor(root) : null;
+    const read = host ? editorLines(host) : null;
+    if (read) {
+      const { lines, ...coverage } = read;
+      const value = lines.join('\n');
+      return { markdown: value.slice(0, 80000), length: value.length, ...(value.length > 80000 && { truncated: true }),
+        editor: { lines: lines.length, ...coverage } };
     }
     // An element's own text nodes are left out when its text is sensitive.
     function walkChildren(el) {

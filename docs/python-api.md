@@ -233,7 +233,8 @@ Also available: `browser.windows` (`list()`, `create(url=None, incognito=False)`
 | --- | --- |
 | `text()` | Visible page text (up to 500,000 chars) |
 | `snapshot(target=None, *, max_depth=None, text=False)` | Accessibility-style tree with refs ([Snapshots](api-reference.md#browser_snapshottab_idnone-selectornone-refnone-max_depthnone-textfalse)) |
-| `markdown(target=None)` | Page or subtree as Markdown (input/textarea targets return their exact value) |
+| `markdown(target=None)` | Page or subtree as Markdown (input/textarea targets return their exact value, a code editor its exact lines) |
+| `editor(target)` | A [code editor](#code-editors)'s lines as they are, with their numbers in the file and what the editor has not mounted |
 | `html(target)` | Element's `outerHTML` (pass `"html"` for the full page) |
 | `query(selector, fields=None, *, limit=None)` | Extracted fields from matching elements (default 50 rows, max 500) |
 | `find(query)` | Elements matching a plain-English description (e.g., `"login button"`), best first |
@@ -269,6 +270,74 @@ import re
 lines = tab.snapshot("main", text=True).splitlines()
 result = [line for line in lines if re.search(r"원|USD", line)][:10]
 ```
+
+### Code editors
+
+A code editor such as CodeMirror keeps each line of a file in its own element, so its text has a
+shape that the other reads lose: `tab.query(".cm-line", ["text"])` trims each line's indentation,
+and the page's Markdown collapses its spaces. `tab.editor(target)` reads an editor with
+preformatted text as its lines, each as it is. The target is the editable element (CodeMirror's
+`.cm-content`), a part of it, or an element that holds it (`.cm-editor`):
+
+```python
+part = tab.editor(".cm-content")
+# {"lines": ["import os", "def area(w, h):", "    return w * h"], "numbers": [1, 41, 42],
+#  "partial": True, "above": 0, "below": 77, "estimated": False}
+```
+
+`tab.markdown(target)` reads an editor as it reads any element, as Markdown: a rich-text editor's
+headings, links and lists are what that is for. A `query` whose rows are an editor's lines warns
+when the `text` field trimmed their indentation or the editor holds only part of its file.
+
+**The page may hold only part of the file.** An editor of a long file mounts the lines in view and
+leaves empty space for the rest; CodeMirror also keeps the line with the cursor, so a read is
+often line 1 and then the lines in view. `partial` is then `True`, and `numbers[i]` is the number
+of `lines[i]` in the file, from 1, with a jump where lines are left out. `above` and `below`
+count the lines before the first and after the last. The numbers come from the height of the
+space the editor leaves.
+
+**`estimated` says when not to trust the numbers:**
+
+- the editor wraps long lines, so the height of that space is not a count of lines;
+- the editor shows something in place of text: a folded block, or the middle of a very long line.
+  Such a stand-in is not read as text and the result counts them in `replaced`. Unfold before
+  reading;
+- the editor is not displayed, and nothing can be measured (`numbers` is `None`).
+
+**Before replacing an editor's text, read all of it:** scroll the editor's scroll container and
+read again, placing each line at its number, until a read has `below == 0`:
+
+```python
+editor, scroller = ".cm-content", ".cm-scroller"
+step = int(tab.bounds(scroller)["height"])
+tab.scroll("top", target=scroller)
+found = {}                                   # line number -> line
+result = {"complete": False, "lines": found}  # set first: a limit keeps result
+part = tab.editor(editor)
+while not part["estimated"]:
+    found.update(zip(part["numbers"], part["lines"]))
+    if not part["below"]:
+        break
+    last = part["numbers"][-1]
+    tab.scroll("down", step, target=scroller)
+    for _ in range(6):                       # a scroll does not wait: until other lines are mounted
+        time.sleep(0.5)
+        part = tab.editor(editor)
+        if part["estimated"] or part["numbers"][-1] != last:
+            break
+result["complete"] = not part["estimated"] and sorted(found) == list(range(1, len(found) + 1))
+```
+
+The file is then `"\n".join(found[n] for n in sorted(found))`. `complete` stays `False` when the
+reads left a hole, a read was estimated, or a limit ended the script. Then do not replace the
+text from what was read: go on in another script, or read the file another way the app offers,
+such as a raw view or a download link. Each window costs three or four of a script's 100 calls
+and about a second, so a file of a few hundred lines takes most of a script's calls and a
+`timeout` above the default 30 s, and `result` holds 16,000 bytes
+([Execution limits](#execution-limits)). To go on in another script, leave out the scroll to the
+top and add to the lines the script before returned. An editor with sensitive text
+is not read this way, and an editor that draws its lines outside an editable element (Monaco) is
+not recognized: `tab.editor` raises `ValueError` for both.
 
 ## Inspecting
 

@@ -144,6 +144,15 @@ def _cut(result: dict, what: str, instead: str = "read a part of the page with a
     return result
 
 
+def _editor_coverage(read: dict) -> str:
+    """What an editor's read says of a file it holds only part of (#777)."""
+    held = f"the editor holds {read['lines']} lines of its file in the page and has not mounted "
+    if not read.get("runs"):  # it could not be measured
+        return held + "the rest"
+    first, count = read["runs"][-1]
+    return held + f"about {first + count - 1 + read.get('below', 0) - read['lines']} others"
+
+
 def _rendering_warning(result: dict) -> str | None:
     """The warning for a page that a read found still rendering after a navigate, new tab or action (#631, #683)."""
     if not result.get("rendering"):
@@ -790,6 +799,13 @@ class Tab:
         result = self._read("/api/query", body)
         if not result["items"] and result.get("hint"):
             warnings.warn(f"Query matched no elements: {result['hint']}", stacklevel=2)
+        if read := result.get("editor"):
+            # #777: an editor's lines read as rows. The text field took their indentation, or the
+            # editor has not mounted all of its file; the reply says which.
+            lost = [*(["the text field trimmed their indentation"] if read.get("trimmed") else []),
+                    *([_editor_coverage(read)] if read.get("partial") else [])]
+            warnings.warn(f"These rows are lines of an editor: {', and '.join(lost)}. tab.editor(target) reads its "
+                          "lines as they are, with the number of each in the file", stacklevel=2)
         # #633: an explicit limit below the ceiling chose its rows; the advice is noise there.
         if result.get("truncated") and (limit is None or result.get("count", 0) >= _QUERY_MAX_LIMIT):
             warnings.warn("Query results were truncated; narrow the selector or increase limit",
@@ -822,8 +838,48 @@ class Tab:
         return _cut(self._read("/api/html", _action_target(target)), "HTML")["html"]
 
     def markdown(self, target: str | None = None) -> str:
-        """The page, or target's subtree, as Markdown; an input or textarea target reads as its exact value."""
+        """The page, or target's subtree, as Markdown; an input or textarea target reads as its exact value.
+        Markdown collapses spaces: for a code editor's indentation and blank lines, see editor."""
         return _cut(self._read("/api/markdown", _scope(target)), "Markdown")["markdown"]
+
+    def editor(self, target: str) -> dict:
+        """A code editor's text as the lines the page holds, each as it is: indentation and blank lines kept.
+
+        target is an editable element with preformatted text, such as CodeMirror's .cm-content, a
+        part of one, or an element that holds one (.cm-editor). Returns {"lines": [...],
+        "numbers": [...], "partial": bool, "above": int, "below": int, "estimated": bool}.
+
+        numbers[i] is the number of lines[i] in the file, from 1. An editor of a long file mounts
+        only the lines in view, and often the line with the cursor as well: partial is then True,
+        numbers has a jump where lines are left out, and above and below count the lines before
+        the first and after the last. The numbers come from the height of the space the editor
+        leaves for the lines it has not mounted.
+
+        estimated is True when the numbers may be wrong: the editor wraps long lines; it shows
+        something in place of text, as a folded block or the middle of a very long line (the
+        result then has replaced, their count: unfold before reading); or it is not displayed
+        (numbers is then None). Do not take an estimated read for the whole file.
+
+        Before replacing the text, scroll the editor's scroll container and read again until
+        the numbers you have read run from 1 without a gap and a read has below == 0.
+        tab.query(".cm-line", ["text"]) trims each line, and the page's Markdown collapses spaces.
+        Raises ValueError for a target that is no such editor and holds none.
+        """
+        result = _cut(self._read("/api/markdown", {**_action_target(target), "lines": True}), "Editor text")
+        read = result.get("editor")
+        if not read:
+            raise ValueError(f"{target!r} is no editor with preformatted text (such as CodeMirror's .cm-content) and "
+                             "holds none, or its text is masked; read it with tab.markdown(target) or "
+                             "tab.snapshot(target, text=True)")
+        count = read["lines"]
+        if runs := read.get("runs"):
+            numbers = [first + i for first, length in runs for i in range(length)]
+        else:  # every line is in the page, or the editor could not be measured
+            numbers = None if read.get("partial") else list(range(1, count + 1))
+        return {"lines": result["markdown"].split("\n") if count else [], "numbers": numbers,
+                "partial": read.get("partial", False), "above": read.get("above", 0), "below": read.get("below", 0),
+                "estimated": read.get("estimated", False),
+                **({"replaced": read["replaced"]} if read.get("replaced") else {})}
 
     def links(self, *, internal_only: bool = False) -> list[dict]:
         return self._request("/api/links", {"internalOnly": internal_only})["links"]
