@@ -186,6 +186,11 @@ const editable = (tagName, props = {}) => new Element(tagName, {
     // Named by masked text and the ordinary text beside it.
     new Element('INPUT', { id: 'labelled', type: 'text', value: '',
       attrs: { 'aria-labelledby': 'masked-static code-line' } }),
+    // #779: a caption beside an unnamed field, in a wrapper that also shows masked text.
+    new Element('DIV', { id: 'pin-row', children: [
+      new Element('SPAN', { id: 'pin-caption', text: 'Card PIN' }),
+      new Element('SPAN', { id: 'pin-shown', attrs: { class: 'masked' }, text: fake('CAPTION'), masked: true }),
+      new Element('INPUT', { id: 'pin-field', type: 'text', value: '' })] }),
   ] });
   const body = new Element('BODY', { children: [form, widgets, statics] });
   const fields = [...form.children];
@@ -486,11 +491,21 @@ const editable = (tagName, props = {}) => new Element(tagName, {
   const byDraft = await send({ action: 'find', query: 'draft text' });
   assert.equal(byDraft.results[0].selector, '#draft');
   for (const [query, selector, text] of [['ordinary text', '#mask-none-p', 'ordinary text'],
-    ['plain paragraph', '#plain', 'plain paragraph'], ['Backup code', '#code-line', 'Backup code:'],
-    ['shown inside mask', '#masked-box', 'shown inside mask']]) {
+    ['plain paragraph', '#plain', 'plain paragraph'], ['shown inside mask', '#masked-box', 'shown inside mask']]) {
     const found = await send({ action: 'find', query });
     assert.deepEqual([found.results[0].selector, found.results[0].text], [selector, text], query);
   }
+  // #779: the field these words label is first, then their own element. Its label is the one a
+  // snapshot names it by, which leaves the masked part of aria-labelledby out.
+  const byLabel = await send({ action: 'find', query: 'Backup code' });
+  assertNoLeak('find by label', byLabel);
+  assert.deepEqual(Array.from(byLabel.results.slice(0, 2), r => [r.selector, r.text, r.label]),
+    [['#labelled', '', 'Backup code:'], ['#code-line', 'Backup code:', undefined]]);
+  // A caption read from the field's wrapper leaves the masked text in that wrapper out.
+  const byCaption = await send({ action: 'find', query: 'Card PIN' });
+  assertNoLeak('find by caption', byCaption);
+  assert.deepEqual(Array.from(byCaption.results.slice(0, 2), r => [r.selector, r.text, r.label]),
+    [['#pin-field', '', 'Card PIN'], ['#pin-caption', 'Card PIN', undefined]]);
 
   // One read computes each element's mask once, though find scores nested candidates
   // and the snapshot names nested controls from the same text.

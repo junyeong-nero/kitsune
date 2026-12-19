@@ -757,6 +757,8 @@ class Tab:
 
     def find(self, query: str) -> list[dict]:
         """Elements matching a description such as "login button", best first, each with a ref.
+        A field is found by its label or the caption beside it, which its result has as label;
+        nested matches are listed once, as the control or the innermost element.
 
         A matching CSS selector may use the existing CSS fast path; otherwise query words are
         ranked as a description. This is not direct MCP browser_find's snapshot text/regex search:

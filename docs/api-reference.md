@@ -4400,6 +4400,21 @@ A query that is not a matching CSS selector is split into words (filler words su
 a quoted part as a phrase. Only matching elements are returned, best first; when nothing
 matches, the reply is `{ "results": [], "hint": "..." }`.
 
+A field is also matched by its label (#779): what names it in a snapshot (a `<label>`,
+`aria-labelledby`, `aria-label`), else its caption. A caption is the text, `aria-label` and
+`title` of the wrappers that hold the field and no other control, up to 40 characters, as in a
+design tool's sidebar that shows `Width` beside an unnamed field labelled `W`. A field's result
+carries that `label` (`"label": "Width W"`, cut at 80 characters), since an input has no text of
+its own and a select's text is its options, and it ranks above the caption's own element.
+Nested matches are listed once: of elements that are not controls, one that holds another match
+of as many words is left out, so a caption is its innermost element and not also each wrapper
+that repeats its text. A wrapper stays when it matches more of the query than anything inside
+it, or has text of its own beside its children. Text inside a matching button, link, tab,
+option or other control named by its content is that control when it is at least half of the
+control's text (a button's inner `span`); the heading of a dialog and the paragraphs of a
+focusable wrapper are listed as themselves. A query that is a matching CSS selector returns
+every match as before.
+
 ### POST /api/js
 `{ "code": "document.title" }`
 

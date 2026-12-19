@@ -3834,7 +3834,9 @@ async function withFrameFinds(tabId, response, query, scope) {
   const all = [result.results, ...children.map((child, i) => fromFrame(child.results, read[i].frame))].flat();
   const bySelector = all.filter(match => match.score == null);
   const results = (bySelector.length ? bySelector
-    : all.sort((a, b) => b.score - a.score || (a.text?.length ?? 0) - (b.text?.length ?? 0))).slice(0, FIND_LIMIT);
+    // As the page sorts its own: a field without text is as specific as its label is long (#779).
+    : all.sort((a, b) => b.score - a.score ||
+      (a.text || a.label || '').length - (b.text || b.label || '').length)).slice(0, FIND_LIMIT);
   const { hint, ...rest } = result;
   const hints = [results.length ? null : hint, unread ? unreadFramesHint(unread, 'browser_snapshot reads a frame by its ref.') : null];
   return { ...rest, results, ...(hints.some(Boolean) ? { hint: hints.filter(Boolean).join(' ') } : {}) };

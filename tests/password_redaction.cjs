@@ -30,9 +30,11 @@ class Element {
   querySelectorAll(selector) {
     const all = this.children.flatMap(child => [child, ...child.querySelectorAll('*')]);
     if (selector === '*') return all;
-    // An unlabeled field's wrapper is searched for other fields (#655).
-    assert.equal(selector, 'input, select, textarea');
-    return all.filter(el => ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName));
+    // An unlabeled field's wrapper is searched for other fields (#655), or for other controls
+    // when a find looks for the field's caption (#779).
+    const controls = selector.startsWith('a, button, input, select, textarea,');
+    if (!controls) assert.equal(selector, 'input, select, textarea');
+    return all.filter(el => ['INPUT', 'SELECT', 'TEXTAREA', ...(controls ? ['A', 'BUTTON'] : [])].includes(el.tagName));
   }
   closest() { return null; }
   focus() { this.focused = true; }
