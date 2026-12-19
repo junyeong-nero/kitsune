@@ -1419,6 +1419,110 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(processes[0].returncode)
         self.assertTrue(_exited(processes[0].pid))
 
+    async def test_a_cancelled_script_sends_nothing_more_and_leaves_what_it_had_sent(self):
+        # #775: the MCP client stopped waiting while a write was in flight.
+        release = threading.Event()
+
+        class SlowWrite(Client):
+            def request(self, method, route, **kwargs):
+                reply = super().request(method, route, **kwargs)
+                if kwargs.get("json", {}).get("selector") == "#save":
+                    release.wait(5)  # the page takes its time over this one
+                return reply
+        client = SlowWrite({"/api/click": {"ok": True}})
+        records = []
+        task = asyncio.create_task(script_runner.run_python(
+            "print('draft filled')\ntab.fill('#name', 'Ada')\ntab.click('#save')\ntab.click('#delete')\nprint('done')",
+            client, tab_id=7, timeout=30, on_abandon=records.append))
+        for _ in range(100):  # until the slow write is in flight
+            if len(client.calls) == 2:
+                break
+            await asyncio.sleep(0.05)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(len(records), 1)
+        sent = records[0]["operations"]
+        # What was sent, with the write in flight unknown; the output so far; nothing unsent is listed.
+        self.assertEqual([(entry["route"], entry["status"]) for entry in sent], [("/api/fill", "ok"), ("/api/click", "unknown")])
+        self.assertEqual(bytes(records[0]["output"]), b"draft filled\n")
+        # The bridge answers the write later: its entry says so, and the script's next call was never sent.
+        release.set()
+        for _ in range(100):
+            if sent[1]["status"] != "unknown":
+                break
+            await asyncio.sleep(0.05)
+        self.assertEqual([entry["status"] for entry in sent], ["ok", "ok"])
+        self.assertEqual([call[2]["json"]["selector"] for call in client.calls], ["#name", "#save"])
+        # A write the bridge fails after the cancellation is failed, not unknown.
+        release.clear()
+        client = SlowWrite({"/api/click": {"error": "The tab closed", "code": "tab_closed"}})
+        records.clear()
+        task = asyncio.create_task(script_runner.run_python("tab.click('#save')", client, tab_id=7, on_abandon=records.append))
+        for _ in range(100):
+            if client.calls:
+                break
+            await asyncio.sleep(0.05)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        release.set()
+        for _ in range(100):
+            if records[0]["operations"][0]["status"] != "unknown":
+                break
+            await asyncio.sleep(0.05)
+        self.assertEqual(records[0]["operations"][0]["status"], "failed")
+
+    async def test_a_cancelled_script_does_not_call_a_write_failed_or_in_flight_when_it_cannot_know(self):
+        # #775, from the review of #794. A script cancelled just before its own deadline: the wait
+        # for the write in flight ends at that deadline, which is not the bridge's answer.
+        release = threading.Event()
+
+        class TimedOut(Client):
+            def request(self, method, route, **kwargs):
+                self.calls.append((method, route, kwargs))
+                release.wait(5)
+                return {"error": "timed out", "code": "timeout", "retryable": False}  # as BridgeClient.request does
+
+        async def cancelled(code, client, **kwargs):
+            records = []
+            task = asyncio.create_task(script_runner.run_python(code, client, tab_id=7, on_abandon=records.append, **kwargs))
+            for _ in range(100):
+                if client.calls:
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            release.set()
+            await asyncio.sleep(0.3)
+            return records[0]["operations"]
+
+        self.assertEqual([entry["status"] for entry in await cancelled("tab.click('#save')", TimedOut())], ["unknown"])
+
+        # A call the bridge refused until the user allows its tool, cancelled while the user is
+        # asked: it was not sent again, so it is not in flight.
+        async def approve(tool):
+            await asyncio.sleep(30)
+
+        refused = Client({"/api/click": {"error": "browser_click needs your approval", "code": "needs_user",
+                                        "state": {"detail": "tool_approval", "tool": "browser_click"}}})
+        sent = await cancelled("tab.click('#save')", refused, approve=approve)
+        self.assertEqual(([entry["status"] for entry in sent], len(refused.calls)), (["failed"], 1))
+
+    async def test_a_script_reads_the_previous_scripts_reply(self):
+        # #775: for a reply that never arrived at a client that stopped waiting.
+        first = await script_runner.run_python("result = browser.last_script", Client())
+        self.assertEqual((first["ok"], "result" in first), (True, False), "None when there was no script before")
+        previous = {"ok": True, "result": ["row 1"], "output": "", "operations": [{"route": "/api/click", "status": "ok"}],
+                    "seconds_ago": 12}
+        second = await script_runner.run_python("result = browser.last_script", Client(), last_script=previous)
+        self.assertEqual(second["result"], previous)
+        shown = await script_runner.run_python("help(type(browser).last_script)", Client())
+        self.assertIn("For a call whose reply never arrived, because the MCP client stopped waiting",
+                      " ".join(shown["output"].split()))
+
     async def test_raw_stdout_is_a_protocol_error_not_a_fake_success(self):
         result = await script_runner.run_python("import os; os.write(1, b'not-json\\n')", Client())
         self.assertEqual(result["code"], "script_protocol_error")

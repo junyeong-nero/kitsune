@@ -6,6 +6,7 @@ Publishes Kitsune's agent tools (kitsune.tools) as MCP tools for the Kitsune bro
 
 import functools
 import hashlib
+import itertools
 import hmac
 import inspect
 import json
@@ -803,6 +804,8 @@ _mcp_call_active: ContextVar[bool] = ContextVar("kitsune_mcp_call_active", defau
 # The MCP tool being called (the innermost, through the gateway) and the outermost call's random id.
 _current_tool: ContextVar[str | None] = ContextVar("kitsune_current_tool", default=None)
 _current_call: ContextVar[str | None] = ContextVar("kitsune_current_call", default=None)
+# The progress values a request has sent, when more than one keep-alive may run for it.
+_progress: ContextVar["itertools.count | None"] = ContextVar("kitsune_progress", default=None)
 
 # Every known tool (core and Kitsune-owned) -> its group.
 TOOL_GROUPS: dict[str, str] = {}
@@ -814,6 +817,88 @@ PUBLISHED_TOOLS: set[str] = set()
 _SESSION_TOOLS: "weakref.WeakKeyDictionary[object, set[str]]" = weakref.WeakKeyDictionary()
 # The site helper domains a session's script results have named (#743), each once.
 _SESSION_HELPERS: "weakref.WeakKeyDictionary[object, set[str]]" = weakref.WeakKeyDictionary()
+# A session's earlier browser_run_python calls (#775), in the order they started: {at, reply},
+# for a call the client cancelled {at, abandoned: {operations, output}}, and for one still
+# running {at}. A client that stops waiting gets no reply: Pi returned only "MCP request timed
+# out after 60000ms" for a script that had 120 s. The next reply carries the cancelled ones as
+# previous_script, once, and a script reads the one before it as browser.last_script, since a
+# client need not cancel what it stops waiting for. _script_before says which are kept.
+_SESSION_SCRIPTS: "weakref.WeakKeyDictionary[object, list[dict]]" = weakref.WeakKeyDictionary()
+# The end of a cancelled script's output that its record keeps.
+ABANDONED_OUTPUT_LIMIT = 2000
+ABANDONED_HINT = ("The client stopped waiting for your previous browser_run_python call (its MCP request timed out or "
+                  "was cancelled), so that script was stopped and its reply never arrived. operations lists every "
+                  "call it had sent; nothing after them was sent.{unknown}{earlier} Do not replay that script: check "
+                  "the page, then run only what is left. Keep a script's timeout below the client's own request "
+                  "timeout.")
+RUNNING_HINT = ("Your previous browser_run_python call is still running: the client stopped waiting for it and did "
+                "not cancel it, so it runs to its end and may still write to the page. Do not repeat its work. Once "
+                "it has ended, at most its timeout after it started, browser.last_script in a new script is its "
+                "reply.")
+
+
+def _last_script(record: dict | None, earlier: list[dict] | None = None) -> dict | None:
+    """A session's earlier script as a later one is told of it: its reply, that it is still
+    running, or what a cancelled one had done, with the cancelled ones before it as earlier."""
+    if record is None:
+        return None
+    ago = {"seconds_ago": round(time.monotonic() - record["at"])}
+    if "reply" in record:
+        return {**record["reply"], **ago}
+    if "abandoned" not in record:
+        return {"ok": False, "code": "script_running", "error": "The previous script has not ended", **ago,
+                "hint": RUNNING_HINT}
+    from .script_runner import _compact_operations
+
+    def told(record):
+        output = record["abandoned"]["output"].decode("utf-8", "ignore")
+        return {"ok": False, "code": "client_cancelled", "error": "The client cancelled the call before the script ended",
+                "seconds_ago": round(time.monotonic() - record["at"]), "output": output[-ABANDONED_OUTPUT_LIMIT:],
+                **({"output_truncated": True} if len(output) > ABANDONED_OUTPUT_LIMIT else {}),
+                "operations": _compact_operations(record["abandoned"]["operations"])}
+    unknown = any(entry["status"] == "unknown" for entry in record["abandoned"]["operations"])
+    return {**told(record), **({"earlier": [told(before) for before in earlier]} if earlier else {}),
+            "hint": ABANDONED_HINT.format(
+                unknown=" The one marked unknown was in flight and may have taken effect." if unknown else "",
+                earlier=" earlier lists the scripts it stopped waiting for before that one, oldest first." if earlier
+                else "")}
+
+
+def _script_before(scripts: list[dict]) -> dict | None:
+    """The record that browser.last_script tells a script starting now, from scripts, which this prunes.
+
+    A script that is still running, if there is one: a client seldom runs two scripts of a session
+    at once, so it has probably stopped waiting for that one. Such a script is marked lost, and
+    once it has ended its record comes before that of any script after it, once: the scripts an
+    agent runs while it waits for the lost one must not replace its reply. Else the script that
+    ended last.
+    """
+    def running(record):
+        return "reply" not in record and "abandoned" not in record
+    for record in scripts:
+        if running(record):
+            record["lost"] = True
+    ended = sorted((record for record in scripts if not running(record)), key=lambda record: record["at"])
+    unread = [record for record in ended if record.get("lost") and not record.get("read")]
+    before = next((record for record in reversed(scripts) if running(record)), None)
+    if before is None and ended:
+        before = (unread or ended)[-1]
+        before["read"] = True
+    # Kept: those still running, the lost ones not yet read, the cancelled ones no reply has
+    # carried, and the one that ended last.
+    scripts[:] = [record for record in scripts if running(record) or record is ended[-1]
+                  or record.get("lost") and not record.get("read")
+                  or "abandoned" in record and not record.get("told")]
+    return before
+
+
+def _cancelled_scripts(scripts: list[dict]) -> dict | None:
+    """previous_script for a reply: the last script the client cancelled that no reply has carried,
+    with those before it. Each is carried once."""
+    cancelled = [record for record in scripts if "abandoned" in record and not record.get("told")]
+    for record in cancelled:
+        record["told"] = True
+    return _last_script(cancelled[-1], cancelled[:-1]) if cancelled else None
 
 
 def session_tools(session) -> set[str]:
@@ -1043,11 +1128,12 @@ def _approval_message(name: str, arguments: dict, state: dict) -> str:
 async def _keep_alive(session, request, message):
     """Send a progress notification every ELICITATION_PROGRESS_SECONDS, until cancelled."""
     progress_token = request.meta.progressToken
-    sent = 0
+    # One count for a request: a script and an approval prompt inside it both send progress, and
+    # the values of one token have to increase (#775).
+    sent = _progress.get() or itertools.count(1)
     while True:
         await anyio.sleep(ELICITATION_PROGRESS_SECONDS)
-        sent += 1
-        await session.send_progress_notification(progress_token, sent, message=message,
+        await session.send_progress_notification(progress_token, next(sent), message=message,
                                                  related_request_id=request.request_id)
 
 
@@ -1736,10 +1822,40 @@ async def browser_run_python(
         tab_id = await anyio.to_thread.run_sync(_viewed_tab_id)
     # #682: the rendering state of direct navigates and new tabs reaches the next script that starts.
     used_tabs = {tab_id} if tab_id is not None else set()
-    result = await run_python(code, _client, timeout=timeout, tab_id=tab_id, approve=approve,
-                              rendering_tabs=tools.rendering_tabs, helpers=HELPERS_DIRECTORY, used_tabs=used_tabs)
+    session = mcp.session()
+    request = mcp._mcp_server.request_context if session is not None else None
+    # #775: this call's record is there while it runs, so a script that starts while a lost one
+    # is still running is told that, and not the reply of the script before it.
+    scripts = _SESSION_SCRIPTS.setdefault(session, []) if session is not None else []
+    last = _last_script(_script_before(scripts))
+    mine = {"at": time.monotonic()}
+    scripts.append(mine)
+
+    def abandon(record):
+        mine.update(at=time.monotonic(), abandoned=record)
+
+    _progress.set(itertools.count(1))  # shared with the keep-alive of an approval prompt in the script
+    error = None
+    async with anyio.create_task_group() as group:
+        # #775: a client that resets its request timeout on progress keeps waiting for a long script.
+        if _sends_progress(request):
+            group.start_soon(_keep_alive, session, request, "The script is running")
+        try:
+            result = await run_python(code, _client, timeout=timeout, tab_id=tab_id, approve=approve,
+                                      rendering_tabs=tools.rendering_tabs, helpers=HELPERS_DIRECTORY,
+                                      used_tabs=used_tabs, on_abandon=abandon, last_script=last)
+            # Before anything is awaited again: a cancellation from here on loses neither record.
+            mine.update(at=time.monotonic(), reply={key: value for key, value in result.items() if key != "image"})
+            # Read now, for an operation that was in flight and for a script cancelled while this one ran.
+            if cancelled := _cancelled_scripts(scripts):
+                result["previous_script"] = cancelled
+        except Exception as raised:  # raised as itself below: the task group would wrap it in a group
+            error = raised
+            scripts[:] = [record for record in scripts if record is not mine]
+        group.cancel_scope.cancel()
+    if error is not None:
+        raise error
     if HELPERS_DIRECTORY:
-        session = mcp.session()
         named = _SESSION_HELPERS.setdefault(session, set()) if session is not None else set()
         if line := await anyio.to_thread.run_sync(_helpers_hint, used_tabs, named):
             result["helpers"] = line

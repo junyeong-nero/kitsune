@@ -328,6 +328,25 @@ class McpApprovalTests(ElicitationTestCase):
         asked = [params["tool"] for action, params in self.extension.sent if action == "toolApproval"]
         self.assertEqual(asked, ["browser_cookies"])
 
+    def test_a_script_and_the_prompt_inside_it_send_progress_values_that_increase(self):
+        # #775: a script keeps its request alive with progress, and so does the prompt for a tool's
+        # approval inside it. Both use the request's one progress token, whose values must increase.
+        progress = []
+
+        async def note(value, total, message):
+            progress.append((value, message))
+
+        async def allow(params):
+            await asyncio.sleep(0.5)
+            return types.ElicitResult(action="accept", content={"decision": "Allow once"})
+
+        with patch.object(server, "SCRIPTING", True), patch.object(server, "ELICITATION_PROGRESS_SECONDS", 0.05):
+            result, payload = self.call("browser_run_python", {"code": "result = browser.cookies.get()"}, allow, note)
+        self.assertFalse(result.isError, payload)
+        self.assertEqual(len({message for _, message in progress}), 2, progress)
+        values = [value for value, _ in progress]
+        self.assertEqual(values, sorted(set(values)), progress)
+
     def test_a_read_the_user_does_not_allow_stops_a_script_that_catches_it(self):
         # #568: a failed read is raised in the script, but a refusal for the user's approval still stops it.
         bridge._set_approval_tools(["browser_snapshot"])

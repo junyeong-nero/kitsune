@@ -1,6 +1,7 @@
 """Python scripting over an actual stdio MCP client and the isolated Zen/Firefox fixture."""
 import asyncio
 import base64
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler
 import json
 import re
@@ -9,6 +10,8 @@ import time
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.shared.exceptions import McpError
+import mcp.types as mcp_types
 
 from kitsune import script_runner
 import real_browser_harness as harness
@@ -49,6 +52,9 @@ PAGES = {
     # #615: wap-096's delete button.
     "/confirm": ("Jobs", """<button onclick="if (confirm('Delete this job offer?')) document.title = 'Deleted'">"""
                  "Delete</button>"),
+    # #775: a draft whose Save is a request the server takes 2.5 s to answer, and a Delete after it.
+    "/draft": ("Draft", """<button onclick="fetch('/save', {method: 'POST'}).then(() => { document.title = 'Saved'; })">Save</button>
+<button onclick="fetch('/delete', {method: 'POST'}).then(() => { document.title = 'Deleted'; })">Delete</button>"""),
     # #783: a button the page removes without loading another document.
     "/remove": ("Remove", """<button id=gone>Gone</button> <button onclick="document.getElementById('gone').remove()">"""
                 "Remove</button>"),
@@ -76,6 +82,7 @@ const again = () => { side.innerHTML = side.innerHTML; };
     "/rows-twice": ("Rows twice", '<a href="/rows2">Next</a> <ul><li>Row 1</li></ul> <a href="/rows3">Next</a>'),
 }
 FLIPS = []  # /flip renames its field on every load
+WRITES = []  # the POSTs /draft's buttons sent, as they are answered (#775)
 
 
 class _NavSite(BaseHTTPRequestHandler):
@@ -94,6 +101,13 @@ class _NavSite(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def do_POST(self):
+        if self.path == "/save":  # #775: longer than the client waits
+            time.sleep(2.5)
+        WRITES.append(self.path)
+        self.send_response(204)
+        self.end_headers()
 
     def log_message(self, *args):
         pass
@@ -496,6 +510,43 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertEqual([entry["status"] for entry in payload["operations"]], ["ok", "ok", "unknown"])
             self.assertNotIn("failed_operation", payload)
             self.assertIn("Nothing was written", payload["hint"])
+        self.run_scenario(run)
+
+    def test_a_client_that_times_out_during_a_write_stops_the_script_and_the_next_reply_says_what_was_sent(self):
+        # #775: Pi gave up after 60 s on a script that had 120 s, with a click in flight.
+        async def run(session, tab_id):
+            async def script(code, **kwargs):
+                reply = await session.call_tool("browser_run_python", {
+                    "code": f"tab = browser.tab({tab_id})\n" + code, "timeout": 60}, **kwargs)
+                return json.loads(reply.content[0].text)
+
+            self.assertTrue((await script(f"tab.navigate({self.nav.origin + '/draft'!r})"))["ok"])
+            WRITES.clear()
+            with self.assertRaises(McpError) as timed_out:
+                await script("print('saving')\ntab.click('text=Save')\ntab.click('text=Delete')\nprint('done')",
+                             read_timeout_seconds=timedelta(seconds=1.5))
+            self.assertIn("Timed out", str(timed_out.exception))
+            # As a TypeScript client does when its request times out.
+            await session.send_notification(mcp_types.ClientNotification(mcp_types.CancelledNotification(
+                params=mcp_types.CancelledNotificationParams(requestId=session._request_id - 1, reason="Request timed out"))))
+            await asyncio.sleep(0.3)
+
+            # The agent's next script, while the write is still in flight: what the lost one had sent.
+            after = await script("result = browser.last_script['code']")
+            self.assertEqual(after.get("result"), "client_cancelled", after)
+            previous = after["previous_script"]
+            self.assertEqual(previous["operations"], [{"route": "/api/click", "status": "unknown", "tab_id": tab_id}])
+            self.assertEqual(previous["output"], "saving\n")
+            self.assertIn("The one marked unknown was in flight and may have taken effect.", previous["hint"])
+            self.assertIn("Do not replay that script: check the page", previous["hint"])
+
+            # Checking the page, as the hint says: the write in flight took effect, and the one
+            # after it was never sent. A replay of the script would have saved and deleted again.
+            checked = await script("tab.wait_for(title='Saved', timeout=10000)\nresult = tab.info()['title']")
+            self.assertEqual(checked.get("result"), "Saved", checked)
+            self.assertNotIn("previous_script", checked, "told once")
+            await asyncio.sleep(1)
+            self.assertEqual(WRITES, ["/save"])
         self.run_scenario(run)
 
     def test_approval_stop_keeps_the_draft_and_does_not_offer_script_replay(self):

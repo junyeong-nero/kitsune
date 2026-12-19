@@ -116,7 +116,7 @@ failed call stops the script, even if caught: `wait_for` a target that may be mi
 does a call that needs the user or that policy refuses. Printed output up to the stop is returned.
 
 - Earlier writes stay applied. Observe the page and run only the remaining work; never replay
-  the script.
+  the script. After a client error with no reply (an MCP timeout), read `browser.last_script`.
 - Follow the error's `hint`. Branch on its `code`. `retryable: false` means a write may have
   taken effect: check the page before repeating it.
 - An approval stop's `failed_operation.recovery_tool` names a tool: call `browser_recover` with

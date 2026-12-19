@@ -12,6 +12,7 @@ import re
 import signal
 import sys
 import tempfile
+import threading
 import time
 
 import anyio
@@ -267,7 +268,7 @@ def _image(image):
 
 
 async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=None, helpers=None,
-                     used_tabs=None):
+                     used_tabs=None, on_abandon=None, last_script=None):
     """Fresh variables and process; preserve the host client and report every API call.
 
     Timeout/cancellation stops future mediated calls, not a bridge command already sent.
@@ -294,6 +295,11 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     bytes only when the user approved exactly them (site_helpers.approval), else the refusal, which
     raises in the script; uncaught, it is the script's result (code helper_not_approved, state).
     used_tabs, a set, gets the id of every tab an operation named or opened.
+    When the call is cancelled (the MCP client gave up, #775) the worker is killed, so no further
+    operation is sent, and on_abandon gets {operations, output}: the live list of what was sent
+    and the output so far. The operation in flight is unknown there until the bridge answers it,
+    which nothing waits for; its entry then becomes ok or failed. last_script is what the
+    script's browser.last_script returns: what the session's script before this one came to.
     """
     if not isinstance(code, str) or not code.strip() or len(code.encode("utf-8")) > CODE_LIMIT:
         return {"error": f"code must be non-empty Python, at most {CODE_LIMIT} UTF-8 bytes",
@@ -313,6 +319,17 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     name_error = False  # the script ended with an uncaught NameError (#668)
     refusals = {}  # domain -> the refusal of a site helper the script asked for (#764)
     refused = None  # the one of them the script ended with, uncaught
+    abandoned = threading.Event()  # the call was cancelled: nobody reads a reply that comes now (#775)
+
+    def request(entry, method, route, body, seconds):
+        reply = client.request(method, route, start_bridge=False, timeout=seconds,
+                               **({"json": body} if method == "POST" else {}))
+        # The bridge's answer, that is: when the wait for it timed out the bridge may still run the
+        # call, and it stays unknown, as it does for a script that is not cancelled.
+        if abandoned.is_set() and entry["status"] == "unknown" and not (
+                isinstance(reply, dict) and reply.get("code") == "timeout"):
+            entry["status"] = "failed" if failed(reply) else "ok"
+        return reply
     target_miss = False  # a call the script cannot catch stopped it for want of one target (#776)
 
     def operation_failed(reply):
@@ -356,7 +373,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
             nonlocal deadline, delivered, dropped, limited, name_error, refused, target_miss
             await send({"code": code, "tab_id": tab_id, "calls_left": OPERATION_LIMIT,
                         "seconds_left": deadline - time.monotonic(), "rendering_tabs": sorted(rendering_tabs or ()),
-                        "helpers": helpers})
+                        "helpers": helpers, "last_script": last_script})
             if rendering_tabs:
                 rendering_tabs.clear()
             while line := await process.stdout.readline():
@@ -418,9 +435,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                     remapped = None
                     while True:
                         left = max(0.001, deadline - time.monotonic())
-                        reply = await asyncio.to_thread(
-                            client.request, method, route, start_bridge=False, timeout=min(seconds, left),
-                            **({"json": body} if method == "POST" else {}))
+                        reply = await asyncio.to_thread(request, entry, method, route, body, min(seconds, left))
                         # The script's deadline, not the call's own timeout, ended the wait for it.
                         expired = (left < seconds and isinstance(reply, dict) and reply.get("code") == "timeout"
                                    and time.monotonic() >= deadline)
@@ -435,7 +450,11 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                                 and state.get("detail") == "tool_approval" and "decision" not in state):
                             break
                         asked = time.monotonic()
+                        # #775: refused and not sent again until the user allows it, so a call
+                        # cancelled while the user is asked is not one in flight.
+                        entry["status"] = "failed"
                         allowed = await approve(state.get("tool"))
+                        entry["status"] = "unknown"
                         deadline += time.monotonic() - asked
                         if allowed is not True:
                             reply = allowed if isinstance(allowed, dict) else reply
@@ -523,6 +542,11 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
             result = stopped.result
         except (ValueError, KeyError, TypeError, OSError) as error:
             result = {"error": f"Script communication failed: {type(error).__name__}", "code": "script_protocol_error"}
+        except asyncio.CancelledError:
+            abandoned.set()
+            if on_abandon is not None:
+                on_abandon({"operations": operations, "output": output})
+            raise
         finally:
             # Cancelled MCP calls also reach here. Kill the process group before draining its pipes.
             with anyio.CancelScope(shield=True):
