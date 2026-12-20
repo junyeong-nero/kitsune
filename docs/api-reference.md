@@ -293,7 +293,8 @@ keypress applies the key's default edit itself (#267), unless the page cancels
 `keydown`, `keypress` (fired for a typed character and Enter) or `beforeinput`: a
 character or Space types at the caret, replacing a selection; Backspace/Delete remove
 the selection or the character before/after the caret; arrows, Home and End move the
-caret, and with Shift extend the selection; Control/Meta+A selects all. Words are
+caret, and with Shift extend the selection; Control/Meta+A selects all except in
+[CodeMirror 6](#post-apifill), where the whole document may not be in the DOM. Words are
 Alt+arrow/Backspace/Delete on macOS and Control+ them elsewhere; on macOS
 Meta+Left/Right/Backspace/Delete reach the line boundary and Meta+Up/Down the
 whole text, elsewhere Control+Home/End. Up/Down move between a textarea's own lines
@@ -637,7 +638,7 @@ only `error`. MCP tools return these failures with `isError: true` (see
 | `code` | Meaning | `retryable` |
 |---|---|---|
 | `not_found` | No element matches the selector (also `No target`, `from/to element not found`; a scoped `browser_snapshot`/`browser_dom` reports `Selector not found: …` with `state.selector`); after an [actionability wait](#actionability-wait), `state` has `timeoutMs` and `elapsed`. When the selector names a tag no element has but elements carry as their ARIA role (`article` for `role="article"`, as snapshots print it), the `hint` names `[role=article]` and `role=article` (#628). When a CSS selector reads a snapshot's `action` or `testid` state as an attribute (`button[action="/bookmark/t833"]`, `[testid="retweet-post-t833"]`), the `hint` names the selector that matches: `form[action="/bookmark/t833"] button` (with `*=` when the form's `action` also holds a query) or `[data-testid="retweet-post-t833"]` (#653), unless exactly one element is what it means, which is then used (#670, see [Snapshots](#browser_snapshottab_idnone-selectornone-refnone-max_depthnone-textfalse)); `browser_query` adds that `hint` to an empty result | true |
-| `not_editable` | A native field targeted by fill, type, editable-content or form-fill is readonly or disabled (including a disabled fieldset). `state.reason` is `readonly` or `disabled`; `state.tag` names the resolved field, including inside shadow roots. Nothing was focused, changed or dispatched for that field. Use the page's own control, such as its date picker, or an editable field. Earlier successful fields/operations remain completed | false |
+| `not_editable` | A native field targeted by fill, type, editable-content or form-fill is readonly or disabled (including a disabled fieldset). `state.reason` is `readonly` or `disabled`; `state.tag` names the resolved field, including inside shadow roots. Nothing was focused, changed or dispatched for that field. Use the page's own control, such as its date picker, or an editable field. `codemirror_document` means a [whole-document operation](#post-apifill) was refused in CodeMirror 6. Earlier successful fields/operations remain completed | false |
 | `value_rejected` | Fill, type or form-fill wrote a value a `date`, `time`, `datetime-local`, `month`, `week`, `number`, `range` or `color` input did not keep (`05/03/2026` in a date input reads back as `""`; a range clamps; a color falls back). `state` has `type`, `expected_format`, `written`, the field's `value` (its previous value, put back) and `min`/`max`/`step` when set. No event was dispatched. A value the field keeps but that breaks its `min`/`max`/`step` is not an error: the result has `invalid: {reason, value, min, max}` (`reason` is `rangeUnderflow`, `rangeOverflow` or `stepMismatch`) and a `hint`. Snapshots list these inputs as `textbox "Departure" [type=date min=2026-04-01 max=2027-04-01 value=""]` | false |
 | `not_fillable` | `browser_type` (`type`/`fill` modes) or a `browser_form_fill` key found no field to write. The target is not a field (`fill` and `browser_form_fill`: input, textarea or select; `type`: input, textarea or `contenteditable` region) and has none in its open or closed shadow roots, searched through nested hosts up to 8 roots deep (`fill` and `browser_form_fill` also look in its light DOM). Nothing was written. `state.tag` is the target's tag; `state.reason` is `no_field`, or `shadow_depth` when its shadow roots nest deeper than 8. On an ARIA slider or spinbutton (`state.role`) that `fill` cannot step (no numeric `aria-valuenow`), that `type` mode targets, or that a `browser_form_fill` key names, the hint names the keyboard alternative (click it to focus it, then arrow keys with `browser_press_key` `repeat`), and for `type` and `browser_form_fill` on a slider with `aria-valuenow` also `fill` | true |
 | `value_not_reached` | `fill` on an ARIA slider or spinbutton did not make `aria-valuenow` the value (see [`/api/fill`](#post-apifill)). `state` has `role`, `value` (where it stopped), `target`, `min`, `max`, `keys` and `reason`: `out_of_range` (the value is outside `aria-valuemin`/`aria-valuemax`; nothing was pressed), `stepped_past` (its steps skip the value), `stuck` (it stopped moving: at an end, disabled, ignoring synthetic keys, or rendering only on an animation frame), `moved_away` (its arrow keys moved it away from the value and the other arrow keys did not move it), `key_limit` (1,000 keys) or `time_limit` (20 s). Also a check of an element with role `checkbox`, `switch` or `radio` whose `aria-checked` is not the requested state afterwards (see [`/api/check`](#post-apicheck)): `state` has `role`, `checked` (`aria-checked` now), `target`, `clicked` and `reason`: `unchanged` (the click left it as it was), `other_state` (it changed to another state), `replaced` (the page replaced the element) or `radio` (unchecking a selected radio; nothing was clicked) | true for `out_of_range` and `radio`, else false |
@@ -3184,7 +3185,7 @@ Replaces `browser_fill` and `browser_set_editable_content`.
 | Mode | Behavior | Bridge endpoint |
 |---|---|---|
 | `type` | Input/textarea append; contenteditable inserts at caret (end if outside); `clear=True` replaces | `/api/type` |
-| `fill` | Always replace the field value with native setter and input/change events; ignores `clear` | `/api/fill` |
+| `fill` | Replace the field or editor value; ignores `clear` (see [CodeMirror 6 exception](#post-apifill)) | `/api/fill` |
 | `editable` | Contenteditable inserts at caret (end if outside); input/textarea append; `clear=True` replaces | `/api/set-editable-content` |
 
 Input/textarea `type` and `editable` append to the value regardless of selection; use
@@ -4238,6 +4239,13 @@ roots of hosts nested inside it, up to 8 roots deep (closed roots through Firefo
 `/api/form-fill` use the same lookup. When `/api/fill`, `/api/type` or a
 `/api/form-fill` key cannot reach a field, the result is a `not_fillable`
 [action error](#action-errors).
+
+CodeMirror 6 may mount only part of a document in its `.cm-content` editing host. A DOM
+selection cannot guarantee a whole-document edit. On that host, `/api/fill` (even an empty
+value), `/api/type` and `/api/set-editable-content` with `clear: true`, and synthetic Select All
+are refused before focus or event dispatch with `not_editable`, `state.reason: codemirror_document`
+and `retryable: false`. Use a whole-document control the page provides, not a clear-and-retype
+sequence. This restriction does not apply to ordinary `contenteditable` editors.
 
 An ARIA slider or spinbutton (`role=slider`/`spinbutton` with a numeric `aria-valuenow` and
 no native field) has no value to assign, so `/api/fill` sets it with keys, in the page, in

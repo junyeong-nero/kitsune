@@ -860,8 +860,9 @@ class Tab:
         result then has replaced, their count: unfold before reading); or it is not displayed
         (numbers is then None). Do not take an estimated read for the whole file.
 
-        Before replacing the text, scroll the editor's scroll container and read again until
-        the numbers you have read run from 1 without a gap and a read has below == 0.
+        A read cut at 80,000 UTF-16 code units adds truncated=True: the last line may be cut
+        and the line numbers still cover all mounted lines. Discard this read. Even gap-free
+        coverage across scrolls is not a snapshot: the document can change between reads.
         tab.query(".cm-line", ["text"]) trims each line, and the page's Markdown collapses spaces.
         Raises ValueError for a target that is no such editor and holds none.
         """
@@ -879,7 +880,8 @@ class Tab:
         return {"lines": result["markdown"].split("\n") if count else [], "numbers": numbers,
                 "partial": read.get("partial", False), "above": read.get("above", 0), "below": read.get("below", 0),
                 "estimated": read.get("estimated", False),
-                **({"replaced": read["replaced"]} if read.get("replaced") else {})}
+                **({"replaced": read["replaced"]} if read.get("replaced") else {}),
+                **({"truncated": True} if result.get("truncated") else {})}
 
     def links(self, *, internal_only: bool = False) -> list[dict]:
         return self._request("/api/links", {"internalOnly": internal_only})["links"]

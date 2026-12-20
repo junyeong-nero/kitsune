@@ -132,19 +132,43 @@ class RealBrowserCodeEditorTests(harness.RealBrowserTestCase):
         self.assertEqual(self.call("/api/query", {"tabId": tab, "selector": ".cm-line"})["editor"],
                          {**direct["editor"], "trimmed": True})
 
+    def test_a_background_editor_that_stops_rendering_reports_the_unread_tail(self):
+        tab = self.open_tab(self.site.origin + "/")
+        # Hidden tabs may stop delivering scroll events. Freeze the window deterministically.
+        self.assertNotIn("error", self.call("/api/js", {"tabId": tab, "code": (
+            "document.querySelector('.cm-scroller').addEventListener('scroll', "
+            "event => event.stopImmediatePropagation(), true)")}))
+        ran = self.script(tab, docs_block("**Collecting a numbered file."))
+        self.assertTrue(ran.get("ok"), ran)
+        self.assertEqual(ran["result"], {"complete": False, "stop": "no progress", "gaps": [[19, 120]],
+                                         "lines": {str(n): line for n, line in enumerate(FILE[:18], 1)}})
+
     def test_a_script_reads_a_whole_file_by_scrolling_its_editor(self):
         tab = self.open_tab(self.site.origin + "/")
+        # In this isolated profile, allow the fixture to render every viewport. Hidden Zen tabs
+        # can throttle scroll events for seconds; the stalled case is tested separately.
+        self.assert_ok(self.call("/api/switch-tab", {"tabId": tab}))
         # docs/python-api.md, "Code editors", as it is written there.
-        ran = self.script(tab, docs_block("**Before replacing an editor's text"))
+        loop = docs_block("**Collecting a numbered file.")
+        ran = self.script(tab, loop)
         self.assertTrue(ran.get("ok"), ran)
-        self.assertEqual(ran["result"], {"complete": True, "lines": {str(n): line for n, line in enumerate(FILE, 1)}})
+        self.assertEqual(ran["result"], {"complete": True, "stop": "covered", "gaps": [],
+                                         "lines": {str(n): line for n, line in enumerate(FILE, 1)}})
         self.assertEqual(ran["output"], "")
-        # A limit that ends the script keeps the lines read, each at its number, and not as the whole file.
-        with patch.object(script_runner, "OPERATION_LIMIT", 9):
-            cut = self.script(tab, docs_block("**Before replacing an editor's text"))
-        self.assertEqual((cut["code"], cut["result"]["complete"]), ("script_operation_limit", False), cut)
-        self.assertEqual(cut["result"]["lines"]["19"], FILE[18])
-        self.assertLess(len(cut["result"]["lines"]), len(FILE))
+        # #799: 9 lines per step instead of the old loop's 10. On this fixture that takes
+        # 13 scrolls (top included) instead of 12. With one read per scroll and bounds,
+        # that is 27 calls instead of 25; only reads may repeat while rendering.
+        operations = ran["operations"]["by_route"]
+        self.assertEqual(operations["/api/scroll"], 13)
+        self.assertLessEqual(operations["/api/markdown"], 5 + 12 * 2)
+        # Start at the bottom, wait for the top to mount, and stop before a refused call.
+        with patch.object(script_runner, "OPERATION_LIMIT", 15):
+            cut = self.script(tab, loop)
+        self.assertTrue(cut.get("ok"), cut)
+        partial = cut["result"]
+        self.assertEqual((partial["complete"], partial["stop"]), (False, "budget"))
+        self.assertEqual(partial["lines"]["19"], FILE[18])
+        self.assertEqual(partial["gaps"], [[len(partial["lines"]) + 1, len(FILE)]])
         # In the middle of the file the first line is still mounted, as the cursor's line is in
         # CodeMirror: the numbers jump from it to the lines in view.
         middle = self.script(tab, "tab.scroll('top', target='.cm-scroller'); tab.scroll('down', 1000, target='.cm-scroller')\n"
@@ -199,6 +223,9 @@ class RealBrowserCodeEditorTests(harness.RealBrowserTestCase):
         # An editor that is not displayed has nothing to measure.
         self.assertEqual(read["hidden"], {"lines": ["x", "y"], "numbers": None, "partial": True, "above": 0, "below": 0,
                                           "estimated": True})
+        loop = docs_block("**Collecting a numbered file.")
+        wrapped = self.script(tab, loop.replace('".cm-content", ".cm-scroller"', '"#wrap", "#wrap"'))
+        self.assertEqual(wrapped.get("result"), {"complete": False, "stop": "estimated", "gaps": None, "lines": {}}, wrapped)
 
     def test_a_masked_editor_is_not_read(self):
         tab = self.open_tab(self.site.origin + "/")

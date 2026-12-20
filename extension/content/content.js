@@ -3110,6 +3110,17 @@
     return host;
   }
 
+  // CodeMirror 6 owns the document; its editing host can contain just a viewport. Even
+  // the absence of a gap is no guarantee that a DOM range covers the whole model (#796).
+  function refuseEditorReplacement(el) {
+    if (!isEditableRegion(el)) return null;
+    const host = editingHost(el);
+    if (!host.matches?.('.cm-content')) return null;
+    return { ...actionError('Cannot safely select or replace the whole CodeMirror document; nothing was changed',
+      'not_editable', 'The editor may show only part of the document. Use a whole-document control provided by the page.',
+      { tag: host.tagName.toLowerCase(), reason: 'codemirror_document' }), retryable: false };
+  }
+
   function selectionInside(el) {
     const selection = (docOf(el).defaultView || window).getSelection();
     if (!selection?.rangeCount) return null;
@@ -3269,7 +3280,7 @@
     if (!['INPUT', 'TEXTAREA'].includes(el.tagName) && !isEditableRegion(el)) {
       return notFillable(el, 'input or textarea');
     }
-    const refused = refuseFieldWrite(el);
+    const refused = refuseFieldWrite(el) || (clear && refuseEditorReplacement(el));
     if (refused) return refused;
     lastActedElement = lastFilledField = el;
 
@@ -3309,7 +3320,7 @@
 
     const target = getEditableTarget(el);
     if (!target) return { error: 'Element is not editable' };
-    const refused = refuseFieldWrite(target);
+    const refused = refuseFieldWrite(target) || (clear && refuseEditorReplacement(target));
     if (refused) return refused;
     lastFilledField = target;
 
@@ -3582,6 +3593,8 @@
   // sees beforeinput and input (#255). prevented: the page cancelled the replacement or the
   // clearing, so the content is as the page left it (#289).
   function fillEditable(host, value, pierced) {
+    const refused = refuseEditorReplacement(host);
+    if (refused) return refused;
     lastActedElement = lastFilledField = host;
     const range = docOf(host).createRange();
     range.selectNodeContents(host);
@@ -6620,6 +6633,8 @@
     // As for a user's key, the field has focus, and an editor a caret: where it was if inside
     // the target, else at the target's end.
     if (field && isEditableRegion(field)) {
+      const refused = selectAllKey(opts.key, mods) && refuseEditorReplacement(field);
+      if (refused) return refused;
       const at = isEditableRegion(target) ? target : field;
       if ((docOf(at).defaultView || window).getSelection && !selectionInside(at)) placeEditableCaret(at);
     } else if (field && activeElement() !== field) {

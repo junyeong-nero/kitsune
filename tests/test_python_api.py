@@ -363,6 +363,17 @@ class TabRequestTests(BridgeTestCase):
                              [f"These rows are lines of an editor: {lost}. tab.editor(target) reads its lines as they "
                               "are, with the number of each in the file"])
 
+    def test_editor_reports_a_cut_even_when_the_whole_file_is_mounted(self):
+        # #799: the cut may be inside the last line, with no missing line number to give it away.
+        text = "x" * 80000
+        self.reply("/api/markdown", {"markdown": text, "length": len(text), "editor": {"lines": 1}})
+        whole = self.tab.editor(".cm-content")
+        self.assertNotIn("truncated", whole)
+        self.reply("/api/markdown", {"markdown": text, "length": len(text) + 1, "editor": {"lines": 1}, "truncated": True})
+        with self.assertWarnsRegex(UserWarning, "Editor text was cut"):
+            self.assertEqual(self.tab.editor(".cm-content"), {**whole, "truncated": True})
+        self.assertEqual(len(self.bridge.requests), 2)
+
     def test_query_warns_when_a_field_was_clipped(self):
         # #613: a clipped text field read like the element's whole text.
         self.reply("/api/query", {"items": [{"text": "x" * 400}], "count": 1, "total": 1, "truncated": False,

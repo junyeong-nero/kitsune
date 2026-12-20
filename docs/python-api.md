@@ -308,40 +308,92 @@ space the editor leaves.
   reading;
 - the editor is not displayed, and nothing can be measured (`numbers` is `None`).
 
-**Before replacing an editor's text, read all of it:** scroll the editor's scroll container and
-read again, placing each line at its number, until a read has `below == 0`:
+**Check `part.get("truncated")` too.** If the bridge cuts a read at 80,000 UTF-16 code units,
+`tab.editor` warns and adds `truncated: True`. Even with `partial: False`, the last returned line
+may be cut and `numbers` may describe more lines than came back. Discard that read.
+
+**Collecting a numbered file.** For a single window, use `tab.editor` alone. To try to read a
+whole file in `browser_run_python`, scroll the editor's own container by less than its height so
+successive windows overlap. A scroll does not wait for the editor to mount new lines. Poll for
+new *numbers*, not new text or a different last line: even the last line can hold the cursor.
 
 ```python
 editor, scroller = ".cm-content", ".cm-scroller"
-step = int(tab.bounds(scroller)["height"])
-tab.scroll("top", target=scroller)
-found = {}                                   # line number -> line
-result = {"complete": False, "lines": found}  # set first: a limit keeps result
-part = tab.editor(editor)
-while not part["estimated"]:
-    found.update(zip(part["numbers"], part["lines"]))
-    if not part["below"]:
-        break
-    last = part["numbers"][-1]
-    tab.scroll("down", step, target=scroller)
-    for _ in range(6):                       # a scroll does not wait: until other lines are mounted
-        time.sleep(0.5)
-        part = tab.editor(editor)
-        if part["estimated"] or part["numbers"][-1] != last:
-            break
-result["complete"] = not part["estimated"] and sorted(found) == list(range(1, len(found) + 1))
+result = {"complete": False, "stop": "budget", "gaps": None, "lines": {}}
+
+def room(calls):
+    return browser.calls_left >= calls and browser.seconds_left >= 2
+
+def collect():
+    if not room(3):                         # bounds, scroll, read
+        return "budget"
+    step = max(1, int(tab.bounds(scroller)["height"] * 0.9))
+    direction, total, unchanged = "top", None, 0
+    while room(2):
+        moved = tab.scroll(direction, step, target=scroller)["scrolled_by"]
+        if direction == "down" and not moved:
+            return "no progress"
+        found = result["lines"]
+        for _ in range(5 if direction == "top" else 2):
+            if not room(1):
+                return "budget"
+            if moved:
+                time.sleep(0.3)
+            part = tab.editor(editor)
+            if part.get("truncated"):
+                return "truncated"
+            if part["estimated"] or part["numbers"] is None:
+                return "estimated"
+            window = dict(zip(part["numbers"], part["lines"]))
+            if not window:
+                continue
+            end = max(window) + part["below"]
+            if direction == "top" and moved and end > 1 and not {1, 2} <= window.keys():
+                continue                    # line 1 alone may just be the cursor
+            if (total is not None and end != total) or any(
+                found[n] != window[n] for n in found.keys() & window.keys()
+            ):
+                return "changed"
+            if window.keys() - found.keys():
+                break
+        else:
+            # CodeMirror can scroll through several screens of already mounted lines.
+            unchanged += 1
+            if direction == "top" or unchanged >= 5:
+                return "no progress"
+            continue
+
+        unchanged = 0
+        total = end
+        lines = found | window
+        edges = [0, *sorted(lines), total + 1]
+        gaps = [[a + 1, b - 1] for a, b in zip(edges, edges[1:]) if b > a + 1]
+        if len(json.dumps([gaps, lines])) > 14000:
+            return "output budget"
+        result.update(lines=lines, gaps=gaps)
+        if not gaps:
+            return "covered"
+        direction = "down"
+    return "budget"
+
+result["stop"] = collect()
+result["complete"] = result["stop"] == "covered"
 ```
 
-The file is then `"\n".join(found[n] for n in sorted(found))`. `complete` stays `False` when the
-reads left a hole, a read was estimated, or a limit ended the script. Then do not replace the
-text from what was read: go on in another script, or read the file another way the app offers,
-such as a raw view or a download link. Each window costs three or four of a script's 100 calls
-and about a second, so a file of a few hundred lines takes most of a script's calls and a
-`timeout` above the default 30 s, and `result` holds 16,000 bytes
-([Execution limits](#execution-limits)). To go on in another script, leave out the scroll to the
-top and add to the lines the script before returned. An editor with sensitive text
-is not read this way, and an editor that draws its lines outside an editable element (Monaco) is
-not recognized: `tab.editor` raises `ValueError` for both.
+`gaps` lists the inclusive ranges missing from the accepted reads, including the tail, or is
+`None` before the first accepted read. For example, lines 1 and 41–42 with `below: 0` still leave
+`[[2, 40]]`. `stop` says why the scan ended. The scan stops after five consecutive downward scrolls
+without new lines or when scrolling stops moving. A hidden tab can throttle rendering long enough
+for the scan to miss a range or stall. It checks the call and time budgets even on retries
+and leaves space in the 16,000-byte reply ([Execution limits](#execution-limits)).
+
+When `complete` is true, `"\n".join(result["lines"][n] for n in sorted(result["lines"]))` gives
+the collected text **inside the script** (JSON turns number keys into strings). This means
+coverage, not a consistent snapshot. A change in line count or conflicting text at a shared
+number stops the scan, but an edit outside the overlap can go unnoticed. **Do not use this scan as
+proof that replacing the file is safe.** For missing or uncertain text, use the app's raw view
+or download instead. `tab.editor` raises `ValueError` for sensitive text and for an editor that
+draws its lines outside an editable element (Monaco).
 
 ## Inspecting
 
@@ -394,6 +446,7 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 ### Editing and focus
 
 - `fill` replaces the entire value; `type` appends (or inserts at the caret in contenteditable). For caret-sensitive edits in native inputs, use `press` with a character.
+- **CodeMirror 6:** The `.cm-content` editing host may hold only part of the document. `fill` (including `fill(target, "")`), `type` or `insert` with `clear=True`, and synthetic Select All [fail before editing](api-reference.md#post-apifill) with `not_editable` (`state.reason: codemirror_document`). Use a whole-document control the page provides instead of clearing and retyping.
 - `press(target=...)` dispatches to that element without focusing it; omit `target` to send to the currently focused element. Inspect `effect` and `prevented`—and read the page—rather than relying on `ok` alone.
 
 ### Settling: read the result, wait for a condition, sleep last
