@@ -182,6 +182,12 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertEqual(image.mimeType, "image/png" if data.startswith(b"\x89PNG") else "image/jpeg")
             self.assertTrue(data.startswith((b"\x89PNG", b"\xff\xd8\xff")))
             self.assertLessEqual(len(image.data), 950000, "the preview browser_take_screenshot returns")
+            # #802: explicitly returning the same preview again still delivers an image.
+            repeat = await session.call_tool("browser_run_python", {
+                "code": f"result = browser.tab({opened}).screenshot(preview=True)"})
+            self.assertFalse(repeat.isError, repeat)
+            self.assertEqual(repeat.content[0].type, "image")
+            self.assertEqual(repeat.content[0].data, image.data)
             closed = await session.call_tool("browser_run_python", {"code": (
                 f"browser.tab({opened}).close()\n"
                 'result = [t["id"] for t in browser.tabs()]')})
