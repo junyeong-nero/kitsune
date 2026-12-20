@@ -54,9 +54,10 @@ class Element extends EventTarget {
   setAttribute(key, value) { this.attrs[key] = String(value); }
   removeAttribute(key) { delete this.attrs[key]; }
   descendants() { return this.children.flatMap(child => [child, ...child.descendants()]); }
-  // Tag names and [contenteditable="…"], the selectors fill and type use.
+  // Tag names, classes and [contenteditable="…"], the selectors fill and type use.
   matches(selector) {
     return String(selector).split(',').map(part => part.trim()).some(part => {
+      if (part.startsWith('.')) return this.attrs.class?.split(/\s+/).includes(part.slice(1));
       const editable = /^\[contenteditable="(.*)"\]$/.exec(part);
       return editable ? this.attrs.contenteditable === editable[1] : part.toUpperCase() === this.tagName;
     });
@@ -306,6 +307,30 @@ const refOf = (snapshot, el, label) => {
     flash.isConnected = false;
   });
   assert.equal(transient.unchanged, true, 'an element added and removed again is not');
+
+  // 11. No gap is required to refuse a whole-document operation on CodeMirror (#796).
+  // A textbox ref, a wrapper and a descendant all lead to the same editing host.
+  reset();
+  restoreSource();
+  host.setAttribute('class', 'cm-content other');
+  for (const message of [
+    { action: 'fill', selector: sourceRef, value: 'replacement' },
+    { action: 'fill', selector: '#wrapper', value: '' },
+    { action: 'type', selector: '#previous', text: 'replacement', clear: true },
+    { action: 'setEditableContent', selector: '#source', value: 'replacement' },
+    { action: 'keypress', selector: '#source', key: 'a', modifiers: { ctrl: true } },
+  ]) {
+    const result = await send(message);
+    assert.equal(result.code, 'not_editable', JSON.stringify(result));
+    assert.equal(result.retryable, false);
+    assert.equal(result.state.reason, 'codemirror_document');
+    assert.equal(result.ok, undefined);
+    assert.equal(host.textContent, '이전 문장');
+    assert.equal(host.focused, 0);
+    assert.deepEqual(host.events, []);
+    assert.equal(selection.rangeCount, 0);
+    assert.deepEqual(commands, []);
+  }
 
   console.log('Editor textbox and fill checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

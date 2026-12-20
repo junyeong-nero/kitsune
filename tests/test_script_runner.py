@@ -1319,6 +1319,54 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(full["result"]["next"], len(full["result"]["rows"]))
             self.assertTrue(0 < full["result"]["next"] < 49, full["result"]["next"])
 
+    async def scan_editor(self, *windows, timeout=30):
+        # #799: run the documented loop. Each poll gets one frame; the last stays mounted.
+        frames = iter(windows)
+        client = Client({"/api/bounds": {"height": 200}, "/api/scroll": {"scrolled_by": 180},
+                         "/api/markdown": lambda: next(frames, windows[-1])})
+        code = "time.sleep = lambda seconds: None\n" + docs_block("**Collecting a numbered file.")
+        ran = await script_runner.run_python(code, client, timeout=timeout, tab_id=7)
+        self.assertTrue(ran.get("ok"), ran)
+        self.assertNotIn("truncated", ran)
+        return ran["result"], [route for _, route, _ in client.calls]
+
+    async def test_documented_editor_scan_waits_for_new_numbers_and_reports_internal_gaps(self):
+        # A pinned last line means below and the last number never change. The old viewport
+        # persists for a poll after each scroll, even on the way back to the top.
+        top = {"markdown": "  a\n\n  a\n", "editor": {"lines": 4, "partial": True, "runs": [[1, 3], [7, 1]]}}
+        middle = {"markdown": "  a\n  a\n\n", "editor": {"lines": 4, "partial": True, "runs": [[3, 3], [7, 1]]}}
+        bottom = {"markdown": "\n  a\n", "editor": {"lines": 3, "partial": True, "runs": [[5, 3]], "above": 4}}
+        result, calls = await self.scan_editor(bottom, top, top, middle, middle, bottom)
+        self.assertEqual(result, {"complete": True, "stop": "covered", "gaps": [],
+                                  "lines": {"1": "  a", "2": "", "3": "  a", "4": "  a", "5": "", "6": "  a", "7": ""}})
+        self.assertEqual((calls.count("/api/scroll"), calls.count("/api/markdown")), (3, 6))
+        # Real CodeMirror can move three screens before the next line mounts (#799).
+        buffered, _ = await self.scan_editor(*([top] * 7), middle, bottom)
+        self.assertEqual(buffered, result)
+        stalled, calls = await self.scan_editor(top, bottom)
+        self.assertEqual((stalled["complete"], stalled["stop"], stalled["gaps"]), (False, "no progress", [[4, 4]]))
+        self.assertEqual((calls.count("/api/scroll"), calls.count("/api/markdown")), (7, 12))
+
+    async def test_documented_editor_scan_rejects_changes_uncertain_reads_and_budget_overruns(self):
+        top = {"markdown": "abc\ndef", "editor": {"lines": 2, "partial": True, "runs": [[1, 2]], "below": 2}}
+        for stop, frame in (
+            ("changed", {**top, "markdown": "abc\nnew"}),  # same numbers: check before retrying
+            ("changed", {"markdown": "new\nghi\njkl", "editor": {"lines": 3, "partial": True, "runs": [[2, 3]], "above": 1}}),
+            ("changed", {"markdown": "abc\ndef\nghi", "editor": {"lines": 3}}),
+            ("estimated", {**top, "editor": {**top["editor"], "estimated": True}}),
+            ("truncated", {"markdown": "abc\ndef\nghi\njkl", "editor": {"lines": 4}, "truncated": True}),
+            ("output budget", {"markdown": "abc\ndef\nghi\n" + "큰" * 6000, "editor": {"lines": 4}}),
+        ):
+            with self.subTest(stop=stop):
+                result, calls = await self.scan_editor(top, frame)
+                self.assertEqual(result, {"complete": False, "stop": stop, "gaps": [[3, 4]], "lines": {"1": "abc", "2": "def"}})
+                self.assertEqual(len(calls), 5)
+        with patch.object(script_runner, "OPERATION_LIMIT", 5):
+            result, calls = await self.scan_editor(top)
+        self.assertEqual((result["stop"], result["gaps"], len(calls)), ("budget", [[3, 4]], 5))
+        result, calls = await self.scan_editor(top, timeout=1)
+        self.assertEqual((result, calls), ({"complete": False, "stop": "budget", "gaps": None, "lines": {}}, []))
+
     async def test_what_a_limit_keeps_is_the_output_and_the_result_not_other_variables(self):
         # #782: what docs/python-api.md says is recoverable, at both limits.
         collect = ("rows = []\n{keep}"
