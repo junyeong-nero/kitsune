@@ -40,8 +40,8 @@ _REF = re.compile(r"e\d+")
 _TARGET_FORMS = "a CSS selector, a text= or role= selector, or a snapshot ref such as e12"
 # What drag's TypeError adds: an agent passed {"x": 400, "y": 150} points (#722), which offsets express (#721).
 _DRAG_TARGET_NOTE = ("; drag takes elements, not coordinates. For points on an element, pass offsets in pixels "
-                     "from its top-left corner: tab.drag('canvas', 'canvas', from_offset=(100, 100), "
-                     "to_offset=(300, 300))")
+                     "from its top-left corner, not viewport coordinates: "
+                     "tab.drag('canvas', 'canvas', from_offset=(100, 100), to_offset=(300, 300))")
 # tab.query rows without a limit, and the content script's ceiling (QUERY_LIMIT).
 _QUERY_DEFAULT_LIMIT = 50
 _QUERY_MAX_LIMIT = 500
@@ -1079,11 +1079,15 @@ class Tab:
 
     def click(self, target: str, *, button: str | None = None, modifiers: list[str] | None = None,
               wait: bool = False, timeout: int = 10000, expect: dict | None = None, first: bool = False,
-              confirm: str | None = None, hold_ms: int = 0) -> dict:
-        """Click an element with synthetic events; tabs the click opens come back in opened_tabs,
-        and a menu, listbox or dialog it opens in opened_popup. hold_ms (0-10000) keeps the button
-        pressed that long, for long-press controls. A click, like any action, that leaves the page
-        looking like it is still rendering has rendering in its result and warns as navigate does.
+              confirm: str | None = None, hold_ms: int = 0, **unsupported) -> dict:
+        """Click the element's center with synthetic events, e.g. tab.click('#board', button='right').
+        No position=, element offsets or viewport coordinates, even for right-click. For a drag
+        between points on a canvas or SVG, see tab.drag's from_offset and to_offset.
+
+        Tabs the click opens come back in opened_tabs, and a menu, listbox or dialog it opens in
+        opened_popup. hold_ms (0-10000) keeps the button pressed that long, for long-press controls.
+        A click, like any action, that leaves the page looking like it is still rendering has
+        rendering in its result and warns as navigate does.
 
         The click returns once the page has reacted (at least 0.4 s in a visible tab and 1.1 s in a
         hidden one, at most 1.5 s, or 4 s while requests it started are pending), with what changed in
@@ -1096,6 +1100,12 @@ class Tab:
         a wait, which a script can catch: try: tab.wait_for(target=..., timeout=500), then
         except KitsuneError: to go on without it. For a text= or role= target the wait also raises
         when several match; for CSS it checks the first match only."""
+        if "position" in unsupported:
+            raise TypeError("tab.click does not support position= (element offsets or viewport coordinates). "
+                            "It clicks only the element's center, including tab.click(target, button='right'). "
+                            "Nothing was clicked.")
+        if unsupported:
+            raise TypeError(f"Tab.click() got an unexpected keyword argument {next(iter(unsupported))!r}")
         body = _action_target(target)
         if button is not None:
             body["button"] = button
@@ -1219,11 +1229,10 @@ class Tab:
              expect: dict | None = None, first: bool = False, confirm: str | None = None) -> dict:
         """Drag source onto destination with HTML5 drag events, else pointer events (via says which).
 
-        The press is at source's center, or at from_offset, (dx, dy) pixels from source's top-left
-        corner (as Playwright's source_position); the release at destination's center, or at
-        to_offset from its top-left corner. With offsets, source and destination may be one
-        element: tab.drag('canvas', 'canvas', from_offset=(100, 100), to_offset=(300, 300)) draws
-        from (100, 100) to (300, 300) on it. A page may capture the synthetic pointer
+        On one canvas or SVG: tab.drag('#board', '#board', from_offset=(100, 100), to_offset=(300, 300)).
+        Offsets are (dx, dy) in CSS pixels from each element's top-left corner, not viewport
+        coordinates or SVG units. Omit either to use that element's center. With offsets the result's
+        points are the press and release in viewport coordinates. A page may capture the synthetic pointer
         (setPointerCapture); its pointer events then go to the capturing element.
         """
         # The extension reads refs given as from/to, as the core browser_drag sends them.

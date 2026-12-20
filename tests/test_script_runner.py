@@ -313,6 +313,16 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([entry["status"] for entry in result["operations"]], ["ok"])
                 self.assertIn("do not replay", result["hint"])
 
+    async def test_canvas_help_and_unsupported_click_position_stay_local(self):
+        client = Client()
+        result = await script_runner.run_python(
+            "help(tab.drag); tab.click('#board', button='right', position={'x': 10, 'y': 20})", client, tab_id=7)
+        self.assertEqual(result["code"], "script_error")
+        self.assertIn("tab.drag('#board', '#board', from_offset=(100, 100), to_offset=(300, 300))", result["output"])
+        self.assertIn("does not support position=", result["output"])
+        self.assertIn("center", result["output"])
+        self.assertEqual(client.calls, [])
+
     async def test_method_help_is_local_and_unrelated_type_errors_are_not_rewritten(self):
         client = Client()
         result = await script_runner.run_python("help(tab.find); help(tab.snapshot)", client, tab_id=7)
@@ -709,11 +719,14 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(hint, content, "the extension's ambiguous_target hint is the text the script host rewrites")
         failure = {"error": "2 elements match the selector; nothing was dispatched", "code": "ambiguous_target",
                    "retryable": False, "hint": f"Act on one element: pass its ref or a more specific selector. {hint}",
-                   "state": {"selector": "input", "matches": 2, "candidates": []}}
+                   "state": {"selector": "input", "matches": 2, "candidates": [
+                       {"ref": "e2", "role": "textbox", "name": "City", "context": "Billing"},
+                       {"ref": "e3", "role": "textbox", "name": "City", "context": "Shipping"}]}}
         client = Client({"/api/fill": failure})
         result = await script_runner.run_python("tab.fill('input', 'x')", client, tab_id=7)
         self.assertEqual(result["code"], "script_operation_failed")
         self.assertEqual(result["failed_operation"]["code"], "ambiguous_target")
+        self.assertEqual(result["failed_operation"]["state"], failure["state"])
         self.assertIn("first=True acts on the first match.", result["failed_operation"]["hint"])
         self.assertNotIn("first: true", json.dumps(result))
 

@@ -447,10 +447,10 @@ async function main() {
   assert.equal(restarted.sent.at(-1).from, internalA);
   assert.equal(restarted.sent.at(-1).to, internalB);
   documents[1] = { send: async () => ({ error: 'Several targets', code: 'ambiguous_target',
-    state: { candidates: [{ ref: internalA }, { ref: internalB }] } }) };
+    state: { candidates: [{ ref: internalA, context: 'Items' }, { ref: internalB, context: 'Taxes' }] } }) };
   const ambiguous = await restarted.send('click');
-  assert.deepEqual(ambiguous.state.candidates.map(item => item.ref),
-    [surfaces.target_ref, surfaces.tree[0].ref]);
+  assert.deepEqual(ambiguous.state.candidates,
+    [{ ref: surfaces.target_ref, context: 'Items' }, { ref: surfaces.tree[0].ref, context: 'Taxes' }]);
   documents[1] = { send: async msg => ({ error: `Timed out waiting for "${msg.selector}"`, selector: msg.selector }) };
   const timedOut = await restarted.send('waitForElement', { selector: surfaces.target_ref });
   assert.equal(timedOut.selector, surfaces.target_ref);

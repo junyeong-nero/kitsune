@@ -443,6 +443,57 @@ async function testPlaywrightSelectorsStayStrict() {
   }
 }
 
+// #804: only repeated role/name pairs need a label. The chosen ref acts without a new snapshot.
+async function testAmbiguousSectionAndRowLabels() {
+  const buttons = ['Add Row', 'Add Row', 'Add Row', 'Delete'].map(text => h('button', {}, text));
+  const body = h('body', {}, h('section', { 'aria-label': 'Shipping' }, buttons[0]),
+    h('section', { 'aria-labelledby': 'billing' }, h('span', { id: 'billing' }, '  Billing  details '), buttons[1]),
+    h('section', {}, h('h2', {}, 'Items'), h('div', {}, buttons[2])),
+    h('section', { 'aria-label': 'Unrelated' }, buttons[3]));
+  const send = load({ html: h('html', {}, body), body });
+  const error = await send({ action: 'click', selector: 'button' });
+  assert.equal(error.code, 'ambiguous_target', JSON.stringify(error));
+  assert.equal(error.retryable, false);
+  const candidates = error.state.candidates;
+  assert.deepEqual(candidates.map(c => c.context), ['Shipping', 'Billing details', 'Items', undefined]);
+  assert.deepEqual(clicks(buttons), [0, 0, 0, 0]);
+  assert.equal((await send({ action: 'click', selector: candidates.find(c => c.context === 'Items').ref })).ok, true);
+  assert.deepEqual(clicks(buttons), [0, 0, 1, 0]);
+  assert.equal((await send({ action: 'click', selector: 'button', first: true })).ok, true);
+  assert.deepEqual(clicks(buttons), [1, 0, 1, 0]);
+
+  const rows = Array.from({ length: 58 }, (_, i) => h('tr', {},
+    h('th', { scope: 'row' }, i === 1 ? 'B'.repeat(100) : `Item ${i}`),
+    h('td', {}, 'Private note', h('input', { type: 'password', value: 'secret' })),
+    h('td', {}, h('button', {}, 'Remove'))));
+  const table = h('body', {}, h('table', {}, ...rows));
+  const many = await load({ html: h('html', {}, table), body: table })({ action: 'click', selector: 'button' });
+  assert.equal(many.code, 'ambiguous_target');
+  assert.equal(many.state.matches, 58);
+  assert.deepEqual(many.state.candidates.map(c => c.context), ['Item 0', 'B'.repeat(60), 'Item 2', 'Item 3', 'Item 4']);
+  assert.doesNotMatch(JSON.stringify(many), /Private|secret/);
+  assert.ok(table.descendants().every(el => !el.events.length));
+}
+
+async function testAmbiguityOmitsUnsafeOrSharedContext() {
+  const add = () => h('button', {}, 'Add');
+  const body = h('body', {}, h('section', { 'aria-labelledby': 'amount' },
+    h('div', { role: 'textbox', id: 'amount' }, 'Private amount'), add()),
+    h('section', { 'aria-labelledby': 'note' }, h('textarea', { id: 'note' }, 'Private field'), add()),
+    h('section', {}, h('h2', { 'data-mask': '' }, 'Masked'), add()),
+    h('section', {}, h('h2', {}, h('select', {}, h('option', {}, 'Private choice'))), add()),
+    h('div', { role: 'row' }, h('div', { role: 'cell' }, 'Not a label'),
+      h('div', { role: 'rowheader' }, 'Safe'), add()));
+  const send = load({ html: h('html', {}, body), body });
+  const error = await send({ action: 'click', selector: 'role=button[name="Add"]' });
+  assert.equal(error.code, 'ambiguous_target', JSON.stringify(error));
+  assert.deepEqual(error.state.candidates.map(c => c.context), [undefined, undefined, undefined, undefined, 'Safe']);
+  assert.doesNotMatch(JSON.stringify(error), /Private|Masked|Not a label/);
+  const shared = h('body', {}, h('section', { 'aria-label': 'Same section' }, add(), add()));
+  const same = await load({ html: h('html', {}, shared), body: shared })({ action: 'click', selector: 'button' });
+  assert.ok(same.state.candidates.every(c => !('context' in c)));
+}
+
 async function testTextIsReadRedacted() {
   const dom = page();
   const send = load(dom);
@@ -454,6 +505,47 @@ async function testTextIsReadRedacted() {
   // Script text is not page text.
   assert.equal((await send({ action: 'click', selector: 'text=베트남', first: true })).ok, true);
   assert.deepEqual(clicks([dom.html.querySelector('script')]), [0]);
+}
+
+// #803: give the correction before the generic syntax list, without trying it.
+async function testSelectorCorrectionsAreHintsOnly() {
+  const button = h('button', {}, 'Search');
+  const body = h('body', {}, button, h('nav', {}, h('a', { href: '/next' }, 'Next')));
+  const send = load({ html: h('html', {}, body), body });
+  for (const [selector, name] of [['role=button[name=Search]', 'Search'],
+    [' role = button [ name =  Add   Row  ] ', 'Add Row'], ['role=button[name=검색]', '검색']]) {
+    const error = await send({ action: 'click', selector, first: true });
+    assert.equal(error.code, 'unsupported_selector', JSON.stringify(error));
+    assert.equal(error.retryable, false);
+    assert.equal(error.state.selector, selector);
+    assert.ok(error.hint.startsWith(`Quote the name: role=button[name="${name}"]. `), error.hint);
+  }
+  for (const selector of ['role=button[name=/Search]', 'role=button[name="Search]',
+    'role=button[name=Search][pressed]', '#missing >> role=button[name=Search]']) {
+    const error = await send({ action: 'click', selector });
+    assert.equal(error.code, 'unsupported_selector', selector);
+    assert.doesNotMatch(error.hint, /Quote the name/);
+  }
+  for (const [selector, filter] of [['text=Next', '"Next".lower() in'],
+    [' text = "Next   page" ', '== "Next page"'], ["text='Next'", '== "Next"']]) {
+    const error = await send({ action: 'query', selector, fields: ['href'] });
+    assert.equal(error.code, 'unsupported_selector', JSON.stringify(error));
+    assert.equal(error.retryable, false);
+    assert.match(error.error, /native CSS only/);
+    assert.ok(error.hint.startsWith('For links'), error.hint);
+    assert.ok(error.hint.includes('tab.query("nav a[href]", fields=["text", "href"], limit=50) if '));
+    assert.ok(error.hint.includes(filter), error.hint);
+  }
+  for (const selector of ['text=/Next/i', 'text="Next', 'text=Next >> nth=1']) {
+    const error = await send({ action: 'query', selector });
+    assert.equal(error.code, 'unsupported_selector', selector);
+    assert.doesNotMatch(error.hint, /For links/);
+  }
+  assert.ok(body.descendants().every(el => !el.events.length));
+  assert.equal((await send({ action: 'click', selector: 'role=button[name="Search"]' })).ok, true);
+  assert.deepEqual(clicks([button]), [1]);
+  const links = await send({ action: 'query', selector: 'nav a[href]', fields: ['text', 'href'], limit: 50 });
+  assert.deepEqual(links.items, [{ tag: 'a', text: 'Next', href: '/next' }]);
 }
 
 async function testUnsupportedSyntaxIsNotRetryable() {
@@ -1190,7 +1282,10 @@ async function testEquivalentMatchesAreOneTarget() {
 (async () => {
   await testReportedSelectorsResolve();
   await testPlaywrightSelectorsStayStrict();
+  await testAmbiguousSectionAndRowLabels();
+  await testAmbiguityOmitsUnsafeOrSharedContext();
   await testTextIsReadRedacted();
+  await testSelectorCorrectionsAreHintsOnly();
   await testUnsupportedSyntaxIsNotRetryable();
   await testPlainCssIsUnchanged();
   await testMethodSelectorContractMatrix();

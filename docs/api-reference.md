@@ -182,7 +182,9 @@ page until the bridge command times out.
 A write action's CSS selector must name one element (#134). When it matches more
 than one actionable element, the action fails with `ambiguous_target`
 (`retryable: false`) and nothing is dispatched; `state.candidates` lists up to 5
-of them (`ref`, `role`, `name`) and `state.matches` counts them. Pass a candidate's
+of them (`ref`, `role`, `name`) and `state.matches` counts them. When candidates share
+both role and name, `context` may give a distinguishing row or section label (up to 60 characters).
+Pass a candidate's
 `ref`, a more specific selector, or `first: true` (`"first": true` on the bridge
 endpoint or batch command) to act on the first match as before. This is an
 intended behavior change: these actions used to act on the first match silently.
