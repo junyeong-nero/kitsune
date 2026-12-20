@@ -813,6 +813,7 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
             "try:\n    browser.tab(7).click('#send'); browser.tab(7).click('#again')\n"
             "finally:\n    print('kept')", client, timeout=0.5)
         self.assertEqual(result["code"], "script_timeout", result)
+        self.assertNotIn("browser.parallel", result["hint"])
         self.assertEqual(len(client.calls), 1)
         self.assertEqual(result["operations"][0]["status"], "unknown")
         self.assertNotIn("failed_operation", result)
@@ -1215,6 +1216,28 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                              {"index": 98, "route": "/api/navigate", "status": "ok"},
                              {"index": 99, "route": "/api/page-text", "status": "ok"}]})
 
+    async def test_parallel_hint_only_for_repeated_distinct_page_reads(self):
+        # #800: data from the requests is not published, nor is any extra call sent.
+        loop = "for i in range(3):\n    tab.navigate(f'/private/{i}')\n    tab.text()\n"
+        replies = {"/api/page-text": {"text": "private content"}}
+        client = Client(replies)
+        result = await script_runner.run_python(loop, client, tab_id=7)
+        self.assertTrue(result["ok"], result)
+        self.assertNotIn("private", json.dumps(result))
+        self.assertEqual([route for _, route, _ in client.calls], ["/api/navigate", "/api/page-text"] * 3)
+        for cue in ("independent reads only", "help(browser.parallel)", "2 agent-owned tabs",
+                    "keep writes and state-dependent steps serial"):
+            self.assertIn(cue, result["hint"])
+
+        for code in (loop.replace("range(3)", "range(1)"), loop.replace("{i}", "same"),
+                     loop.replace("tab.text()", "browser.tab(9).text()"), loop + "tab.click('#send')",
+                     loop + "browser.batch([{'action': 'click', 'selector': '#send'}])",
+                     loop + "browser.request('/api/find', {'loadMore': True})",
+                     loop + "raise ValueError()", loop + "print('x' * 17000)"):
+            with self.subTest(code=code):
+                other = await script_runner.run_python(code, Client(replies), tab_id=7)
+                self.assertNotIn("browser.parallel", other.get("hint", ""), other)
+
     async def test_a_summary_keeps_failed_remapped_and_other_tab_entries(self):
         replies = iter([{"text": "p"}] * 4 + [{"error": "gone", "code": "not_found"}] + [{"text": "p"}] * 20)
         client = Client({"/api/page-text": lambda: next(replies), "/api/click": {"error": "x", "code": "not_found"}})
@@ -1259,12 +1282,42 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("print or set result as you go", result["hint"])
         self.assertIn("do not replay the whole script", result["hint"])
         self.assertNotIn("Nothing was written", result["hint"], "a batch step may have written")
+        self.assertNotIn("help(browser.parallel)", result["hint"])
 
         mixed = await script_runner.run_python(
             "tab.click('#a')\nwhile True:\n    browser.parallel([[{'action': 'text', 'tabId': 7}]]); time.sleep(0.2)",
             client, timeout=0.5, tab_id=7)
         self.assertEqual(mixed["code"], "script_timeout", mixed)
         self.assertNotIn("as you go", mixed["hint"], "a direct write keeps the general hint")
+
+    async def test_skill_read_loop_reserves_a_whole_page_and_resumes_without_revisits(self):
+        # #798: the previous skill said to print as you go. With one setup call, that still
+        # leaves the last navigation without its read. Compare the packaged example as written.
+        skill = ROOT.joinpath("src/kitsune/skill/SKILL.md").read_text(encoding="utf-8")
+        loop = skill.split("## Scripts\n", 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
+        unguarded = "\n".join(line for line in loop.splitlines() if "browser.calls_left" not in line)
+        urls = [f"/private/{i}" for i in range(80)]
+        for script in (unguarded, loop):
+            with self.subTest(guarded=script == loop):
+                client = Client({"/api/query": {"items": []}, "/api/page-text": {"text": "🦊" * 500}})
+                start = 0
+                for end in (49, 80):
+                    code = f"tab.query('a')\nurls = {urls!r}\nstart = {start}\n" + script
+                    result = await script_runner.run_python(code, client, tab_id=7)
+                    if script == unguarded and not start:
+                        self.assertEqual(result["code"], "script_operation_limit", result)
+                    else:
+                        self.assertTrue(result["ok"], result)
+                    self.assertNotIn("private", json.dumps(result))
+                    self.assertNotIn("truncated", result)
+                    rows = [json.loads(line) for line in result["output"].splitlines()]
+                    self.assertEqual(rows, [[i + 1, "🦊" * 20] for i in range(start, end)])
+                    start = rows[-1][0]
+                visits = [args["json"]["url"] for _, route, args in client.calls if route == "/api/navigate"]
+                self.assertEqual(visits, urls if script == loop else urls[:50] + urls[49:])
+        # Not enough time to start even one page despite the full call budget.
+        short = await script_runner.run_python("start, urls = 0, ['/p']\n" + loop, Client(), timeout=3, tab_id=7)
+        self.assertEqual((short["ok"], short["operations"]), (True, []))
 
     async def test_the_documented_batch_loop_ends_before_a_limit_and_the_next_script_goes_on_from_it(self):
         # #782: the loop of docs/python-api.md, run as it is written there. It stops itself, so the
@@ -1386,15 +1439,22 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("result", lost)
                 self.assertIn("print or set result as you go", lost["hint"])
                 self.assertIn("browser.calls_left and browser.seconds_left", lost["hint"])
+                self.assertIn("navigate + text costs 2 calls", lost["hint"])
+                self.assertIn("next index", lost["hint"])
+                self.assertIn("help(browser.parallel)", lost["hint"])
                 # Printed as it goes: every row read is in the output.
                 printed = await script(keep="", progress="; print(page)" + pause)
                 self.assertEqual(printed["code"], limit, printed)
                 self.assertTrue(printed["output"].startswith("0\n1\n"), printed)
                 self.assertNotIn("done", printed["output"])
-                # result set before the loop to the list the loop fills: the rows read are returned.
-                kept = await script(keep="result = rows\n", progress=pause)
+                # Publish the rows and advance only after a read completes (#798).
+                kept = await script(keep="secret = 'unpublished'\nresult = {'next': 0, 'rows': rows}\n",
+                                    progress="; result['next'] = page + 1" + pause)
                 self.assertEqual(kept["code"], limit, kept)
-                self.assertTrue(kept["result"] and set(kept["result"]) == {"p"}, kept)
+                count = len(kept["operations"])
+                self.assertGreater(count, 0)
+                self.assertEqual(kept["result"], {"next": count, "rows": ["p"] * count})
+                self.assertNotIn("unpublished", json.dumps(kept))
                 self.assertEqual(kept["output"], "")
         # A deadline that passes while the script sleeps or computes reaches no browser call: the
         # worker is stopped, with what it printed and without its result.
@@ -1427,10 +1487,22 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("result", failed)
 
     async def test_a_limit_after_a_write_keeps_the_replay_warning(self):
+        for write in ("tab.click('#a')", "browser.request('/api/find', {'load_more': True})"):
+            with self.subTest(write=write), patch.object(script_runner, "OPERATION_LIMIT", 2):
+                client = Client({"/api/page-text": {"text": "p"}})
+                result = await script_runner.run_python(f"{write}\ntab.text()\ntab.click('#b')", client, tab_id=7)
+                self.assertEqual(result["code"], "script_operation_limit")
+                self.assertEqual(len(client.calls), 2)
+                self.assertIn("do not replay the whole script", result["hint"])
+                self.assertNotIn("browser.parallel", result["hint"])
+
+        # A write stopped before dispatch was never sent, but this is not a read loop either.
         with patch.object(script_runner, "OPERATION_LIMIT", 1):
-            result = await script_runner.run_python("tab.click('#a')\ntab.click('#b')", Client(), tab_id=7)
-        self.assertEqual(result["code"], "script_operation_limit")
-        self.assertIn("do not replay the whole script", result["hint"])
+            client = Client({"/api/page-text": {"text": "p"}})
+            result = await script_runner.run_python("tab.text(); tab.click('#send')", client, tab_id=7)
+            self.assertEqual([route for _, route, _ in client.calls], ["/api/page-text"])
+            self.assertIn("Nothing was written", result["hint"])
+            self.assertNotIn("browser.parallel", result["hint"])
 
     async def test_large_internal_response_is_not_echoed_to_the_model(self):
         client = Client({"/api/page-text": {"text": "x" * script_runner.FRAME_LIMIT}})

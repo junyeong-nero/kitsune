@@ -4,6 +4,9 @@
         uv run python scripts/navigate_throughput.py [--pages 24] [--latency-ms 0 300 2000]
         [--url URL ...] [--playwright-module DIR]
 
+With --profile-waits --pages 6 instead, emit JSON lines for the local wait breakdown and
+independent reads (serial vs browser.parallel pairs). See docs/benchmark.md for the clocks.
+
 The browser, bridge and fixture site are tests/real_browser_harness.py's: a temporary profile
 and spare ports, never the user's browser or bridge. Without --url, each latency setting is a
 local threaded fixture whose document answers after that many ms and renders its content
@@ -24,10 +27,13 @@ render delay and visibilityState in a background tab and in the active tab.
 """
 import argparse
 import asyncio
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 import json
+import math
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -85,6 +91,12 @@ class _Site(BaseHTTPRequestHandler):
 
 class _Browser(harness.RealBrowserTestCase):
     """The harness's owned bridge and headless browser, used outside a test run."""
+
+    profile_waits = False
+
+    @classmethod
+    def extension_scripts(cls):
+        return {"navigation-trace.js": WAIT_TRACE} if cls.profile_waits else {}
 
 
 def _median(values):
@@ -205,7 +217,7 @@ result = [total, []]
 """
 
 
-async def _run_script(code, timeout):
+async def _run_script(code, timeout, *, sizes=False):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -217,6 +229,8 @@ async def _run_script(code, timeout):
     payload = json.loads(reply.content[0].text)
     if reply.isError or "result" not in payload:
         raise RuntimeError(f"script failed: {payload}")
+    if sizes:
+        return payload["result"], [len(code), len(reply.content[0].text)]
     return payload["result"]
 
 
@@ -339,18 +353,253 @@ def measure(name, urls, args, *, rendered):
             _Browser.call("/api/close-tab", {"tabId": tab})
 
 
+# Only the harness's temporary extension copy gets these observers. Do not replace the
+# wait, its deadline, or its polling interval. The shadow read never resolves the wait.
+WAIT_TRACE = """(() => {
+  const traces = new Map(), handle = handleCommand, wait = waitForTabLoad, state = pageState;
+  handleCommand = async command => {
+    if (command.action !== 'navigate' || !command.url.includes('/probe/')) return handle(command);
+    const start = performance.now(), id = command.tabId;
+    const trace = {target: command.url.replace('/replace/', '/final/'), before: tabDocuments.get(id)};
+    traces.set(id, trace);
+    try {
+      const result = await handle(command);
+      trace.extension = performance.now() - start;
+      return {...result, trace};
+    } finally { traces.delete(id); }
+  };
+  waitForTabLoad = async (id, ...args) => {
+    const trace = traces.get(id);
+    if (!trace) return wait(id, ...args);
+    trace.start = performance.now();
+    const result = await wait(id, ...args);
+    trace.wait = performance.now() - trace.start;
+    return result;
+  };
+  pageState = async id => {
+    const page = await state(id), trace = traces.get(id);
+    if (trace && trace.wait == null && trace.parsed == null && tabDocuments.get(id) !== trace.before
+        && domParsed(page) && page.url === trace.target) {
+      trace.parsed = performance.now() - trace.start;
+      if (page.url.endsWith('?shadow')) {
+        browser.tabs.sendMessage(id, {action: 'getPageText'}, TOP_FRAME).then(read => {
+          trace.early = read.text;
+          trace.read = performance.now() - trace.start;
+        }).catch(() => { trace.readError = true; });
+      }
+    }
+    return page;
+  };
+})();"""
+
+
+class _ProfileSite(BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.partition("?")[0]
+        if path == "/delay":
+            time.sleep(0.3)  # fetch, not a background tab's throttled setTimeout
+            body, kind = "ok", "text/plain"
+        elif path in ("/350.svg", "/1200.svg"):
+            time.sleep(int(path[1:-4]) / 1000)
+            body, kind = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', "image/svg+xml"
+        elif path.startswith(("/probe/", "/read/")):
+            _, _, case, n = path.split("/")
+            if case == "final":
+                time.sleep(0.75)  # replacement still unanswered when the first grace would end
+            generation = time.monotonic_ns()  # same clock as the caller, even for a same-URL reload
+            heading = "Interim" if case == "replace" else f"Ready {int(n)} #{generation}!"
+            body = f"<!doctype html><h1>{heading}</h1>"
+            if case != "fast":
+                body += f'<img alt="" src="/{350 if case == "medium" else 1200}.svg?{generation}">'
+            if case == "replace":
+                body += """<script>addEventListener('DOMContentLoaded', () => fetch('/delay').then(() =>
+                  location.replace(location.href.replace('/replace/', '/final/'))))</script>"""
+            kind = "text/html"
+        else:
+            self.send_error(404)
+            return
+        data = body.encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # moving on while the image is still pending
+
+    def log_message(self, *args):
+        pass
+
+
+PROBE = """JSON.stringify((() => {
+  const t = performance.getEntriesByType('navigation')[0];
+  return {url: location.href, heading: document.querySelector('h1')?.innerText,
+          response: t.responseStart, dcl: t.domContentLoadedEventEnd, load: t.loadEventEnd};
+})())"""
+
+
+def _percentiles(values):
+    values = sorted(values)
+    if values:
+        return [round(statistics.median(values), 1), round(values[math.ceil(len(values) * .95) - 1], 1)]
+
+
+def _fresh_heading(heading, n, start_ns):
+    match = re.fullmatch(rf"Ready {n} #(\d+)!", heading or "")
+    return match is not None and int(match[1]) >= start_ns
+
+
+def _wrong_document(page, target, n, start_ns, snapshot):
+    if page["url"] != target:
+        return "unexpected_url"
+    if not _fresh_heading(page.get("heading"), n, start_ns):
+        return "stale_document"
+    if page["heading"] not in snapshot:
+        return "snapshot_mismatch"
+
+
+def profile_waits(origin, tab, case, pages, *, shadow=False):
+    def inspect():
+        reply = _Browser.call("/api/js", {"tabId": tab, "code": PROBE})
+        return json.loads(reply["result"]) if reply.get("result") else {}
+
+    metrics = defaultdict(list)
+    wrong = Counter()
+    correct = missed = errors = pending = early = early_wrong = early_errors = 0
+    for i in range(-1 if case == "reload" else 0, pages):
+        n = 0 if case == "reload" else i
+        url = f"{origin}/probe/{case}/{n}" + ("?shadow" if shadow else "")
+        target = url.replace("/replace/", "/final/")
+        if i < 0:  # seed the tab; even the first measured navigation must replace a document
+            _navigate(tab, url)
+            continue
+        since = _now_ms()
+        start = time.monotonic_ns()
+        nav = _Browser.call("/api/navigate", {"tabId": tab, "url": url})
+        wall = (time.monotonic_ns() - start) / 1e6
+        metrics["wall"].append(wall)
+        if not nav.get("ok") or not nav.get("snapshot") or not (page := inspect()):
+            errors += 1
+            continue
+        pending += bool(nav.get("load_pending"))
+        trace = nav["trace"]
+        [audit] = _audited_navigations(since)
+        for key, value in {"audit": audit, "outside_audit": wall - audit,
+                           "bridge_residual": audit - trace["extension"],
+                           "extension_other": trace["extension"] - trace["wait"], "wait": trace["wait"]}.items():
+            metrics[key].append(value)
+        if "parsed" in trace:
+            metrics["parsed_poll"].append(trace["parsed"])
+            metrics["after_poll"].append(trace["wait"] - trace["parsed"])
+        heading = page.get("heading")
+        if trace.get("readError"):
+            early_errors += 1
+        if trace.get("read", math.inf) < trace["wait"]:
+            if page["url"] == target and _fresh_heading(trace.get("early"), n, start) and trace["early"] == heading:
+                early += 1
+                metrics["shadow_read"].append(trace["read"])
+            else:
+                early_wrong += 1
+        if reason := _wrong_document(page, target, n, start, nav["snapshot"]):
+            wrong[reason] += 1
+            missed += case == "replace" and (page["url"] != target or "Interim" in nav["snapshot"])
+            continue
+        correct += 1
+        metrics["response"].append(page["response"])
+        if page["dcl"]:
+            metrics["dcl"].append(page["dcl"])
+        # Observe eventual load outside wall/audit, except when deliberately reloading a pending URL.
+        deadline = time.monotonic() + 3
+        while case != "reload" and page and not page["load"] and time.monotonic() < deadline:
+            time.sleep(0.1)
+            page = inspect()
+        if page.get("heading") == heading and page["load"]:
+            metrics["load"].append(page["load"])
+            metrics["dcl_to_load"].append(page["load"] - page["dcl"])
+    print(json.dumps(dict(case=case, correct=correct, wrong=wrong.total(), reasons=wrong,
+                          missed_redirects=missed, errors=errors, pending=pending, loaded=len(metrics["load"]),
+                          nav_per_s=round(correct * 1000 / sum(metrics["wall"]), 2),
+                          shadow=shadow, early=early, early_wrong=early_wrong, early_errors=early_errors,
+                          parsed_polls=len(metrics["parsed_poll"]),
+                          ms_p50_p95={k: _percentiles(v) for k, v in metrics.items()})), flush=True)
+    return pending and _median(metrics["after_poll"])
+
+
+READ_SERIAL = """t = browser.new_tab()
+start = time.perf_counter()
+for u in urls:
+    nav = t.navigate(u)
+    rows.append([t.text(), bool(nav.get('load_pending'))])
+total = time.perf_counter() - start
+t.close()
+"""
+READ_PAIRS = """tabs = [browser.new_tab() for _ in range(2)]
+start = time.perf_counter()
+for i in range(0, len(urls), 2):
+    batch = browser.parallel([[{'action': 'navigate', 'url': u, 'tabId': t.id},
+                               {'action': 'text', 'tabId': t.id, 'full': True}] for t, u in zip(tabs, urls[i:i+2])])
+    for nav, read in batch['results']:
+        failed = nav.get('error') or nav.get('ok') is False or read.get('error')
+        rows.append([None if failed else read.get('text'), bool(nav.get('load_pending'))])
+total = time.perf_counter() - start
+for t in tabs: t.close()
+"""
+
+
+def profile_reads(origin, case, pages):
+    urls = [f"{origin}/read/{case}/{n}" for n in range(pages)]
+    for mode, body in (("serial", READ_SERIAL), ("parallel2", READ_PAIRS)):
+        code = f"import time\nurls = {json.dumps(urls)}\nrows = []\n{body}result = [total, rows]"
+        since = _now_ms()
+        start = time.monotonic_ns()
+        (total, rows), chars = asyncio.run(_run_script(code, SCRIPT_TIMEOUT, sizes=True))
+        audited = _audited_navigations(since)
+        ready = sum(_fresh_heading(text, n, start) for n, (text, _) in enumerate(rows))
+        errors = pages - sum(text is not None for text, _ in rows)
+        print(json.dumps(dict(case=case, mode=mode, ready=ready, errors=errors, wrong=pages - errors - ready,
+                              pending=sum(p for _, p in rows), ready_per_s=round(ready / total, 2),
+                              audit_count=len(audited), audit_ms_p50_p95=_percentiles(audited),
+                              code_reply_chars=chars, estimated_tokens=round(sum(chars) / 4))), flush=True)
+
+
+def profile(origin, pages):
+    tab = _Browser.call("/api/new-tab", {"url": "about:blank", "wait": True})["tabId"]
+    try:
+        _navigate(tab, f"{origin}/probe/fast/999")  # don't charge browser startup to the fast fixture
+        profile_waits(origin, tab, "fast", pages)
+        profile_waits(origin, tab, "medium", pages)
+        delay = profile_waits(origin, tab, "slow", pages)
+        for case in ("replace", "reload"):
+            profile_waits(origin, tab, case, pages)
+        if delay and delay >= 500:  # only compare if the parsed, pending fixture cost a full grace
+            for case in ("slow", "replace", "reload"):
+                profile_waits(origin, tab, case, pages, shadow=True)
+    finally:
+        _Browser.call("/api/close-tab", {"tabId": tab})
+    for case in ("fast", "slow"):
+        profile_reads(origin, case, pages)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--pages", type=int, default=24)
     parser.add_argument("--latency-ms", type=int, nargs="+", default=[0, 300, 2000])
     parser.add_argument("--url", nargs="+", help="measure these pages instead of the fixture")
     parser.add_argument("--playwright-module", help="node_modules directory with playwright, for a reference run")
+    parser.add_argument("--profile-waits", action="store_true", help="profile local navigation waits and two-tab reads")
     args = parser.parse_args()
+    if args.profile_waits and (args.url or args.playwright_module or not 1 <= args.pages <= 24):
+        parser.error("--profile-waits needs the local fixture and 1–24 pages")
     if not harness.BROWSER:
         parser.error("set KITSUNE_E2E_BROWSER to a Firefox, Zen or LibreWolf binary")
-    site = harness.FixtureServer(_Site)
-    _Browser.setUpClass()
+    site = harness.FixtureServer(_ProfileSite if args.profile_waits else _Site)
+    _Browser.profile_waits = args.profile_waits
     try:
+        _Browser.setUpClass()
+        if args.profile_waits:
+            return profile(site.origin, args.pages)
         print(f"Browser: {harness.BROWSER} (headless), {TABS} tabs")
         if args.url:
             measure("Given pages", [args.url[i % len(args.url)] for i in range(args.pages)], args, rendered=False)
