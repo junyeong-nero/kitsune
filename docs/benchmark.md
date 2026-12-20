@@ -197,6 +197,44 @@ Kitsune's code-first surface reduced fixed overhead at session start by **42%** 
     ANTHROPIC_API_KEY=... uv run python scripts/count_tool_tokens.py
     ```
 
+### Navigation waits and independent reads (#797, #800)
+
+One small loopback run on `83ac0e4`, headless Zen, temporary profile and bridge. Four calls per
+row after warm-up; p95 is the maximum here. This is **not** a TravelMap measurement.
+
+```bash
+KITSUNE_E2E_BROWSER=/Applications/Zen.app/Contents/MacOS/zen \
+  uv run --locked --python 3.13 python scripts/navigate_throughput.py --profile-waits --pages 4
+uv run --locked --python 3.13 python -m unittest discover -s tests -p 'test_navigate*.py'
+```
+
+| Default `/api/navigate` | Wall p50/p95 ms | First byte / DOMContentLoaded / load p50 ms | Correct | Correct/s |
+| --- | ---: | ---: | ---: | ---: |
+| HTML only | 139/257 | 34/80/83 | 4/4 | 6.73 |
+| + 350 ms image | 658/1,764 | 12/78/575 | 4/4 | 1.12 |
+| + 1,200 ms image | 1,397/2,009 | 35/109/1,464 | 4/4 | 0.69 |
+| Delayed `location.replace` | 3,237/5,912 | 773/1,256/2,175 | 3/4 | 0.20 |
+| Same URL while image pending | 106/179 | 2/89/— | 1/4 | 2.38 |
+
+No API errors, but **one missed redirect** (300 ms trigger, 750 ms final response) and **three
+reload snapshots that didn't match the new document**. We check the final URL and a fresh server
+marker in both snapshot and DOM. Page times are Navigation Timing for correct final documents;
+eventual load checks are outside wall time and skipped before reloading. Correct/s uses summed call time.
+
+The temporary extension timed the 1,200 ms case's first parsed poll at 413 ms and another 600 ms
+until wait completion (medians; 500 ms grace, 200 ms poll interval). Audit minus extension time
+was **about 5 ms** including transport, not a direct measure of bridge CPU. These clocks overlap.
+Only after observing a full grace, a shadow text read at the first parsed poll for a new document
+at the known final URL took 396 ms from wait start vs 1,010 ms for the wait in that run (medians).
+It matched 4/4 slow and 4/4 replacement documents; no qualifying poll on reload (0/4 matching
+snapshots in that repeat). This fixture-specific check **never ends the wait**.
+
+In `browser_run_python`, serial vs `browser.parallel` pairs on new agent tabs read **6.87 vs 7.59**
+correct pages/s (HTML) and **1.44 vs 2.03** (1,200 ms image), excluding tab setup/close. All four
+per arm had the expected text, zero errors; 3 vs 4 slow loads were pending. Pairs added ~33 tokens
+per four-page script (code + tool reply characters / 4, not model usage). Host load varied; these
+samples don't establish a general speedup or justify parallelizing dependent steps.
+
 ### Navigate throughput: 1 tab vs. 4 tabs (2026-12-01)
 
 **Key takeaway:** Inside `browser_run_python`, Python `threading.Thread` calls serialize through

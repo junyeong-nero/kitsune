@@ -49,11 +49,13 @@ FRAME_LIMIT = 2 * 1024 * 1024  # internal browser replies, not model-visible out
 # or ask-before-act action, so a failed one changed nothing and the script gets its failure as the
 # API's exception. Exact spellings only. Not here: /api/wait-for-result (wait_for(js=...)), which
 # runs the script's JavaScript in the page, and reads that scroll it (element and full-page captures).
-READ_ROUTES = frozenset({
+PAGE_READ_ROUTES = frozenset({
     "/api/find", "/api/forms", "/api/page-info", "/api/page-text", "/api/query", "/api/snapshot",
+})
+READ_ROUTES = PAGE_READ_ROUTES | {
     "/api/wait-for-element", "/api/wait-for-network-idle", "/api/wait-for-text", "/api/wait-for-title",
     "/api/wait-for-url",
-})
+}
 # Refusals for the user's sake (approval, tab ownership, user activity, permissions, the popup's
 # Pause): they stop a script on every route, so it cannot catch its way past one.
 USER_STOP_CODES = frozenset({"needs_user", "confirmation_required", "user_tab", "user_tab_read_only", "user_active",
@@ -94,12 +96,15 @@ class _Stop(Exception):
         self.result = {"error": message, "code": code, **details}
 
 
+def _read(route, body):
+    # A find that loads more scrolls the page, which the extension checks as a write.
+    return isinstance(route, str) and route in READ_ROUTES and not (
+        route == "/api/find" and isinstance(body, dict) and (body.get("loadMore") or body.get("load_more")))
+
+
 def _catchable(route, body, reply):
     """Whether a failed reply goes back to the script as its exception instead of stopping it (#568)."""
-    if route not in READ_ROUTES:
-        return False
-    # A find that loads more scrolls the page, which the extension checks as a write.
-    if route == "/api/find" and body and (body.get("loadMore") or body.get("load_more")):
+    if not _read(route, body):
         return False
     code = reply.get("code")
     if code in USER_STOP_CODES or "needs_user" in reply:
@@ -169,13 +174,12 @@ TARGET_MISS_HINT = (
     "script.")
 
 NOTHING_WRITTEN_HINT = "Nothing was written: every operation was a read or a navigation. Fix the script and run it again."
-
-
-def _wrote(operations, *, batches_read=False):
-    """Whether an operation other than a read, a GET or a navigation was sent (#618); with
-    batches_read, a batch or parallel call counts as a read (#669)."""
-    reads = {*READ_ROUTES, "/api/navigate", *(("/api/batch",) if batches_read else ())}
-    return any(entry["method"] != "GET" and entry["route"] not in reads for entry in operations)
+READ_BUDGET_HINT = (
+    "Check browser.calls_left and browser.seconds_left before each page (navigate + text costs 2 calls); "
+    "print or set result as you go with short rows and the next index to resume.")
+PARALLEL_HINT = (
+    "For independent reads only, see help(browser.parallel). Start with 2 agent-owned tabs; "
+    "keep writes and state-dependent steps serial.")
 
 
 def _compact_operations(operations):
@@ -310,6 +314,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     output = bytearray()
     dropped = 0  # UTF-8 bytes of output and result over OUTPUT_LIMIT, left out of the reply
     operations = []
+    wrote = batched = False  # a batch may contain writes even when the script only intended reads (#669)
+    blocked_write = False  # an unsent write rules out a read loop, but never counts as sent
+    pages_read = set()  # hashes only: count distinct URLs without retaining or reporting them (#800)
     deadline = time.monotonic() + timeout
     delivered = None  # the failed reply the worker's last call got, until its next call
     limited = None  # the ScriptLimit code the worker was sent (#618)
@@ -371,6 +378,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
 
         async def events():
             nonlocal deadline, delivered, dropped, limited, name_error, refused, target_miss
+            nonlocal wrote, batched, blocked_write
+            navigated = {}
             await send({"code": code, "tab_id": tab_id, "calls_left": OPERATION_LIMIT,
                         "seconds_left": deadline - time.monotonic(), "rendering_tabs": sorted(rendering_tabs or ()),
                         "helpers": helpers, "last_script": last_script})
@@ -410,9 +419,12 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                     dropped += cut
                     return {"ok": True, **({"result": result} if result is not None else {})}
                 elif event == "call":
-                    if limited:  # a call after its ScriptLimit
-                        raise _Stop(limited, _limit_error(limited))
-                    if len(operations) >= OPERATION_LIMIT or time.monotonic() >= deadline:
+                    if limited or len(operations) >= OPERATION_LIMIT or time.monotonic() >= deadline:
+                        route, body = message.get("route"), message.get("body")
+                        if message.get("method") != "GET" and route != "/api/navigate" and not _read(route, body):
+                            blocked_write = True
+                        if limited:  # a call after its ScriptLimit
+                            raise _Stop(limited, _limit_error(limited))
                         limited = "script_operation_limit" if len(operations) >= OPERATION_LIMIT else "script_timeout"
                         delivered = None
                         await send({"limit": limited, "error": _limit_error(limited)})
@@ -432,6 +444,11 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                     if body is not None and type(body.get("tabId")) is int:
                         entry["tab_id"] = body["tabId"]
                     operations.append(entry)
+                    if method != "GET" and route != "/api/navigate" and not _read(route, body):
+                        if route == "/api/batch":
+                            batched = True
+                        else:
+                            wrote = True
                     remapped = None
                     while True:
                         left = max(0.001, deadline - time.monotonic())
@@ -466,6 +483,12 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         await send({"limit": limited, "error": _limit_error(limited)})
                         continue
                     entry["status"] = "failed" if failed(reply) else "ok"
+                    if entry["status"] == "ok" and body and "tab_id" in entry:
+                        tab = entry["tab_id"]
+                        if route == "/api/navigate" and isinstance(body.get("url"), str):
+                            navigated[tab] = hash(body["url"])
+                        elif route in PAGE_READ_ROUTES and tab in navigated:
+                            pages_read.add(navigated.pop(tab))
                     if used_tabs is not None:
                         opened = reply.get("tabId") if route == "/api/new-tab" and isinstance(reply, dict) else None
                         used_tabs.update(tab for tab in (entry.get("tab_id"), opened) if type(tab) is int)
@@ -556,6 +579,11 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                 await asyncio.gather(*tasks, watchdog, return_exceptions=True)
                 await process.communicate()
 
+    # The runner cannot tell if the next pages depend on prior ones. Point to the example,
+    # never schedule them, and leave warnings and non-budget failures alone (#800).
+    suggest_parallel = not (wrote or batched or blocked_write or blocked or dialogs or downloads or dropped)
+    if result.get("ok") and suggest_parallel and len(pages_read) >= 3:
+        result["hint"] = PARALLEL_HINT
     if not result.get("ok"):
         # Only a needs_user stop is for browser_recover, which the server lists once a result names it (#698).
         stop = (result.get("failed_operation") or {}).get("code")
@@ -568,18 +596,12 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
             result["hint"] = PAUSED_HINT
         elif target_miss:
             result["hint"] = TARGET_MISS_HINT
-        elif result.get("code") in ("script_operation_limit", "script_timeout") and not _wrote(operations):
-            # A read-only loop has nothing to inspect for partial writes (#618).
-            result["hint"] = ("Nothing was written: every operation was a read or a navigation. Run the rest in "
-                              "smaller batches; print or set result as you go, or in finally. browser.calls_left "
-                              "and browser.seconds_left give the budget left.")
-        elif result.get("code") in ("script_operation_limit", "script_timeout") and not _wrote(
-                operations, batches_read=True):
-            # Batch steps may have written, but a script reading pages through batches lost its
-            # reads as a read loop does (#669).
-            result["hint"] = ("Earlier batch steps may have taken effect; do not replay the whole script. Run the "
-                              "rest in smaller batches; print or set result as you go, or in finally. "
-                              "browser.calls_left and browser.seconds_left give the budget left.")
+        elif result.get("code") in ("script_operation_limit", "script_timeout") and not wrote:
+            prefix = ("Earlier batch steps may have taken effect; do not replay the whole script. " if batched else
+                      "Nothing was written: every operation was a read or a navigation. ")
+            result["hint"] = prefix + READ_BUDGET_HINT
+            if suggest_parallel and any(entry["route"] in PAGE_READ_ROUTES for entry in operations):
+                result["hint"] += " " + PARALLEL_HINT
         elif result.get("code") == "script_output_limit":
             result["hint"] = ("Output/result is incomplete. Earlier operations may have taken effect; do not replay "
                               "the whole script or completed writes. In a new read-only script, use "
@@ -589,19 +611,19 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
         elif result.get("code") == "helper_not_approved":
             result["hint"] = refused["hint"] + (
                 " Earlier operations may have taken effect. Inspect the page; do not replay the whole script."
-                if _wrote(operations) else "")
+                if wrote or batched else "")
         elif result.get("code") == "script_error" and name_error:
             # #668: most often a name an earlier script defined; each script starts with fresh variables.
             result["hint"] = ("Variables do not carry over between scripts. Get a tab again with browser.tab(id), "
                               "and define values again.")
-            if _wrote(operations):
+            if wrote or batched:
                 result["hint"] += " Earlier operations may have taken effect. Inspect the page; do not replay the whole script."
             elif operations:
                 result["hint"] += " " + NOTHING_WRITTEN_HINT
         elif result.get("code") == "script_error" and not operations:
             # #668: no browser call was sent, so nothing on the page is left to inspect.
             result["hint"] = "No browser operation ran. Fix the script and run it again."
-        elif result.get("code") == "script_error" and not _wrote(operations):
+        elif result.get("code") == "script_error" and not (wrote or batched):
             # #680: reads and navigations only, so nothing on the page is left to inspect either.
             result["hint"] = NOTHING_WRITTEN_HINT
     if blocked:

@@ -10,27 +10,30 @@ work in your own background tabs, read any tab, and leave the user's view where 
 
 - `browser_run_python` does the browsing: reads, actions, waits, tabs and screenshots.
 - `browser_tabs` with `action: "request"` asks the user to hand over one of their tabs.
-- `browser_recover` is for when a script cannot go on. It may be missing from the tool list
-  until a result needs it; call it when a hint names it.
+- `browser_recover` may only appear when a script stops. Call it when a hint names it.
 
-Without `browser_run_python` in your tool list (`KITSUNE_SCRIPTING=0`), use the listed tools;
-this guide does not apply.
+Without `browser_run_python` (`KITSUNE_SCRIPTING=0`), use the listed tools instead of this guide.
 
 ## Scripts
 
-`browser_run_python(code, timeout=30)` runs trusted local Python, not a sandbox. It supplies:
-
-- `browser`, the API. Don't call `kitsune.connect()`.
-- `tab`, the current tab, else the tab the user is viewing (`None` with several windows).
-- `time`, `re` and `json`, already imported.
+`browser_run_python(code, timeout=30)` runs trusted local Python, not a sandbox. Use the supplied
+`browser`, not `kitsune.connect()`. `tab` is the current tab, else the tab the user is viewing
+(`None` with several windows). `time`, `re` and `json` are preloaded. Try `help(tab.query)`.
 
 Each call starts with fresh variables; tabs persist. Keep tab ids and get a tab again with
 `browser.tab(tab_id)`. Return data with `print(...)` or a JSON-compatible `result`: 16,000 bytes
 in all. Filter in Python and return only what the next step needs. Output over the limit is cut
 (`truncated: true`); a match missing from cut output is not missing from the page.
 
-A script makes at most 100 browser calls, in 30 s by default (120 s max). In a loop, print or set
-`result` as you go: a limit keeps only those. `help(tab.query)` prints a signature: don't guess one.
+100 browser calls, 30 s by default (120 s max). Reserve the next page's cost (here 2 calls and 5 s).
+Print small rows or update `result` as you go; other locals are lost. In your own tab:
+
+```python
+for i in range(start, len(urls)):  # start = 0; resume at the last printed index in the same list
+    if browser.calls_left < 2 or browser.seconds_left < 5: break
+    tab.navigate(urls[i])
+    print(json.dumps([i + 1, tab.text()[:20]]))  # next index, sample
+```
 
 ## Look, act, verify
 
@@ -63,8 +66,7 @@ take a new snapshot, after `stale_ref`.
 
 ## Group actions whose targets you know
 
-One script can fill a form and submit it when you have already seen every field. Return the
-observation the next decision needs:
+Once you've seen every field, fill and submit in one script. Return what you need to decide next:
 
 ```python
 tab.fill("e12", "Ada")
@@ -73,10 +75,8 @@ r = tab.click("e15")
 result = r["snapshot"]
 ```
 
-A script that prints nothing and sets no `result` returns its last action's snapshot. Don't act
-on targets you have not seen: look first, in a separate call. Calls in one script run one at a
-time, threads included; `browser.parallel(sequences)` works on several tabs at once
-(`help(browser.parallel)`).
+No print or `result` returns the last action's snapshot. Inspect unknown targets in a prior call.
+Threads run serially. For independent reads on your own tabs, see `help(browser.parallel)`.
 
 ## Tabs
 
