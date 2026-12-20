@@ -4738,6 +4738,17 @@
   const ROLE_ATTRIBUTE =
     /^\[\s*([\w-]+)\s*(?:([*^$]?=)\s*(?:(["'])((?:\\[\s\S]|(?!\3)[^\\])*)\3\s*([is])?|(-?\d+|true|false)|\/((?:\\[\s\S]|\[(?:\\[\s\S]|[^\]\\])*\]|[^\\/[])+)\/([a-z]*)))?\s*\]$/i;
 
+  // Suggest a complete standalone selector only for a simple literal. Don't drop a chain,
+  // another filter, or turn a malformed regex into the name of a different target (#803).
+  const SIMPLE_LITERAL = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]{0,59}$/u;
+  function roleNameHint(selector) {
+    const match = /^role\s*=\s*([a-z][\w-]*)\s*\[\s*name\s*=([^\]]*)\]$/i.exec(selector.trim());
+    const name = match && normalizeSelectorText(match[2]);
+    return name && SIMPLE_LITERAL.test(name)
+      ? `Quote the name: role=${match[1]}[name="${name}"]. ${UNSUPPORTED_SELECTOR_HINT}`
+      : UNSUPPORTED_SELECTOR_HINT;
+  }
+
   // role=button[name="Save"] matches the whole name ignoring case, [name="Save"s] exactly;
   // internal:role (getByRole) takes [name="Save"i] as a substring. [name=/Save/i] tests the
   // name with a regex. Also [level=N] and [include-hidden]; hidden elements are skipped otherwise.
@@ -4762,7 +4773,7 @@
       } else if (key === 'include-hidden' && (!attr[2] || (attr[2] === '=' && /^(?:true|false)$/i.test(attr[6] || '')))) {
         part.includeHidden = !attr[2] || attr[6].toLowerCase() === 'true';
       } else {
-        throw unsupportedSelector(selector, `the role= attribute ${rest.slice(0, end)}`);
+        throw unsupportedSelector(selector, `the role= attribute ${rest.slice(0, end)}`, roleNameHint(selector));
       }
       rest = rest.slice(end).trim();
     }
@@ -5148,8 +5159,7 @@
       `${actionable.length} elements match the selector; nothing was dispatched`,
       'Act on one element: pass its ref from state.candidates or a new browser_snapshot, or a more ' +
         'specific selector. first: true acts on the first match.',
-      { selector, matches: actionable.length,
-        candidates: actionable.slice(0, AMBIGUOUS_CANDIDATE_LIMIT).map(targetSummary) });
+      { selector, matches: actionable.length, candidates: ambiguousCandidates(actionable) });
     throw new ActionError(error, details);
   }
 
@@ -5235,6 +5245,54 @@
   function targetSummary(el) {
     return { ref: issueRef(el), role: el.getAttribute('role') || inferRole(el) || el.tagName.toLowerCase(),
       name: String(accessibleName(el)).trim().slice(0, 80) };
+  }
+
+  // Only enrich otherwise identical candidates, and only when the context distinguishes them.
+  function ambiguousCandidates(matches) {
+    const elements = matches.slice(0, AMBIGUOUS_CANDIDATE_LIMIT);
+    const candidates = elements.map(targetSummary);
+    const same = (a, b) => a.role === b.role && a.name === b.name;
+    const contexts = candidates.map((candidate, i) =>
+      candidates.some(other => other !== candidate && same(candidate, other)) ? candidateContext(elements[i]) : '');
+    candidates.forEach((candidate, i) => {
+      if (contexts[i] && candidates.some((other, j) => same(candidate, other) && contexts[i] !== contexts[j])) {
+        candidate.context = contexts[i];
+      }
+    });
+    return candidates;
+  }
+
+  // Never read the row or section as a whole: it may contain fields and unrelated page text.
+  // Use an explicit name or a static label (a direct heading, legend or row header) only.
+  function candidateContext(el) {
+    const body = docOf(el).body;
+    for (let node = flatParent(el), depth = 0; node && node !== body && depth < 8; node = flatParent(node), depth++) {
+      const role = targetRole(node);
+      if (node.tagName !== 'SECTION' && !['region', 'group', 'row'].includes(role)) continue;
+      if (isEditableRegion(node) || hiddenByAttribute(node) || holdsSensitiveText(node)) continue;
+      let text = node.getAttribute('aria-label');
+      if (!text) {
+        const id = node.getAttribute('aria-labelledby');
+        const label = id ? elementByIdNear(node, id.trim()) : candidateHeader(node, role === 'row');
+        if (!label || label.children.length || !/^(H[1-6]|LEGEND|TH|TD|SPAN|DIV|LABEL)$/.test(label.tagName) ||
+            isInteractiveElement(label) || !isRendered(label) || hiddenByAttribute(label)) continue;
+        text = redactedText(label, true);
+      }
+      const context = normalizeSelectorText(text).slice(0, 60);
+      if (context) return context;
+    }
+    return '';
+  }
+
+  function candidateHeader(node, row) {
+    for (let i = 0; i < 16 && i < node.children.length; i++) {
+      const child = node.children[i];
+      if (row) {
+        if (targetRole(child) === 'rowheader' ||
+            (child.tagName === 'TH' && !['col', 'colgroup'].includes(child.getAttribute('scope')))) return child;
+      } else if (targetRole(child) === 'heading' || child.tagName === 'LEGEND') return child;
+    }
+    return null;
   }
 
   // The name ambiguous_target candidates and role= selectors use (never a field value).
@@ -5604,12 +5662,26 @@
   const QUERY_BUILTIN_FIELDS = new Set([...DEFAULT_FIELDS, 'html', 'bounds', 'attrs']);
   const QUERY_LIMIT = 500;
 
+  // A query is still native CSS only. Show a scoped link example, not a fallback selector.
+  function queryTextHint(selector) {
+    const match = /^text\s*=\s*(.*)$/i.exec(normalizeSelectorText(selector));
+    if (!match) return '';
+    const quoted = /^(["'])(.*)\1$/.exec(match[1]);
+    const text = quoted ? quoted[2].trim() : match[1];
+    if (!SIMPLE_LITERAL.test(text)) return '';
+    const shown = '" ".join(r["text"].split())';
+    const test = quoted ? `${shown} == "${text}"` : `"${text}".lower() in ${shown}.lower()`;
+    return `For links (adapt the CSS scope): [r for r in tab.query("nav a[href]", fields=["text", "href"], ` +
+      `limit=50) if ${test}]. `;
+  }
+
   function queryElements(selector, fields, limit, full = false) {
     if (!selector) return { error: 'queryElements requires selector' };
     if (valueSelectorBlocked(selector)) return { error: VALUE_SELECTOR_ERROR };
     const notCss = () => unsupportedSelector(selector,
       'query accepts native CSS only, not refs or Playwright selector forms',
-      'Use tab.query("#id", fields=["text"], limit=20) with CSS. For text matching, filter a scoped ' +
+      (queryTextHint(selector) || 'Use tab.query("#id", fields=["text"], limit=20) with CSS. ') +
+      'For text matching, filter a scoped ' +
       'snapshot or bounded query in Python; query does not resolve :has-text, text=/role=, >> chains or ' +
       // #780: an action's `css >> nth=2` chain, passed on to a query. A query lists 50 rows unless
       // told, and an action's nth counts every match, so the hint asks for the most a query lists.
@@ -6251,7 +6323,7 @@
       if (clickTarget !== el) {
         return ambiguousTarget(`The selector's first match is not the ${role}, which is not rendered; nothing was dispatched`,
           'Act on one element: pass its ref from state.candidates or a new browser_snapshot, or a more specific selector.',
-          { selector, matches: targetMatches(selector).length, candidates: [clickTarget, el].map(targetSummary) });
+          { selector, matches: targetMatches(selector).length, candidates: ambiguousCandidates([clickTarget, el]) });
       }
       return checkAriaControl(el, role, !!checked);
     }
@@ -6966,8 +7038,7 @@
         `${actionable.length} fields match the label or placeholder; nothing was written`,
         'Fill one of them with browser_type and its ref from state.candidates, or key it with a CSS ' +
           'selector or name that matches one field. first: true fills the first match.',
-        { field: key, matches: actionable.length,
-          candidates: actionable.slice(0, AMBIGUOUS_CANDIDATE_LIMIT).map(targetSummary) });
+        { field: key, matches: actionable.length, candidates: ambiguousCandidates(actionable) });
       throw new ActionError(result.error, result);
     }
     return matches[0] || null;

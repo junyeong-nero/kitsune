@@ -110,6 +110,29 @@ async function testPointToPointDragOnACapturingCanvas() {
   assert.throws(() => canvas.setPointerCapture(1), { name: 'NotFoundError' }, 'inert between sequences');
 }
 
+// #801: the same offsets on an SVG stay relative to its box, not the page or viewport.
+async function testScrolledSvgDragAndRightClick() {
+  const board = new Element('board', { x: 60, y: 140, width: 600, height: 400 });
+  board.tagName = 'svg';
+  const send = page([board]);
+  const drag = { action: 'drag', from: '#board', to: '#board', fromOffset: { x: 100, y: 100 },
+    toOffset: { x: 300, y: 300 } };
+  for (const scrollY of [0, 180]) {
+    board.rect.y = 140 - scrollY;
+    board.events = [];
+    const points = [[160, 240 - scrollY], [360, 440 - scrollY]];
+    assert.deepEqual((await send(drag)).points, points);
+    assert.deepEqual(board.events.filter(([type]) => ['pointerdown', 'pointerup'].includes(type)),
+      [['pointerdown', ...points[0]], ['pointerup', ...points[1]]]);
+  }
+  // A right-click centers on the box *after* scrolling it into view.
+  board.scrollIntoView = () => { board.rect.y = 80; };
+  let menu;
+  board.addEventListener('contextmenu', e => { menu = [e.clientX, e.clientY, e.button]; });
+  assert.equal((await send({ action: 'click', selector: '#board', button: 'right' })).ok, true);
+  assert.deepEqual(menu, [360, 280, 2]);
+}
+
 // A slider whose knob captures the pointer on its track, which is not the knob's ancestor: the
 // captured pointer events go to the track; the compat mouse events keep their targets.
 async function testCapturedPointerEventsGoToTheCapturingElement() {
@@ -160,6 +183,7 @@ async function testBadOffsetsAreRefusedBeforeDispatch() {
 
 (async () => {
   await testPointToPointDragOnACapturingCanvas();
+  await testScrolledSvgDragAndRightClick();
   await testCapturedPointerEventsGoToTheCapturingElement();
   await testAHoverHandlerThatCapturesDoesNotThrow();
   await testBadOffsetsAreRefusedBeforeDispatch();

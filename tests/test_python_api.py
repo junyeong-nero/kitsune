@@ -101,6 +101,7 @@ class TabRequestTests(BridgeTestCase):
     def test_methods_send_their_route_and_body_with_the_tab_id(self):
         cases = [
             (lambda t: t.click("e3"), "/api/click", {"selector": "", "ref": "e3"}),
+            (lambda t: t.click("#board", button="right"), "/api/click", {"selector": "#board", "button": "right"}),
             (lambda t: t.click("text=Save", button="middle", modifiers=["Shift"], first=True), "/api/click",
              {"selector": "text=Save", "button": "middle", "modifiers": ["Shift"], "first": True}),
             (lambda t: t.double_click("#row"), "/api/double-click", {"selector": "#row"}),
@@ -531,7 +532,19 @@ class TabRequestTests(BridgeTestCase):
                 # #721: the form for points on an element, ready to paste.
                 self.assertTrue(message.startswith(name.split()[1] + " must be a string"), message)
                 self.assertIn("drag takes elements, not coordinates", message)
+                self.assertIn("not viewport coordinates", message)
                 self.assertIn("tab.drag('canvas', 'canvas', from_offset=(100, 100), to_offset=(300, 300))", message)
+        self.assertEqual(self.bridge.requests, [])
+
+    def test_click_position_never_falls_back_to_the_center_or_a_trusted_click(self):
+        for button, position in (("right", {"x": 10, "y": 50}), ("left", (15, 20)), ("right", None)):
+            with self.subTest(button=button, position=position), self.assertRaises(TypeError) as raised:
+                self.tab.click("#board", button=button, position=position)
+            self.assertIn("does not support position=", str(raised.exception))
+            self.assertIn("center", str(raised.exception))
+            self.assertIn("button='right'", str(raised.exception))
+        with self.assertRaisesRegex(TypeError, "unexpected keyword argument 'offset'"):
+            self.tab.click("#board", offset=(2, 3))
         self.assertEqual(self.bridge.requests, [])
 
     def test_a_drag_offset_that_is_not_two_numbers_raises_a_type_error_and_nothing_is_sent(self):
