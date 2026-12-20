@@ -48,7 +48,7 @@ def _bridge_env(home, http_port, ws_port, token=SYNTHETIC_TOKEN):
     return env
 
 
-def _request(port, method, path, headers=None, host=None, body=None, timeout=5):
+def _request(port, method, path, headers=None, host=None, body=None, timeout=5.0):
     """Send a request with an exact Host header; return (status, headers, body)."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
@@ -113,8 +113,8 @@ class Bridge:
     def status_code(self):
         return _request(self.http_port, "GET", "/api/status", self.auth(), self.host)[0]
 
-    def status(self):
-        status, _, body = _request(self.http_port, "GET", "/api/status", self.auth(), self.host)
+    def status(self, timeout=5.0):
+        status, _, body = _request(self.http_port, "GET", "/api/status", self.auth(), self.host, timeout=timeout)
         assert status == 200, (status, body)
         return json.loads(body)
 
