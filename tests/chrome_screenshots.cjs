@@ -15,7 +15,7 @@ const event = () => ({ addListener() {}, removeListener() {} });
 // Chrome's tabs API: tab 2 is shown in window 1, tab 3 is in its background. hideDuringCapture
 // switches window 1 to tab 3 while a capture runs. delays records the shim's waits between captures.
 function chromeShim() {
-  const state = { captures: [], delays: [], shown: 2, hideDuringCapture: false };
+  const state = { now: 1000, captures: [], captureTimes: [], delays: [], shown: 2, hideDuringCapture: false };
   const tabs = { 2: { id: 2, windowId: 1, url: 'https://example.test/' }, 3: { id: 3, windowId: 1, url: 'https://example.test/b' } };
   const chrome = {
     runtime: { onMessage: event(), sendMessage: async () => {} },
@@ -25,6 +25,7 @@ function chromeShim() {
         .filter(tab => tab.windowId === windowId && (!active || state.shown === tab.id))
         .map(tab => ({ ...tab, active: state.shown === tab.id })),
       captureVisibleTab: async (windowId, options) => {
+        state.captureTimes.push(state.now);
         state.captures.push([windowId, copy(options)]);
         if (state.hideDuringCapture) state.shown = 3;
         return `data:image/${options.format};base64,/9j/2Q==`;
@@ -32,7 +33,10 @@ function chromeShim() {
       sendMessage: async () => {},
     },
   };
-  const context = vm.createContext({ chrome, setTimeout: (fn, ms) => { state.delays.push(ms); fn(); } });
+  const context = vm.createContext({
+    chrome, Date: { now: () => state.now },
+    setTimeout(fn, ms) { state.delays.push(ms); state.now += ms; fn(); },
+  });
   context.globalThis = context;
   vm.runInContext(COMPAT, context);
   return { captureTab: context.browser.tabs.captureTab, state };
@@ -79,13 +83,15 @@ function background(captureTab, { build = 'dev', tabFields = {} } = {}) {
   // The shown tab is captured in its window. captureVisibleTab takes format and quality only; an
   // element screenshot's scale is left out. Captures queue at least 600 ms apart, Chrome's limit
   // being two a second.
-  {
+  // Only the unelapsed part of the interval needs a timer, independent of runner load (#795).
+  for (const [elapsed, delays] of [[0, [600]], [133, [467]], [600, []], [601, []]]) {
     const { captureTab, state } = chromeShim();
     assert.match(await captureTab(2, { format: 'jpeg', quality: 90 }), /^data:image\/jpeg;base64,/);
+    state.now += elapsed;
     await captureTab(2, { format: 'png', scale: 2 });
     assert.deepEqual(state.captures, [[1, { format: 'jpeg', quality: 90 }], [1, { format: 'png' }]]);
-    assert.equal(state.delays.length, 1);
-    assert.ok(state.delays[0] > 500 && state.delays[0] <= 600, `waited ${state.delays[0]} ms`);
+    assert.deepEqual(state.delays, delays);
+    assert.equal(state.captureTimes[1] - state.captureTimes[0], Math.max(600, elapsed));
   }
 
   // A background tab is not captured: nothing is shown, and the error says why and what to do.

@@ -437,17 +437,42 @@ class RealBrowserTestCase(unittest.TestCase):
 
     @classmethod
     def wait_for_extension(cls, after_generation=0):
-        # The first connection after a temporary install can drop at once; wait for one that answers.
         deadline = time.monotonic() + START_TIMEOUT
-        while time.monotonic() < deadline:
-            status = cls.bridge.status()
-            if status["extension_connected"] and status["extension_generation"] > after_generation:
-                tabs = _request(cls.bridge.http_port, "GET", "/api/tabs", cls.bridge.auth(), cls.bridge.host)
-                if tabs[0] == 200 and "tabs" in json.loads(tabs[2]):
-                    return status
-            time.sleep(0.1)
-        raise AssertionError("extension did not connect to the owned bridge:\n"
-                             + cls.bridge.log() + cls.browser.log())
+
+        def remaining():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"startup deadline of {START_TIMEOUT}s expired")
+            return left
+
+        probe = "startup"
+        try:
+            while True:
+                timeout = remaining()
+                probe = "/api/status"
+                status = cls.bridge.status(timeout=timeout)
+                # The first connection after a temporary install can drop at once; wait for one that answers.
+                if status["extension_connected"] and status["extension_generation"] > after_generation:
+                    # getTabs can take up to 30s at the bridge. Give this request the remaining startup
+                    # budget, not _request's 5s default. Don't replay a probe that actually timed out.
+                    timeout = remaining()
+                    probe = "/api/tabs"
+                    code, _, text = _request(cls.bridge.http_port, "GET", probe, cls.bridge.auth(), cls.bridge.host,
+                                             timeout=timeout)
+                    probe = f"/api/tabs HTTP {code}"
+                    if code == 200:
+                        reply = json.loads(text)
+                        if reply.get("code") == "timeout":
+                            raise TimeoutError(reply.get("error", "getTabs timed out"))
+                        if isinstance(reply.get("tabs"), list):
+                            remaining()  # A socket timeout bounds each read, not the whole response.
+                            return status
+                        probe += f" ({reply.get('code', 'no tabs')})"
+                time.sleep(min(0.1, remaining()))
+        except Exception as error:
+            raise AssertionError(f"extension did not connect to the owned bridge: {probe}: "
+                                 f"{type(error).__name__}: {error}\n"
+                                 f"Bridge log:\n{cls.bridge.log()}\nBrowser log:\n{cls.browser.log()}") from error
 
     @classmethod
     def call(cls, path, body=None):

@@ -1926,23 +1926,28 @@ def _windows_foreground_window():
     return user32.GetAncestor(hwnd, GA_ROOT) if hwnd else 0
 
 
-def _windows_send_keys(events):
+def _windows_send_keys(events, check_front):
     """Send (virtual key, scan code, flags) key events in one SendInput call, which no other input
-    interleaves. None, or the {error} when Windows inserted fewer events than asked (UIPI blocks
-    input to a process of higher integrity, such as a browser run as administrator)."""
+    interleaves. None, or the {error} when the window changed or Windows inserted fewer events than
+    asked (UIPI blocks input to a process of higher integrity, such as a browser run as administrator)."""
     user32 = ctypes.windll.user32
 
-    def send(batch):
-        inputs = (_Win32Input * len(batch))(*(
+    def inputs(batch):
+        return (_Win32Input * len(batch))(*(
             _Win32Input(INPUT_KEYBOARD, _Win32InputUnion(ki=_Win32KeyboardInput(vk, scan, flags, 0, 0)))
             for vk, scan, flags in batch))
-        return user32.SendInput(len(batch), inputs, ctypes.sizeof(_Win32Input))
 
-    inserted = send(events)
+    batch = inputs(events)
+    # The window can change while focusState is in flight. Check again here, on the sending thread:
+    # SendInput targets the foreground, and its count says nothing about which window got the keys.
+    if stopped := check_front():
+        return stopped
+    inserted = user32.SendInput(len(batch), batch, ctypes.sizeof(_Win32Input))
     if inserted == len(events):
         return None
     # Best effort: never leave a modifier or key down that a partial insert pressed.
-    send([event for event in events if event[2] & KEYEVENTF_KEYUP])
+    releases = inputs([event for event in events if event[2] & KEYEVENTF_KEYUP])
+    user32.SendInput(len(releases), releases, ctypes.sizeof(_Win32Input))
     return {"error": f"Windows accepted {inserted} of {len(events)} key events; the key was not typed",
             "code": "keyboard_input_blocked", "retryable": False,
             "hint": "Windows blocks OS input to a browser that runs as administrator when the Kitsune bridge "
@@ -1950,7 +1955,7 @@ def _windows_send_keys(events):
             "state": {"reason": "send_input_short", "inserted": inserted, "requested": len(events)}}
 
 
-def _windows_post_chord(modifiers, key):
+def _windows_post_chord(modifiers, key, check_front):
     """Press the modifiers, press and release the key, release the modifiers; None or the {error}."""
     user32 = ctypes.windll.user32
     codes = [_WIN32_KEYS[modifier] for modifier in modifiers] + [_WIN32_KEY_CODES[key]]
@@ -1961,21 +1966,21 @@ def _windows_post_chord(modifiers, key):
         return code, user32.MapVirtualKeyW(code, MAPVK_VK_TO_VSC), flags
 
     return _windows_send_keys([event(code, 0) for code in codes] +
-                              [event(code, KEYEVENTF_KEYUP) for code in reversed(codes)])
+                              [event(code, KEYEVENTF_KEYUP) for code in reversed(codes)], check_front)
 
 
-def _windows_post_char(char):
+def _windows_post_char(char, check_front):
     """A character as Unicode key events (one per UTF-16 unit), whatever the layout; Enter and Tab
     as their keys. None or the {error}."""
     if char == "\n":
-        return _windows_post_chord((), "Enter")
+        return _windows_post_chord((), "Enter", check_front)
     if char == "\t":
-        return _windows_post_chord((), "Tab")
+        return _windows_post_chord((), "Tab", check_front)
     data = char.encode("utf-16-le")
     events = []
     for unit in (int.from_bytes(data[i:i + 2], "little") for i in range(0, len(data), 2)):
         events += [(0, unit, KEYEVENTF_UNICODE), (0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]
-    return _windows_send_keys(events)
+    return _windows_send_keys(events, check_front)
 
 
 def _trusted_chord_name(keys):
@@ -1999,7 +2004,7 @@ def _trusted_key_stopped(reason, sent, hint):
 
 async def _trusted_keys(params, units, post_unit):
     """Shows the target's tab, clicks the target with the OS pointer to focus it, then sends
-    each unit with post_unit (blocking, off the event loop; it returns None or an {error}) while
+    each unit with post_unit(unit, check_front) (blocking; it returns None or an {error}) while
     the browser stays frontmost and the target keeps the page's focus. Cleanup restores the
     previous tab only if the temporarily shown tab is idle and its authenticated transition is
     still valid."""
@@ -2040,6 +2045,12 @@ async def _trusted_keys(params, units, post_unit):
         else:
             window = await asyncio.to_thread(_mac_window_at, point["screenX"], point["screenY"])
             front, frontmost = (window[0] if window else 0), _mac_frontmost_pid
+
+        def check_front():
+            if not front or frontmost() != front:
+                return _trusted_key_stopped("not_frontmost", sent, "Another app or window came to the front; nothing "
+                                            "more was typed. Ask the user to leave the browser in front, then retry.")
+
         prepared = await send_to_extension("agentInput", {**target, "ms": 2000 + len(units) * (delay + 200)})
         if isinstance(prepared, dict) and prepared.get("error"):
             return prepared
@@ -2048,16 +2059,15 @@ async def _trusted_keys(params, units, post_unit):
                 return {**refusal, "error": f"Paused by the user while typing; {sent} of {len(units)} keys were sent, "
                                            "nothing more was typed",
                         "state": {**refusal["state"], "keysSent": sent}}
-            if not front or await asyncio.to_thread(frontmost) != front:
-                return _trusted_key_stopped("not_frontmost", sent, "Another app or window came to the front; nothing "
-                                            "more was typed. Ask the user to leave the browser in front, then retry.")
+            if stopped := await asyncio.to_thread(check_front):
+                return stopped
             state = await send_to_extension("focusState", target)
             if "error" in state:
                 return {**state, "state": {**(state.get("state") or {}), "keysSent": sent}}
             if not state.get("focused"):
                 return _trusted_key_stopped("target_not_focused", sent, "The target lost the page's focus (the "
                                             "user or the page moved it); nothing more was typed.")
-            if failed := await asyncio.to_thread(post_unit, unit):
+            if failed := await asyncio.to_thread(post_unit, unit, check_front):
                 return {**failed, "state": {**(failed.get("state") or {}), "keysSent": sent}}
             sent += 1
             if delay:
@@ -2084,12 +2094,14 @@ async def trusted_type(params):
 
     windows = sys.platform.startswith("win")
 
-    def post(unit):
+    def post(unit, check_front):
         kind, value = unit
         if windows:
             if kind == "char":
-                return _windows_post_char(value)
-            return _windows_post_chord(("Control",), "a") if kind == "select_all" else _windows_post_chord((), value)
+                return _windows_post_char(value, check_front)
+            if kind == "select_all":
+                return _windows_post_chord(("Control",), "a", check_front)
+            return _windows_post_chord((), value, check_front)
         if kind == "char":
             _mac_post_char(value)
         elif kind == "select_all":
@@ -2111,8 +2123,13 @@ async def trusted_press_key(params):
     modifiers, key, name = chord
     if refusal := _trusted_key_refusal(params):
         return refusal
-    post_chord = _windows_post_chord if sys.platform.startswith("win") else _mac_post_chord
-    result = await _trusted_keys(params, [chord], lambda unit: post_chord(unit[0], unit[1]))
+
+    def post(unit, check_front):
+        if sys.platform.startswith("win"):
+            return _windows_post_chord(unit[0], unit[1], check_front)
+        return _mac_post_chord(unit[0], unit[1])
+
+    result = await _trusted_keys(params, [chord], post)
     if result.get("ok"):
         result["keys"] = name
     return result

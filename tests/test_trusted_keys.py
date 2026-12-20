@@ -418,12 +418,42 @@ class WindowsTrustedKeysTests(unittest.TestCase):
         for window in (OTHER_APP_WINDOW, 2077, 0):
             with self.subTest(window=window):
                 self.timeline.clear()
-                self.foreground[:] = [TAB_WINDOW, 77, window]
+                # Before focusState and at SendInput for each of the first two keys.
+                self.foreground[:] = [TAB_WINDOW, 77, TAB_WINDOW, 77, window]
                 result = asyncio.run(bridge.trusted_type({"selector": "#otp", "text": "4821"}))
                 self.assertEqual((result["code"], result["state"]),
                                  ("keyboard_focus_lost", {"reason": "not_frontmost", "keysSent": 2}))
                 self.assertEqual(len(self.sent()), 2)
                 self.assertEqual(self.timeline[-1][0], "restoreActiveTab")
+
+    def test_window_changes_while_focus_state_is_pending(self):
+        extension = self.extension
+
+        async def switch_window(action, params=None, timeout=30):
+            reply = await extension(action, params, timeout)
+            if action == "focusState" and self.sent():
+                # The page's positive answer is already stale when it reaches the bridge.
+                self.foreground[:] = [OTHER_APP_WINDOW]
+            return reply
+
+        self.extension = switch_window
+        result = asyncio.run(bridge.trusted_type({"selector": "#otp", "text": "4821"}))
+        self.assertEqual((result["code"], result["state"]),
+                         ("keyboard_focus_lost", {"reason": "not_frontmost", "keysSent": 1}))
+        self.assertEqual(self.sent(), [[(0, ord("4"), UNICODE), (0, ord("4"), UNICODE | KEYUP)]])
+        self.assertEqual(self.timeline[-1][0], "restoreActiveTab")
+
+    def test_window_changes_while_preparing_a_chord(self):
+        def map_key(code, kind):
+            self.foreground[:] = [OTHER_FIREFOX_WINDOW]
+            return 0x100 + code
+
+        self.user32.MapVirtualKeyW.side_effect = map_key
+        result = asyncio.run(bridge.trusted_press_key({"selector": "#otp", "keys": "Control+V"}))
+        self.assertEqual((result["code"], result["state"]),
+                         ("keyboard_focus_lost", {"reason": "not_frontmost", "keysSent": 0}))
+        self.user32.SendInput.assert_not_called()
+        self.assertEqual(self.timeline[-1][0], "restoreActiveTab")
 
     def test_no_window_at_the_point_types_nothing(self):
         self.user32.WindowFromPoint.return_value = 0
