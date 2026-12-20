@@ -1,10 +1,15 @@
 """The Python API (kitsune.connect) against a real bridge and headless browser.
 
 Opt-in through KITSUNE_E2E_BROWSER; uses only the isolated real_browser_harness profile.
+To measure #802 and #805 after setting it:
+    uv run --locked --python 3.13 python -m unittest discover -s tests -p test_real_browser_python_api.py -k preview -k toolbar
 """
+import base64
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 import os
 import re
+from time import perf_counter
 from unittest.mock import patch
 import warnings
 
@@ -65,9 +70,50 @@ document.querySelector('[name=plan]').value=b.dataset.v;chosen.textContent=b.tex
 <div role="status" aria-label="Cart">3 items</div>"""
 
 
+# #802: identical tiles at different positions, with a one-CSS-pixel indicator on the first.
+PREVIEW = """<!doctype html><title>Preview</title><style>
+body { background: #ddd }
+div { position: absolute; left: 16px; top: 96px; width: 96px; height: 64px; background: white }
+#copy { left: 128px } i { display: block; width: 1px; height: 1px; margin: 16px }
+</style><h1>Editor</h1><div id=tile role=button aria-label=Draft><i></i></div><div id=copy></div>
+<script>sessionStorage.generation = Number(sessionStorage.generation || 0) + 1;</script>"""
+
+
+class _PreviewTrial:
+    """Test-only output choice *after* a fresh capture, never a cache of images or DOM state."""
+    previous = None
+
+    def present(self, tab: kitsune.Tab, image: bytes, *, target: str | None = None,
+                scale: int = 1, force: bool = False) -> bytes | str:
+        # The fixture counts document loads per tab, including a reload at the same URL.
+        generation = tab.evaluate("() => sessionStorage.generation")
+        key = (tab.browser.client.client_id, tab.id, generation, target, scale, sha256(image).digest())
+        consecutive = key == self.previous
+        self.previous = key
+        return "Preview unchanged" if consecutive and not force else image
+
+
+# #805: the test releases the second render so even a slow first read sees the old node.
+TOOLBAR = """<!doctype html><title>Drive</title>
+<nav aria-label="Files" aria-busy=true><button data-action="draft">New</button></nav>
+<script>
+const bar = document.querySelector('nav');
+bar.onclick = event => document.title += ':' + event.target.dataset.action;
+window.finishLoading = action => {
+  setTimeout(() => {
+    const button = bar.firstElementChild.cloneNode(true);
+    button.dataset.action = action;
+    bar.replaceChildren(button);
+    bar.setAttribute('aria-busy', 'false');
+  }, 25);
+};
+</script>"""
+
+
 class _Site(BaseHTTPRequestHandler):
     def do_GET(self):
-        pages = {"/deals": DEALS, "/deals/48": DEAL, "/listing": LISTING, "/shadow": SHADOW}
+        pages = {"/deals": DEALS, "/deals/48": DEAL, "/listing": LISTING, "/shadow": SHADOW,
+                 "/preview": PREVIEW, "/toolbar": TOOLBAR}
         data = (DONE if self.path.startswith("/done") else pages.get(self.path, PAGE)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -122,6 +168,123 @@ class RealBrowserPythonApiTests(harness.RealBrowserTestCase):
         self.assertTrue(self.tab.screenshot().startswith(b"\x89PNG"))
         batch = self.browser.batch([{"action": "pageText"}], tab=self.tab)
         self.assertIn("Saved Ada", batch["results"][0]["text"])
+
+    def test_preview_payloads_for_repeats_changes_returns_and_forced_images(self):
+        # #802: count only the base64 image or UTF-8 marker, not envelopes or model tokens.
+        tab = self.tab
+        totals = {}
+        for target in (None, "#tile"):
+            tab.navigate("/preview")
+            trial = _PreviewTrial()
+            images, outputs = [], []
+            for step in ("initial", "rename", "dot", "return", "force"):
+                if step == "rename":
+                    tab.evaluate("el => el.setAttribute('aria-label', 'Saved')", "#tile")
+                    self.assertIn('button "Saved"', tab.snapshot())  # same pixels, different DOM
+                elif step in ("dot", "return"):
+                    color = "black" if step == "dot" else "white"
+                    tab.evaluate(f"el => el.style.background = '{color}'", "i")
+                image = tab.screenshot(target=target, preview=True)
+                self.assertIsInstance(image, bytes)
+                self.assertTrue(image.startswith(b"\x89PNG"))
+                images.append(image)
+                outputs.append(trial.present(tab, image, target=target, force=step == "force"))
+            first, repeat, changed, returned, forced = images
+            self.assertEqual(first, repeat)
+            self.assertNotEqual(first, changed)
+            self.assertEqual(first, returned)
+            self.assertEqual(returned, forced)
+            self.assertEqual(outputs, [first, "Preview unchanged", changed, returned, forced])
+            always = sum(len(base64.b64encode(image)) for image in images)
+            opt_in = sum(len(base64.b64encode(item) if isinstance(item, bytes) else item.encode()) for item in outputs)
+            self.assertLess(opt_in, always)
+            totals[target] = always
+            print(f"#802 {target or 'viewport'}: {sum(map(len, images))} image bytes; payload bytes "
+                  f"always={always}, opt-in={opt_in}, saved={always - opt_in}")
+        self.assertLess(totals["#tile"], totals[None])
+
+    def test_preview_scope_changes_always_show_the_capture(self):
+        tab = self.tab
+        tab.navigate("/preview")
+        other_client = kitsune.Browser(bridge_client.BridgeClient()).tab(tab.id)
+        other_tab = self.browser.new_tab(self.site.origin + "/preview")
+        self.addCleanup(other_tab.close)
+        trial = _PreviewTrial()
+        original = tab.screenshot(target="#tile", preview=True)
+
+        def shown(source, target="#tile"):
+            image = source.screenshot(target=target, preview=True)
+            self.assertEqual(image, original)  # only the scope differs
+            self.assertIs(trial.present(source, image, target=target), image)
+
+        shown(tab)
+        shown(other_client)
+        shown(tab)
+        shown(other_tab)
+        shown(tab)
+        tab.navigate("/preview")  # same URL, new document
+        shown(tab)
+        shown(tab, target="#copy")
+        # Scale is a bridge option, not a keyword of Tab.screenshot. Halve the solid tile
+        # so the new scale produces the very same PNG; the digest alone can't detect it.
+        tab.evaluate("el => el.style.cssText = 'width:48px;height:32px'", "#copy")
+        shot = self.browser.request("/api/element-screenshot", {
+            "tabId": tab.id, "selector": "#copy", "scale": 2, "imagePreview": True})
+        scaled = base64.b64decode(shot["dataUrl"].split(",")[1])
+        self.assertEqual(shot["scale"], 2)
+        self.assertEqual(scaled, original)
+        self.assertIs(trial.present(tab, scaled, target="#copy", scale=2), scaled)
+
+    def test_toolbar_wait_before_snapshot_vs_explicit_reselection(self):
+        # #805: both paths cross the same render barrier. Time from first read/wait through
+        # the successful click, including fixture release and checks but not navigation.
+        tab = self.tab
+
+        def new_ref():
+            [ref] = re.findall(r'button "New" \[ref=(e\d+)\]', tab.snapshot())
+            return ref
+
+        def click(ref):
+            attempts.append(ref)
+            return tab.click(ref)
+
+        for mode in ("wait", "reselect", "different action"):
+            attempts = []
+            self.assertTrue(tab.navigate("/toolbar")["rendering"])
+            start = perf_counter()
+            old = candidate = None
+            if mode != "wait":
+                with self.assertWarnsRegex(UserWarning, "still be rendering"):
+                    old = new_ref()
+            action = "folder" if mode == "different action" else "file"
+            tab.evaluate(f"() => window.wrappedJSObject.finishLoading('{action}')")
+            tab.wait_for(content=True)
+            if old:
+                with self.assertRaises(kitsune.KitsuneError) as stale:
+                    click(old)
+                failure = stale.exception.result
+                state = failure["state"]
+                self.assertEqual((failure["code"], state["reason"]), ("stale_ref", "element_removed"))
+                candidate = state["same_element"]["ref"]
+                self.assertIn(candidate, failure["hint"])
+                self.assertNotEqual(candidate, old)
+                self.assertNotIn("follow", state["same_element"])
+                self.assertEqual(tab.info()["title"], "Drive")
+            # Even a unique name in the same toolbar can now mean a different operation.
+            current = new_ref()
+            if candidate:
+                self.assertEqual(current, candidate)
+            intended = tab.evaluate("el => el.matches('nav[aria-label=Files] > button[data-action=file]')", current)
+            self.assertEqual(intended, mode != "different action")
+            if not intended:
+                self.assertEqual(tab.info()["title"], "Drive")
+                continue
+            self.assertTrue(click(current)["ok"])
+            elapsed = (perf_counter() - start) * 1000
+            self.assertEqual(tab.info()["title"], "Drive:file", "exactly one intended click")
+            retries = len(attempts) - 1
+            self.assertEqual(retries, 0 if mode == "wait" else 1)
+            print(f"#805 {mode}: retries={retries}, elapsed={elapsed:.1f} ms")
 
     def test_a_default_snapshot_shows_the_state_an_action_changed(self):
         # #699: without text lines, a snapshot still lists an <output> and role=status/alert/log
