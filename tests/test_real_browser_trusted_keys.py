@@ -108,9 +108,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-# A small window of another app in the screen's lower right corner, away from the page's fields.
+# A small window of another app away from the page's fields. Count keydowns in its title
+# without copying any key's content, even if the key does not produce a character.
 ASIDE = ("$form.StartPosition = 'Manual'; $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; "
-         "$form.SetBounds($area.Right - 260, $area.Bottom - 160, 240, 140)")
+         "$form.SetBounds($area.Right - 260, $area.Bottom - 160, 240, 140); "
+         "$form.KeyPreview = $true; $form.Add_KeyDown({ $form.Text += '!' })")
 # The chord that pastes: Meta is the Windows key there, which trusted keys never send.
 PASTE = "Control+V" if WINDOWS else "Meta+V"
 
@@ -192,12 +194,19 @@ class RealBrowserTrustedKeysTests(harness.RealBrowserTestCase):
         self.assertEqual(result["state"], {"reason": "target_not_focused", "keysSent": 2})
         self.assertEqual(self.js(agent, "document.getElementById('field').value"), "ab")
 
-    @unittest.skipUnless(WINDOWS, "brings a Windows Forms window to the front")
     def test_stops_when_another_window_comes_to_the_front(self):
-        _, agent = self.user_and_agent_tabs("/paste")
+        if sys.platform != "win32":
+            self.skipTest("brings a Windows Forms window to the front")
+        from ctypes import windll, wintypes
+
+        user, agent = self.user_and_agent_tabs("/paste")
         other = other_window(self, ASIDE)
         self.front()
-        text = "a" * 60
+        user32 = windll.user32
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        title_length = user32.GetWindowTextLengthW(other)
+        self.assertGreater(title_length, 0)
+        text = "abcdef" * 10
         timer = threading.Timer(3.0, windows_front, [other])
         timer.start()
         self.addCleanup(timer.cancel)
@@ -209,8 +218,11 @@ class RealBrowserTrustedKeysTests(harness.RealBrowserTestCase):
         self.assertIn(result["state"]["reason"], ("not_frontmost", "target_not_focused"), result)
         sent = result["state"]["keysSent"]
         self.assertTrue(0 < sent < len(text), result)
-        # Every key sent reached the field, and none was sent once the other window was in front.
-        self.assertEqual(self.js(agent, "document.getElementById('box').value"), text[:sent])
+        # Observe all three recipients together: a short field alone cannot show where the key went.
+        self.assertEqual(user32.GetForegroundWindow(), other)
+        field = self.js(agent, "document.getElementById('box').value")
+        other_keys = user32.GetWindowTextLengthW(other) - title_length
+        self.assertEqual((field, other_keys, self.js(user, "page.keys")), (text[:sent], 0, []))
 
     def test_types_into_a_field_with_suggestions(self):
         # Suggestions open in a popup window of the browser's; the tab's window stays the one in front.
