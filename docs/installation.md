@@ -217,7 +217,7 @@ until you restart the browser. `browser_status` shows the active build under `ex
 Pin a specific PyPI release:
 
 ```bash
-claude mcp add --scope user kitsune -- uvx --from kitsune-browser-mcp==0.9.2 kitsune
+claude mcp add --scope user kitsune -- uvx --from kitsune-browser-mcp==0.9.3 kitsune
 ```
 
 Or run an unreleased commit, tag, or branch (pair it with the extension from the same ref):
