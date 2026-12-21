@@ -11,7 +11,53 @@
 
 ---
 
-## Latest: WebArena-Pro, 6 tools, 18 tasks on 16 sites (Pi / Opus, 2026-12-16)
+## Latest: WebArena-Pro, 6 tools, 18 tasks on 16 sites (Pi / Neon high, 2026-12-21)
+
+Six tools—**Kitsune `main (8f8841e)`**, [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp)
+`1.16.0` (Chrome `160`), [Playwright MCP](https://github.com/microsoft/playwright-mcp) `0.0.87`,
+[`mozilla/firefox-mcp`](https://github.com/mozilla/firefox-mcp) `0.11.2`, **Aside** `2.26.1213`, and **EgoLite**
+`0.6.5.39`—ran the 18-task WebArena-Pro matrix on `pi 1.10.0` with `google/antigravity-gemini-4-neon:high` (one attempt
+per task, 600 s budget, 108 total attempts across two same-day runs on 2026-12-21).
+
+![WebArena-Pro, 18 tasks on 16 sites, Pi + antigravity-gemini-4-neon:high, 2026-12-21. MCP servers: Kitsune main (8f8841e) 10/18 (0 TO), 415k mean input and 20.4 calls; Chrome DevTools MCP 9/18 (1 TO), 2,582k, 43.2; Playwright MCP 8/18 (2 TO), 2,358k, 54.5; mozilla/firefox-mcp 6/18 (8 TO), 1,965k, 71.8. Agentic browsers: Aside 8/17 (0 TO), 674k, 20.8; EgoLite 9/18 (1 TO), 891k, 20.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-pi-neon-high.svg)
+
+| Tool | Passed (Neon `med → high`) | Timeouts | Mean calls | Tool errors | Mean input | Input / call | Input on 17 common tasks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Kitsune** `main (8f8841e)` | 10/18 → **10/18** | **0** | 20.4 | 33 (9.0%) | **415k** | **20.3k** | **7,351k (1.00×)** |
+| EgoLite `0.6.5.39` | 10/18 → 9/18 | 1 | **20.1** | 50 (13.8%) | 891k | 44.3k | 15,464k (2.10×) |
+| Chrome DevTools MCP `1.16.0` | 9/18 → 9/18 | 1 | 43.2 | **7 (0.9%)** | 2,582k | 59.7k | 45,436k (6.18×) |
+| Aside `2.26.1213` | 8/17 → 8/17 | **0** | 20.8 | 27 (7.6%) | 674k | 32.4k | 11,454k (1.56×) |
+| Playwright MCP `0.0.87` | 9/18 → 8/18 | 2 | 54.5 | 22 (2.2%) | 2,358k | 43.3k | 41,957k (5.71×) |
+| `mozilla/firefox-mcp` `0.11.2` | 7/18 → 6/18 | 8 | 71.8 | 34 (2.6%) | 1,965k | 27.4k | 34,258k (4.66×) |
+
+### Key findings
+
+- **Kitsune `main (8f8841e)` led on every primary metric under Neon `high`:** **10/18 passed** with **0 timeouts**
+  (alone in first), lowest cache-inclusive input (**415k/attempt**, **1,067k** uncached), and fastest median agent time
+  (**177.0 s**).
+- **Cache-inclusive input split held:** Code-execution arms averaged **20.1–20.8 calls** and **415k–891k**
+  cache-inclusive input (`input + cacheWrite + cacheRead`, not billed dollar cost). The other three MCP servers acted
+  strictly single-action (Playwright MCP made **0** `browser_run_code_unsafe` calls) and used **4.66×–6.18×** Kitsune's
+  input on the 17 common tasks (**4.71×–6.82×** on the 5 tasks every arm passed; `mozilla` is a lower bound due to 8
+  timeouts). Tool calls are not equivalent units of work across execution modes.
+- **Effect of thinking `medium → high`:** Raising thinking to `high` increased tool calls (1.16×–1.49×), cache-inclusive
+  input (1.61×–2.29× on non-heavily-truncated arms), output (1.36×–2.11×, ~1.58× more `reasoningTokens`/turn), and
+  pushed total timeouts across the matrix from **5 → 12** under the 600 s budget. Only Kitsune (`10/18`, 0 TO) and
+  Aside (`8/17`, 0 TO) avoided timeouts.
+- **Policy compliance:** Automated transcript auditing flagged **0/107** graded cells across all six arms.
+
+??? note "Methodology, setup, and limitations"
+    - **Same 18-task matrix & exclusions:** `wap-057` (`firefly`) and `wap-171` (`nextcloud`) excluded on arm64 Colima;
+      Aside ran 17 tasks (`wap-227` sign-in failed twice on the shared `localhost` cookie).
+    - **Accounting:** Input tokens are cache-inclusive provider usage counters, not billed dollar cost. Timed-out cells
+      (EgoLite 1, Chrome DevTools 1, Playwright 2, `mozilla` 8) include Pi `partial_stream` tokens up to the 600 s
+      cutoff (lower bound); excluding them: EgoLite 831k (17 cells), Chrome DevTools 2,401k (17), Playwright 2,083k
+      (16), `mozilla` 800k (10). Grading uses backend state and exact answers (no LLM judge).
+    - **Full report & CSV:** [2026-12-21 six-arm report](https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-21-webarena-pro-six-arm-pi-neon-high.md) · [CSV](https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-21-webarena-pro-six-arm-pi-neon-high.csv).
+
+---
+
+## WebArena-Pro, 6 tools, 18 tasks on 16 sites (Pi / Opus, 2026-12-16)
 
 The Neon matrix below was run again with the same six tools, pins, and tasks on
 `claude-pro-max-native/claude-opus-5-5`. The run used `pi 1.10.0` with thinking `medium`, one attempt per task, a 600 s

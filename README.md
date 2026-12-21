@@ -66,40 +66,39 @@ With your browser open, ask your agent:
 
 ## Benchmark
 
-Across 18 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks on 16 sites (Pi + `claude-opus-5-5`, 2026-12-16),
-**Kitsune tied for first on pass rate (10/18, 0 timeouts) with the lowest input per attempt, 4.3×–15.4× less than single-action MCP servers**
-(23% of Chrome DevTools MCP's and Playwright MCP's input per attempt, 6.5% of `mozilla/firefox-mcp`'s, 95% of Aside's, and 68% of EgoLite's).
-The same matrix on `google/antigravity-gemini-4-neon` (2026-12-14–15) showed the same split.
+Across 18 [WebArena-Pro](https://arxiv.org/abs/2611.17955) tasks on 16 sites (Pi + `antigravity-gemini-4-neon:high`, 2026-12-21),
+**Kitsune `main (8f8841e)` led on pass rate (10/18, 0 timeouts) with the lowest cache-inclusive input per attempt — 4.7×–6.2× less than the other MCP servers**
+(16% of Chrome DevTools MCP's, 18% of Playwright MCP's, 21% of `mozilla/firefox-mcp`'s [8 timeouts], 62% of Aside's, and 47% of EgoLite's), with **0/107** policy-compliance flags.
+Earlier runs on `claude-opus-5-5` (2026-12-16) and `antigravity-gemini-4-neon` `medium` (2026-12-14–15) showed the same input split.
 
-[![WebArena-Pro, 18 tasks on 16 sites, Pi + claude-opus-5-5, 2026-12-16. MCP servers: Kitsune 10/18, 222k input tokens and 14.8 tool calls per attempt; Chrome DevTools MCP 10/18, 975k, 42.7; Playwright MCP 10/18, 952k, 37.1; mozilla/firefox-mcp 9/18, 3,417k, 114.6. Agentic browsers: Aside 8/17, 234k, 12.8; EgoLite 9/18, 325k, 14.2.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-pi-opus.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
+[![WebArena-Pro, 18 tasks on 16 sites, Pi + antigravity-gemini-4-neon:high, 2026-12-21. MCP servers: Kitsune main (8f8841e) 10/18 (0 TO), 415k mean input and 20.4 calls; Chrome DevTools MCP 9/18 (1 TO), 2,582k, 43.2; Playwright MCP 8/18 (2 TO), 2,358k, 54.5; mozilla/firefox-mcp 6/18 (8 TO), 1,965k, 71.8. Agentic browsers: Aside 8/17 (0 TO), 674k, 20.8; EgoLite 9/18 (1 TO), 891k, 20.1.](https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-pi-neon-high.svg)](https://junyeong-nero.github.io/kitsune/docs/benchmark/)
 
-| Tool | Passed (Opus / Neon) | Timeouts | Input / attempt | Calls / attempt |
+| Tool | Passed (`Neon high` / `Opus`) | Timeouts (`high`) | Mean input (`high`) | Calls / attempt (`high`) |
 | --- | ---: | ---: | ---: | ---: |
-| **Kitsune** (`0.9.1`) | **10/18** / **10/18** | **0** | **222k** | 14.8 |
-| Aside (`2.26.1213`) | 8/17 / 8/17 | **0** | 234k | **12.8** |
-| EgoLite (`0.6.4.33`) | 9/18 / **10/18** | 1 | 325k | 14.2 |
-| Chrome DevTools MCP (`1.16.0`) | **10/18** / 9/18 | **0** | 975k | 42.7 |
-| Playwright MCP (`0.0.87`) | **10/18** / 9/18 | 1 | 952k | 37.1 |
-| `mozilla/firefox-mcp` (`0.11.2`) | 9/18 / 7/18 | 1 | 3,417k | 114.6 |
+| **Kitsune** `main (8f8841e)` | **10/18** / **10/18** | **0** | **415k** | 20.4 |
+| Aside (`2.26.1213`) | 8/17 / 8/17 | **0** | 674k | 20.8 |
+| EgoLite (`0.6.5.39`) | 9/18 / 9/18 | 1 | 891k | **20.1** |
+| Chrome DevTools MCP (`1.16.0`) | 9/18 / **10/18** | 1 | 2,582k | 43.2 |
+| Playwright MCP (`0.0.87`) | 8/18 / **10/18** | 2 | 2,358k | 54.5 |
+| `mozilla/firefox-mcp` (`0.11.2`) | 6/18 / 9/18 | 8 | 1,965k | 71.8 |
 
-- **Code execution vs. single-action MCP:** Code-first tools averaged 12.8–14.8 calls and 222k–325k input per attempt; single-action MCP servers averaged 37.1–114.6 calls and 952k–3,417k input. On Neon the ranges were 13.9–17.4 calls and 215k–547k, against 33.6–62.1 calls and 1,428k–1,501k.
-- **Pass rates converged on Opus:** 16 of 18 tasks passed or failed on every tool (13 on Neon). Kitsune passed the same 10 tasks on both models, with 0 timeouts. The Penpot canvas task (`wap-204`) passed on five tools on Opus; on Neon only Kitsune and Playwright MCP passed it.
+- **Code execution vs. single-action MCP:** On Neon `high`, code-first tools averaged 20.1–20.8 calls and 415k–891k cache-inclusive input per attempt (`input + cacheWrite + cacheRead`, not billed dollar cost); the other MCP servers acted strictly single-action (Playwright MCP made 0 `browser_run_code_unsafe` calls) and averaged 43.2–71.8 calls and 1,965k–2,582k input. Tool calls are not equivalent units of work across execution modes.
+- **Zero timeouts under thinking `high`:** Raising thinking from `medium` to `high` pushed total timeouts across the matrix from 5 to 12 under the 600 s budget; only Kitsune (10/18, 0 timeouts, 177.0 s median) and Aside (8/17, 0 timeouts) finished without timing out.
 
 <details>
 <summary>Methodology and limitations</summary>
 
 - **Setup:**
-  - `pi 1.10.0` with `claude-pro-max-native/claude-opus-5-5` (thinking `medium`) on 2026-12-15–16, 108 attempts in one run.
-  - The tool pins are those of the Neon run (`google/antigravity-gemini-4-neon`, 2026-12-14–15), with Kitsune `0.9.1` (`851b0d4`).
+  - `pi 1.10.0` with `google/antigravity-gemini-4-neon:high` on 2026-12-21, 108 attempts across two same-day runs (Kitsune `main (8f8841e)` + 5 comparison arms). Opus column shows the 2026-12-16 `claude-opus-5-5` (thinking `medium`) run with Kitsune `0.9.1` (`851b0d4`).
   - MCP `exposure: "direct"`, one attempt per task, 600 s timeout, on a local Apple Silicon Colima site host.
-  - `wap-057` (firefly) and `wap-171` (nextcloud) were excluded on both models for arm64 Rosetta PHP segfaults.
+  - `wap-057` (firefly) and `wap-171` (nextcloud) were excluded for arm64 Rosetta PHP segfaults.
 - **Environments:** MCP servers ran isolated headless browsers (fresh profile per attempt); Aside and EgoLite ran in their own Chromium apps on an existing profile (each call is a CLI command running a JS snippet). Aside ran 17 tasks because a shared `localhost` cookie blocked sign-in on `wap-227`.
-- **Accounting:**
-  - Input tokens include cache reads and are provider usage counters, not billed cost.
-  - Timed-out cells (EgoLite, Playwright and mozilla, one each) include Pi `partial_stream` tokens up to the 600 s cutoff as a lower bound.
-  - Excluding them: mozilla 2,942k, Playwright 955k, EgoLite 314k per attempt.
+- **Accounting & compliance:**
+  - Input tokens are cache-inclusive provider usage counters (`input + cacheWrite + cacheRead`), not billed dollar cost.
+  - Timed-out cells (EgoLite 1, Chrome DevTools 1, Playwright 2, mozilla 8) include Pi `partial_stream` tokens up to the 600 s cutoff as a lower bound. Excluding them: EgoLite 831k (17), Chrome DevTools 2,401k (17), Playwright 2,083k (16), mozilla 800k (10).
+  - Policy-compliance audit flagged **0/107** graded cells across all six arms on the 2026-12-21 run.
 - **Grading:** Backend state and exact-answer checks without an LLM judge, so scores are not directly comparable to the WebArena-Pro paper.
-- **More data:** See the <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-16-webarena-pro-six-arm-pi-opus.md">Opus report</a>, the <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-15-webarena-pro-six-arm-pi-neon.md">Neon report</a> and the <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">benchmark page</a> for the earlier Claude Code 20-task run (2026-12-04) and history.
+- **More data:** See the <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-21-webarena-pro-six-arm-pi-neon-high.md">Neon high report (2026-12-21)</a>, the <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-16-webarena-pro-six-arm-pi-opus.md">Opus report (2026-12-16)</a>, the <a href="https://github.com/junyeong-nero/kitsune-benchmark/blob/main/docs/results/2026-12-15-webarena-pro-six-arm-pi-neon.md">Neon medium report (2026-12-15)</a>, and the <a href="https://junyeong-nero.github.io/kitsune/docs/benchmark/">benchmark page</a> for history.
 
 </details>
 
