@@ -4,6 +4,7 @@ This is not a sandbox. Code has ordinary local Python host access.
 """
 import base64
 import contextlib
+import hashlib
 import json as json_module
 import re
 import sys
@@ -48,10 +49,22 @@ BYTES_RESULT_HINT = ("To return an image, set result to the PNG or JPEG bytes al
                      "result = tab.screenshot(preview=True).")
 
 
-def _image_result(namespace) -> dict | None:
+def _image_result(namespace, client=None) -> dict | None:
     """The script's result as {format, data: base64} when it is PNG or JPEG bytes, else None."""
-    image = image_format(namespace.get("result"))
-    return {"format": image, "data": base64.b64encode(namespace["result"]).decode("ascii")} if image else None
+    raw = namespace.get("result")
+    image = image_format(raw)
+    if not image:
+        return None
+    out = {"format": image, "data": base64.b64encode(raw).decode("ascii")}
+    if client is not None and client._screenshots:
+        digest = hashlib.sha256(raw).hexdigest()
+        for obj_id, shot_digest, op_index, omit_unchanged in reversed(client._screenshots):
+            if obj_id == id(raw) and shot_digest == digest:
+                out["capture"] = op_index
+                if omit_unchanged is not None:
+                    out["omit_unchanged"] = omit_unchanged
+                break
+    return out
 
 
 # Threads of one script share the frame stream to the host (#634): a frame is written whole, and a
@@ -87,6 +100,9 @@ class _Client:
     def __init__(self, calls_left, seconds_left):
         self.calls_left = calls_left
         self.deadline = time.monotonic() + seconds_left
+        self._op_count = 0
+        self._thread_local = threading.local()
+        self._screenshots = []
 
     def request(self, method, endpoint, *, json=None, timeout=15):
         with _CALL_LOCK:
@@ -99,11 +115,21 @@ class _Client:
                 self.calls_left = 0
                 raise ScriptLimit(frame["limit"], frame["error"])
             # The host's clock: its deadline moves while the user is asked to approve a tool.
+            op_index = self._op_count
+            self._op_count += 1
+            self._thread_local.last_op = op_index
             self.calls_left -= 1
             self.deadline = time.monotonic() + frame["seconds_left"]
             reply = self.reply = frame["reply"]
             self.last = (endpoint, reply)
             return reply
+
+    def note_screenshot(self, data: bytes, *, omit_unchanged: bool | None = None):
+        """Associate returned screenshot bytes with the operation that captured them (#802)."""
+        op_index = getattr(self._thread_local, "last_op", None)
+        if op_index is not None:
+            with _CALL_LOCK:
+                self._screenshots.append((id(data), hashlib.sha256(data).hexdigest(), op_index, omit_unchanged))
 
     def helper(self, domain):
         """The bytes of a site helper as the user approved them (#764). The host reads and checks the
@@ -215,7 +241,7 @@ def main():
         try:
             exec(compile(request["code"], "<kitsune-script>", "exec"), namespace)
             chosen = "result" in namespace or _Output.written  # result = None is an assignment too
-            image = _image_result(namespace)
+            image = _image_result(namespace, client)
             if image:
                 # #698: result = tab.screenshot(preview=True). Other bytes fail as not JSON, as before.
                 _send({"event": "done", "image": image})
@@ -225,7 +251,7 @@ def main():
         except ScriptLimit as error:
             # #618: what the script had in result, so a stopped loop does not lose it.
             kept = {}
-            if image := _image_result(namespace):  # #698: not lost to the limit
+            if image := _image_result(namespace, client):  # #698: not lost to the limit
                 kept = {"image": image}
             elif "result" in namespace:
                 try:

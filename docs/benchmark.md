@@ -243,6 +243,48 @@ Kitsune's code-first surface reduced fixed overhead at session start by **42%** 
     ANTHROPIC_API_KEY=... uv run python scripts/count_tool_tokens.py
     ```
 
+### Screenshot preview costs (#802)
+
+Measured on an isolated headless Zen `1.26b` instance via
+[`scripts/screenshot_preview_cost.py`](https://github.com/junyeong-nero/kitsune/blob/main/scripts/screenshot_preview_cost.py)
+through real `browser_run_python` MCP sessions across an 8-step canvas fixture (initial state, DOM-only
+`aria-label` change, no-op read, 1-CSS-pixel dot change, visible shape draw, no-op read, undo back to
+the initial state, and a forced fresh capture with `omit_unchanged=False`):
+
+```bash
+KITSUNE_E2E_BROWSER=/Applications/Zen.app/Contents/MacOS/zen \
+  uv run python scripts/screenshot_preview_cost.py
+```
+
+| Arm | Dimensions | Sent / Omit | MCP wire chars | Wire saved | Est. tokens\* | Est. saved |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Full viewport (default) | 1128 × 752 | 8 / 0 | 690,952 | 0.0% | 9,324 | 0.0% |
+| Full viewport (`omit_unchanged=True`) | 1128 × 752 | 5 / 3 | 431,675 | 37.5% | 6,219 | 33.3% |
+| `target="#canvas"` (default) | 640 × 420 | 8 / 0 | 289,608 | 58.1% | 3,156 | 66.2% |
+| `target="#canvas"` (`omit_unchanged=True`) | 640 × 420 | 5 / 3 | 180,934 | 73.8% | 2,382 | 74.5% |
+| `target="#tile"` (default) | 96 × 64 | 8 / 0 | 3,760 | 99.5% | 351 | 96.2% |
+| `target="#tile"` (`omit_unchanged=True`) | 96 × 64 | 4 / 4 | 4,024 | 99.4% | 715 | 92.3% |
+
+\*Formula estimate (`ceil(w × h / 750)` with longest edge capped at 1568 px plus `ceil(json_chars / 4)`),
+**not** billed API token usage. Pass `--count-tokens` with `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`
+for Anthropic `count_tokens` counts.
+
+**Takeaways (and why defaults remain unchanged):**
+
+- **Target crops dominate:** Cropping to `target="#canvas"` alone cut wire payload by **58.1%** and
+  estimated tokens by **66.2%** across all 8 captures without omitting any image.
+- **Consecutive repeats vs. returns to an earlier state:** Projecting the `wap-204` pattern (21 previews:
+  17 unique + 4 repeats) with these captures yields **0.0%** savings if all 4 repeats are returns to an
+  earlier state, **9.5% wire / 8.5% est. tokens** if 2 of 4 are consecutive, and **18.9% wire / 17.0%
+  est. tokens** (~4,040 est. tokens out of 825,004 total input in that attempt) if all 4 are consecutive.
+- **Tiny crops can cost more when omitted:** For `#tile` (96 × 64, ~9 est. image tokens), the ~440-char
+  `preview_unchanged` JSON + hint costs more wire bytes and estimated tokens than sending the PNG itself.
+- **Defaults stay off (`KITSUNE_OMIT_UNCHANGED_PREVIEWS=0`):** Opt-in suppression passed all scope and
+  correctness checks (bytes contract, fresh `tab.snapshot()` after DOM-only changes, 1-CSS-pixel
+  changes, return-to-previous, forced fresh capture, cross-client, cross-tab, same-URL reload, changed
+  crop, and changed scale with identical PNG bytes), and should be benchmarked on live agent runs for
+  actual token savings and task correctness before considering any default change.
+
 ### Navigation waits and independent reads (#797, #800)
 
 One small loopback run on `83ac0e4`, headless Zen, temporary profile and bridge. Four calls per

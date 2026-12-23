@@ -3,10 +3,18 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const copy = value => JSON.parse(JSON.stringify(value));
-const event = () => ({ addListener() {}, removeListener() {} });
+const event = () => {
+  const listeners = [];
+  return {
+    addListener(fn) { listeners.push(fn); },
+    removeListener(fn) { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); },
+    emit(...args) { return listeners.map(fn => fn(...args)); },
+  };
+};
 
 function harness() {
   const captures = [], encodings = [], operations = [], targets = [];
+  const onUpdated = event(), onRemoved = event(), onMessage = event();
   const tab = { id: 2, url: 'https://example.test/', width: 100, height: 100 };
   const context = vm.createContext({
     console: { log() {}, error() {} },
@@ -15,7 +23,7 @@ function harness() {
     btoa: value => Buffer.from(value, 'binary').toString('base64'),
     browser: {
       tabs: {
-        onCreated: event(), onUpdated: event(), onRemoved: event(),
+        onCreated: event(), onUpdated, onRemoved,
         get: async () => tab, query: async () => [tab],
         captureTab: async (id, options) => {
           captures.push([id, copy(options)]);
@@ -23,7 +31,7 @@ function harness() {
         },
       },
       storage: { local: { get: async () => ({}), set: async () => {} } },
-      runtime: { onMessage: event(), onStartup: event(), onInstalled: event() },
+      runtime: { onMessage, onStartup: event(), onInstalled: event() },
     },
     OffscreenCanvas: class {
       constructor(width, height) { Object.assign(this, { width, height }); }
@@ -47,7 +55,7 @@ function harness() {
     if (action === 'captureScroll') return { sy: 0 };
     return { ok: true };
   };
-  return { context, captures, encodings, operations, targets };
+  return { context, captures, encodings, operations, targets, onUpdated, onRemoved, onMessage };
 }
 
 async function formats() {
@@ -140,9 +148,62 @@ async function diagnostics() {
   }
 }
 
+async function documentTokens() {
+  // #802: every screenshot reports tabId and a monotonic document token that changes on loads,
+  // URL changes, discard/wake, top-frame document starts, tab close, and becomes null mid-navigation.
+  const h = harness();
+  const first = await h.context.captureScreenshot({ tabId: 2 });
+  const second = await h.context.captureScreenshot({ tabId: 2 });
+  const elem = await h.context.elementScreenshot(2, 's1e0', 1, false, 'png');
+  const full = await h.context.fullPageScreenshot(2, false, 'png');
+  assert.equal(first.tabId, 2);
+  assert.equal(elem.tabId, 2);
+  assert.equal(full.tabId, 2);
+  assert.equal(typeof first.document, 'string');
+  assert.ok(first.document.length > 0);
+  assert.equal(second.document, first.document, 'same document stays stable');
+  assert.equal(elem.document, first.document);
+  assert.equal(full.document, first.document);
+
+  // Subframe getDialogPolicy must not bump top-frame document; frame 0 must.
+  h.onMessage.emit({ action: 'getDialogPolicy' }, { tab: { id: 2 }, frameId: 1 });
+  assert.equal((await h.context.captureScreenshot({ tabId: 2 })).document, first.document);
+  h.onMessage.emit({ action: 'getDialogPolicy' }, { tab: { id: 2 }, frameId: 0 });
+  const afterDocStart = (await h.context.captureScreenshot({ tabId: 2 })).document;
+  assert.notEqual(afterDocStart, first.document);
+
+  // tabs.onUpdated invalidates on loading, url change, and discard transitions.
+  h.onUpdated.emit(2, { status: 'loading' });
+  const afterLoading = (await h.context.captureScreenshot({ tabId: 2 })).document;
+  assert.notEqual(afterLoading, afterDocStart);
+
+  h.onUpdated.emit(2, { url: 'https://example.test/next' });
+  const afterUrl = (await h.context.captureScreenshot({ tabId: 2 })).document;
+  assert.notEqual(afterUrl, afterLoading);
+
+  h.onUpdated.emit(2, { discarded: true });
+  const afterDiscard = (await h.context.captureScreenshot({ tabId: 2 })).document;
+  assert.notEqual(afterDiscard, afterUrl);
+
+  // Closing the tab clears its token; a later capture never reuses an earlier generation.
+  h.onRemoved.emit(2);
+  const afterRemove = (await h.context.captureScreenshot({ tabId: 2 })).document;
+  assert.notEqual(afterRemove, afterDiscard);
+
+  // A navigation starting during captureTab returns document: null so callers never suppress it.
+  const origCapture = h.context.browser.tabs.captureTab;
+  h.context.browser.tabs.captureTab = async (id, options) => {
+    h.onUpdated.emit(id, { status: 'loading' });
+    return origCapture(id, options);
+  };
+  const midNav = await h.context.captureScreenshot({ tabId: 2 });
+  assert.equal(midNav.document, null);
+}
+
 (async () => {
   await formats();
   await diagnostics();
   await selectors();
+  await documentTokens();
   console.log('screenshot capture: ok');
 })().catch(error => { console.error(error); process.exitCode = 1; });

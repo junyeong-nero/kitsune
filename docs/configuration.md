@@ -12,6 +12,7 @@ Python API or `kitsune-bridge`). Bridge-scoped variables are read when the bridg
 | --- | --- | --- |
 | `KITSUNE_SCRIPTING` | `1` | `1` publishes the [default 3-tool surface](tools.md#default-tools) with `browser_run_python` (local Python, **not a sandbox**). `0` switches to the [legacy tool list](tools.md#core-tools) without Python. |
 | `KITSUNE_HELPERS` | `0` | `1` enables [site helpers](python-api.md#site-helpers) from `~/.kitsune/helpers/` (each file still requires approval in the toolbar popup). When `0`, nothing there is loaded or mentioned. |
+| `KITSUNE_OMIT_UNCHANGED_PREVIEWS` | `0` | `1` opts in to omitting the MCP image attachment for consecutive identical `tab.screenshot(preview=True)` results within the same client session, tab, document, crop, scale, and format (`omit_unchanged=False` forces a fresh image; default `0` always sends images). |
 | `KITSUNE_OUTPUT_DIR` | Unset | Base directory for relative `filename` arguments (falls back to the client's first `file://` root, then the server's working directory). |
 | `KITSUNE_OWNER_ID` | Client process | Tab owner ID (up to 64 characters of `[A-Za-z0-9._:-]`). Set this when launching through a wrapper other than `uv`/`uvx`; clients sharing an ID share tabs ([Tab owners](api-reference.md#tab-owners)). |
 

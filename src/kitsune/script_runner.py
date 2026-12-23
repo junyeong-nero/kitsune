@@ -5,6 +5,7 @@ same-user Python can bypass it; enabling this tool grants local code execution.
 """
 import asyncio
 import base64
+import hashlib
 import json
 import math
 import os
@@ -260,15 +261,99 @@ def _same_link(body, reply):
     return same
 
 
-def _image(image):
-    """The worker's image result, {format, data: base64}, once its data is the PNG or JPEG it says."""
+SCREENSHOT_KINDS = {
+    "/api/screenshot": "viewport",
+    "/api/element-screenshot": "element",
+    "/api/full-page-screenshot": "full_page",
+}
+
+
+def _capture_metadata(route, body, reply):
+    """Host-observed scope and digest metadata for a screenshot reply (#802), else None."""
+    kind = SCREENSHOT_KINDS.get(route)
+    if kind is None or not isinstance(reply, dict):
+        return None
+    data_url = reply.get("dataUrl")
+    if not isinstance(data_url, str) or ";base64," not in data_url:
+        return None
+    mime, encoded = data_url.split(";base64,", 1)
     try:
-        valid = image_format(base64.b64decode(image["data"], validate=True)) == image["format"]
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        return None
+    req = body if isinstance(body, dict) else {}
+    tab_id = reply.get("tabId")
+    if type(tab_id) is not int:
+        tab_id = None
+    document = reply.get("document")
+    if not isinstance(document, str) or not document:
+        document = None
+    bounds = reply.get("bounds") if isinstance(reply.get("bounds"), dict) else None
+    if kind == "element":
+        geometry = ((bounds.get("x"), bounds.get("y"), bounds.get("width"), bounds.get("height"),
+                     reply.get("complete")) if bounds is not None else None)
+        target = (req.get("selector"), req.get("ref"), req.get("element"))
+        width, height = (bounds.get("width"), bounds.get("height")) if bounds is not None else (None, None)
+    elif kind == "full_page":
+        geometry = (reply.get("width"), reply.get("height"), reply.get("segments"), reply.get("truncated"))
+        target = (None, None, None)
+        width, height = reply.get("width"), reply.get("height")
+    else:
+        geometry = (reply.get("width"), reply.get("height"), reply.get("url"))
+        target = (None, None, None)
+        width, height = reply.get("width"), reply.get("height")
+    raw_scale = reply.get("scale", req.get("scale", 1))
+    scale = float(raw_scale) if isinstance(raw_scale, (int, float)) and not isinstance(raw_scale, bool) else raw_scale
+    return {
+        "route": route,
+        "kind": kind,
+        "tab_id": tab_id,
+        "document": document,
+        "target": target,
+        "scale": scale,
+        "requested_format": req.get("format", "png"),
+        "actual_format": "jpeg" if mime == "data:image/jpeg" else "png",
+        "geometry": geometry,
+        "preview": req.get("imagePreview") is True,
+        "digest": hashlib.sha256(raw).hexdigest(),
+        "bytes": len(raw),
+        "width": width,
+        "height": height,
+    }
+
+
+def _image(image, captures=None):
+    """The worker's image result, {format, data: base64}, once its data is the PNG or JPEG it says."""
+    raw = b""
+    try:
+        raw = base64.b64decode(image["data"], validate=True)
+        valid = image_format(raw) == image["format"]
     except (ValueError, TypeError, KeyError):  # binascii.Error is a ValueError
         valid = False
     if not valid:
         raise _Stop("script_protocol_error", "Invalid image result")
-    return {"format": image["format"], "data": image["data"]}
+    omit_unchanged = image.get("omit_unchanged")
+    if omit_unchanged is not None and not isinstance(omit_unchanged, bool):
+        raise _Stop("script_protocol_error", "Invalid image result")
+    capture_index = image.get("capture")
+    if capture_index is not None and (type(capture_index) is not int or capture_index < 0):
+        raise _Stop("script_protocol_error", "Invalid image result")
+    out = {"format": image["format"], "data": image["data"]}
+    if captures:
+        digest = hashlib.sha256(raw).hexdigest()
+        meta = None
+        if capture_index is not None:
+            candidate = captures.get(capture_index)
+            if candidate is not None and candidate["digest"] == digest:
+                meta = candidate
+        else:
+            meta = next((candidate for candidate in reversed(captures.values())
+                         if candidate["digest"] == digest), None)
+        if meta is not None:
+            out["capture"] = meta
+    if omit_unchanged is not None:
+        out["omit_unchanged"] = omit_unchanged
+    return out
 
 
 async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, rendering_tabs=None, helpers=None,
@@ -314,6 +399,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     output = bytearray()
     dropped = 0  # UTF-8 bytes of output and result over OUTPUT_LIMIT, left out of the reply
     operations = []
+    captures = {}  # operation index -> host-observed screenshot metadata (#802)
     wrote = batched = False  # a batch may contain writes even when the script only intended reads (#669)
     blocked_write = False  # an unsent write rules out a read loop, but never counts as sent
     pages_read = set()  # hashes only: count distinct URLs without retaining or reporting them (#800)
@@ -396,7 +482,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                     if "error" in message and limited and message.get("limit") == limited:
                         kept = {}
                         if "image" in message:  # #698: an image result, as a script that ended returns it
-                            kept["image"] = _image(message["image"])
+                            kept["image"] = _image(message["image"], captures)
                         if "result" in message:
                             kept["result"], cut = _fit(message["result"], OUTPUT_LIMIT - len(output))
                             dropped += cut
@@ -414,7 +500,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         raise _Stop("script_error", "Python execution failed; see output" if dropped == before
                                     else "Python execution failed: " + message["error"][:1000])
                     if "image" in message:
-                        return {"ok": True, "image": _image(message["image"])}
+                        return {"ok": True, "image": _image(message["image"], captures)}
                     result, cut = _fit(message.get("result"), OUTPUT_LIMIT - len(output))
                     dropped += cut
                     return {"ok": True, **({"result": result} if result is not None else {})}
@@ -483,6 +569,9 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         await send({"limit": limited, "error": _limit_error(limited)})
                         continue
                     entry["status"] = "failed" if failed(reply) else "ok"
+                    if entry["status"] == "ok" and route in SCREENSHOT_KINDS:
+                        if meta := _capture_metadata(route, body, reply):
+                            captures[len(operations) - 1] = meta
                     if entry["status"] == "ok" and body and "tab_id" in entry:
                         tab = entry["tab_id"]
                         if route == "/api/navigate" and isinstance(body.get("url"), str):
