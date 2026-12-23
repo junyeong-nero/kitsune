@@ -213,6 +213,143 @@ async function main() {
   assert.deepEqual(await reloading.result, { ok: true, url: 'https://example.com/frames' });
   slowReload.assertClean();
 
+  // #811: reloading a URL whose prior load is still pending emits a late 'complete' for the old
+  // document when Gecko cancels its pending resources. That 'complete' must not resolve the reload:
+  // wait for the new document to parse (or complete) instead.
+  let pendingReloadPage = ['https://example.com/reload', 'interactive'];
+  const pendingReload = harness('https://example.com/reload', h => {
+    h.update({ status: 'complete' }); // late complete from cancelling the prior pending load
+    h.update({ status: 'loading' });  // the reload's own load starts
+    h.request('r2', 'https://example.com/reload');
+    h.headers('r2', 'https://example.com/reload', 200);
+  }, () => pendingReloadPage);
+  pendingReload.silentUpdate({ status: 'loading' });
+  pendingReload.request('r1', 'https://example.com/reload');
+  pendingReload.headers('r1', 'https://example.com/reload', 200);
+  pendingReload.documentStart();
+  const pendingReloadNav = start(pendingReload, { action: 'navigate', url: 'https://example.com/reload' });
+  await pendingReload.tick(200);
+  assert.equal(pendingReloadNav.settled, false, 'late complete from old pending load must not settle reload');
+  assert.equal(pendingReload.pageInfoRequests, 0, 'old document is not polled as parsed');
+  pendingReload.documentStart();
+  pendingReloadPage = ['https://example.com/reload', 'interactive'];
+  await pendingReload.tick(400);
+  assert.equal(pendingReloadNav.settled, false, 'new document still gets its parsed grace');
+  await pendingReload.tick(600);
+  assert.equal(pendingReloadNav.settled, true, 'reload resolves after new document parses');
+  assert.deepEqual(await pendingReloadNav.result,
+    { ok: true, url: 'https://example.com/reload', load_pending: true });
+  pendingReload.assertClean();
+
+  // #811: if a same-URL reload while pending gets no server response, the old document's late
+  // 'complete' does not mask a timeout.
+  const unansweredReload = harness('https://example.com/reload', h => {
+    h.update({ status: 'complete' });
+    h.update({ status: 'loading' });
+    h.request('r2', 'https://example.com/reload');
+  });
+  unansweredReload.silentUpdate({ status: 'loading' });
+  unansweredReload.request('r1', 'https://example.com/reload');
+  unansweredReload.headers('r1', 'https://example.com/reload', 200);
+  unansweredReload.documentStart();
+  const unansweredReloadNav = start(unansweredReload, { action: 'navigate', url: 'https://example.com/reload' });
+  await unansweredReload.tick(14999);
+  assert.equal(unansweredReloadNav.settled, false);
+  await unansweredReload.tick(1);
+  assert.equal(unansweredReloadNav.settled, true);
+  const unansweredResult = await unansweredReloadNav.result;
+  assert.deepEqual({ ok: unansweredResult.ok, timedOut: unansweredResult.timedOut,
+    waiting_for: unansweredResult.waiting_for },
+    { ok: false, timedOut: true, waiting_for: 'response' });
+  unansweredReload.assertClean();
+
+  // #811: polling while the prior load is still 'loading' (before its abort 'complete' fires)
+  // must not arm sawLoading for the old document's late 'complete'.
+  const delayedAbort = harness('https://example.com/reload');
+  delayedAbort.silentUpdate({ status: 'loading' });
+  delayedAbort.request('r1', 'https://example.com/reload');
+  delayedAbort.headers('r1', 'https://example.com/reload', 200);
+  delayedAbort.documentStart();
+  const delayedAbortNav = start(delayedAbort, { action: 'navigate', url: 'https://example.com/reload' });
+  await delayedAbort.tick(250);
+  delayedAbort.update({ status: 'complete' });
+  delayedAbort.update({ status: 'loading' });
+  delayedAbort.request('r2', 'https://example.com/reload');
+  await delayedAbort.tick(100);
+  assert.equal(delayedAbortNav.settled, false, 'polled old loading must not accept old late complete');
+  delayedAbort.headers('r2', 'https://example.com/reload', 200);
+  delayedAbort.documentStart();
+  delayedAbort.update({ status: 'complete' });
+  await delayedAbort.tick(0);
+  assert.equal(delayedAbortNav.settled, true);
+  assert.deepEqual(await delayedAbortNav.result, { ok: true, url: 'https://example.com/reload' });
+  delayedAbort.assertClean();
+
+  // #811: an extra 'loading' event from the old pending load right before its abort 'complete'
+  // is still rejected once the new load's 'loading' follows within LATE_COMPLETE_MS.
+  const lateLoadingAbort = harness('https://example.com/reload', h => {
+    h.update({ status: 'loading' });
+    h.update({ status: 'complete' });
+  });
+  lateLoadingAbort.silentUpdate({ status: 'loading' });
+  lateLoadingAbort.request('r1', 'https://example.com/reload');
+  lateLoadingAbort.headers('r1', 'https://example.com/reload', 200);
+  lateLoadingAbort.documentStart();
+  const lateLoadingNav = start(lateLoadingAbort, { action: 'navigate', url: 'https://example.com/reload' });
+  await lateLoadingAbort.tick(5);
+  assert.equal(lateLoadingNav.settled, false, 'unconfirmed complete while leaving pending load waits LATE_COMPLETE_MS');
+  lateLoadingAbort.update({ status: 'loading' });
+  lateLoadingAbort.request('r2', 'https://example.com/reload');
+  await lateLoadingAbort.tick(200);
+  assert.equal(lateLoadingNav.settled, false, 'new loading cancels the old complete confirmation');
+  lateLoadingAbort.headers('r2', 'https://example.com/reload', 200);
+  lateLoadingAbort.documentStart();
+  lateLoadingAbort.update({ status: 'complete' });
+  await lateLoadingAbort.tick(0);
+  assert.equal(lateLoadingNav.settled, true);
+  assert.deepEqual(await lateLoadingNav.result, { ok: true, url: 'https://example.com/reload' });
+  lateLoadingAbort.assertClean();
+
+  // #811: if a browser keeps status 'loading' across a pending reload without a second 'loading'
+  // event, the new document's own 'complete' still resolves the wait immediately.
+  const directCommit = harness('https://example.com/reload');
+  directCommit.silentUpdate({ status: 'loading' });
+  directCommit.documentStart();
+  const directCommitNav = start(directCommit, { action: 'navigate', url: 'https://example.com/reload' });
+  await directCommit.tick(30);
+  directCommit.documentStart();
+  directCommit.update({ status: 'complete' });
+  await directCommit.tick(0);
+  assert.equal(directCommitNav.settled, true, 'new document complete resolves without a second loading event');
+  assert.deepEqual(await directCommitNav.result, { ok: true, url: 'https://example.com/reload' });
+  directCommit.assertClean();
+
+  // #811: same-document fragment navigation stays immediate even while a resource is still pending.
+  const pendingHash = harness('https://example.com/reload', (h, call) => h.silentUpdate({ url: call.url }));
+  pendingHash.silentUpdate({ status: 'loading' });
+  const pendingHashNav = start(pendingHash, { action: 'navigate', url: 'https://example.com/reload#part' });
+  await pendingHash.tick(0);
+  assert.equal(pendingHashNav.settled, true, 'fragment navigation on a pending tab must not wait');
+  assert.deepEqual(await pendingHashNav.result, { ok: true, url: 'https://example.com/reload#part' });
+  pendingHash.assertClean();
+
+  // #811: a reload from a settled tab with a new unanswered main-frame request in flight does not
+  // resolve on the stale complete tab at the 200 ms poll.
+  const inFlightReload = harness('https://example.com/frames', h => h.request('r2', 'https://example.com/frames'));
+  inFlightReload.request('r1', 'https://example.com/frames');
+  inFlightReload.headers('r1', 'https://example.com/frames', 200);
+  const inFlightNav = start(inFlightReload, { action: 'navigate', url: 'https://example.com/frames' });
+  await inFlightReload.tick(400);
+  assert.equal(inFlightNav.settled, false, 'unanswered main-frame request holds a settled reload');
+  inFlightReload.headers('r2', 'https://example.com/frames', 200);
+  inFlightReload.update({ status: 'loading' });
+  inFlightReload.documentStart();
+  inFlightReload.update({ status: 'complete' });
+  await inFlightReload.tick(0);
+  assert.equal(inFlightNav.settled, true);
+  assert.deepEqual(await inFlightNav.result, { ok: true, url: 'https://example.com/frames' });
+  inFlightReload.assertClean();
+
   // A different URL ignores the stale 'complete' of the old document, but accepts a
   // polled loading -> complete sequence.
   const polled = harness('https://example.com/start');
