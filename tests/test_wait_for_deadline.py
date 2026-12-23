@@ -127,6 +127,19 @@ class PageWaitDeadlineTests(unittest.TestCase):
         run_wait(gone, "waitForText", {"text_gone": "Saved", "timeout": 0})
         self.assertNotIn("diagnose", gone.calls[0][1])
 
+    def test_case_mismatch_diagnosis_survives_polling_and_coding(self):
+        # #815: case-only near-miss fields and hint from the final diagnostic read are preserved.
+        mismatch = {**UNMET_TEXT, "text": "Songs", "matched_as": "case_mismatch", "case_matches": ["SONGS"],
+                    "hint": 'Found rendered text "SONGS" with different case: text waits are case-sensitive.'}
+        page = ThrottledPage(UNMET_TEXT, UNMET_TEXT, mismatch)
+        result, wall_ms = run_wait(page, "waitForText", {"text": "Songs", "timeout": TIMEOUT_MS})
+        self.assert_timed_out_at_deadline(result, wall_ms)
+        coded = bridge._coded_wait_timeout(result)
+        self.assertEqual((coded["code"], coded["retryable"]), ("timeout", True))
+        self.assertEqual(coded["matched_as"], "case_mismatch")
+        self.assertEqual(coded["case_matches"], ["SONGS"])
+        self.assertEqual(coded["hint"], mismatch["hint"])
+
     def test_batch_wait_for_element_polls_single_reads(self):
         page = ThrottledPage(UNMET_ELEMENT)
         start = time.monotonic()
