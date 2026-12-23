@@ -1230,26 +1230,53 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                              {"index": 99, "route": "/api/page-text", "status": "ok"}]})
 
     async def test_parallel_hint_only_for_repeated_distinct_page_reads(self):
-        # #800: data from the requests is not published, nor is any extra call sent.
+        # #800, #816: data from the requests is not published, nor is any extra call sent.
+        # Sustained serial reads surface checkpointing before the first deadline, not only parallel guidance.
         loop = "for i in range(3):\n    tab.navigate(f'/private/{i}')\n    tab.text()\n"
-        replies = {"/api/page-text": {"text": "private content"}}
+        replies = {"/api/page-text": {"text": "private content"},
+                   "/api/batch": {"results": [[[{"ok": True}, {"text": "p"}]]], "status": "ok"}}
         client = Client(replies)
         result = await script_runner.run_python(loop, client, tab_id=7)
         self.assertTrue(result["ok"], result)
         self.assertNotIn("private", json.dumps(result))
         self.assertEqual([route for _, route, _ in client.calls], ["/api/navigate", "/api/page-text"] * 3)
-        for cue in ("independent reads only", "help(browser.parallel)", "2 agent-owned tabs",
+        hint = result["hint"]
+        self.assertEqual(hint, script_runner.REPEATED_READ_HINT)
+        for cue in ("browser.calls_left", "browser.seconds_left", "print bounded progress", "next index",
+                    "as you go", "independent reads only", "help(browser.parallel)",
                     "keep writes and state-dependent steps serial"):
-            self.assertIn(cue, result["hint"])
+            self.assertIn(cue, hint)
+        self.assertLess(hint.index("browser.calls_left"), hint.index("help(browser.parallel)"))
+        self.assertLess(hint.index("next index"), hint.index("help(browser.parallel)"))
 
-        for code in (loop.replace("range(3)", "range(1)"), loop.replace("{i}", "same"),
-                     loop.replace("tab.text()", "browser.tab(9).text()"), loop + "tab.click('#send')",
+        for code in (loop.replace("range(3)", "range(1)"), loop.replace("range(3)", "range(2)"),
+                     loop.replace("{i}", "same"), loop.replace("tab.text()", "browser.tab(9).text()"),
+                     loop + "tab.click('#send')",
                      loop + "browser.batch([{'action': 'click', 'selector': '#send'}])",
+                     loop + "browser.parallel([[{'action': 'text', 'tabId': 7}]])",
                      loop + "browser.request('/api/find', {'loadMore': True})",
                      loop + "raise ValueError()", loop + "print('x' * 17000)"):
             with self.subTest(code=code):
                 other = await script_runner.run_python(code, Client(replies), tab_id=7)
-                self.assertNotIn("browser.parallel", other.get("hint", ""), other)
+                for cue in ("browser.calls_left", "browser.seconds_left", "browser.parallel"):
+                    self.assertNotIn(cue, other.get("hint", ""), other)
+
+        for label, extra in (
+            ("blocked", {"/api/navigate": {"ok": True, "warning": {"code": "domain_not_allowed", "host": "x.test"}}}),
+            ("dialog", {"/api/navigate": {"ok": True, "dialogs": [{"type": "alert", "message": "hi"}]}}),
+            ("download", {"/api/navigate": {"ok": True, "downloads": [{"id": 1, "filename": "f.csv", "state": "in_progress"}]}}),
+        ):
+            with self.subTest(case=label):
+                other = await script_runner.run_python(loop, Client({**replies, **extra}), tab_id=7)
+                self.assertTrue(other["ok"], other)
+                self.assertNotIn("hint", other, other)
+
+        # A write refused at the operation limit (and caught by the script) still rules out a read loop.
+        with patch.object(script_runner, "OPERATION_LIMIT", 6):
+            blocked_write = await script_runner.run_python(
+                loop + "try:\n    tab.click('#send')\nexcept ScriptLimit:\n    pass\n", Client(replies), tab_id=7)
+        self.assertTrue(blocked_write["ok"], blocked_write)
+        self.assertNotIn("hint", blocked_write, blocked_write)
 
     async def test_a_summary_keeps_failed_remapped_and_other_tab_entries(self):
         replies = iter([{"text": "p"}] * 4 + [{"error": "gone", "code": "not_found"}] + [{"text": "p"}] * 20)
@@ -1452,6 +1479,7 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("result", lost)
                 self.assertIn("print or set result as you go", lost["hint"])
                 self.assertIn("browser.calls_left and browser.seconds_left", lost["hint"])
+                self.assertEqual(lost["hint"].count("browser.calls_left"), 1)
                 self.assertIn("navigate + text costs 2 calls", lost["hint"])
                 self.assertIn("next index", lost["hint"])
                 self.assertIn("help(browser.parallel)", lost["hint"])

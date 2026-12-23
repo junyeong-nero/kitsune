@@ -465,6 +465,7 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertEqual((first["result"]["next"], first["result"]["of"]), (49, 60))
             self.assertEqual(first["result"]["rows"], [f"Item {n}" for n in range(49)])
             self.assertEqual(first["operations"]["count"], 100)
+            self.assertEqual(first["hint"], script_runner.REPEATED_READ_HINT)
             # The tab is on the last page the first script read, which lists nothing.
             failed, second = await script(batch("/listing", first["result"]["next"]), 120)
             self.assertFalse(failed, second)
