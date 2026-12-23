@@ -279,7 +279,7 @@ def _capture_metadata(route, body, reply):
     data_url = reply.get("dataUrl")
     if not isinstance(data_url, str) or ";base64," not in data_url:
         return None
-    mime, encoded = data_url.split(";base64,", 1)
+    _, encoded = data_url.split(";base64,", 1)
     try:
         raw = base64.b64decode(encoded, validate=True)
     except (ValueError, TypeError):
@@ -315,7 +315,6 @@ def _capture_metadata(route, body, reply):
         "target": target,
         "scale": scale,
         "requested_format": req.get("format", "png"),
-        "actual_format": "jpeg" if mime == "data:image/jpeg" else "png",
         "geometry": geometry,
         "preview": req.get("imagePreview") is True,
         "digest": hashlib.sha256(raw).hexdigest(),

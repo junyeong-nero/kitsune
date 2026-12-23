@@ -33,6 +33,10 @@ _SNAPSHOT_FIELDS = ("snapshot", "snapshot_delta", "no_visible_change", "snapshot
                     "navigated")
 
 
+# Routes whose replies carry screenshot dataUrl bytes (#802).
+SCREENSHOT_ROUTES = frozenset({"/api/screenshot", "/api/element-screenshot", "/api/full-page-screenshot"})
+
+
 # How a PNG and a JPEG start: a result of such bytes is returned to the model as an image (#698).
 IMAGE_SIGNATURES = {"png": b"\x89PNG\r\n\x1a\n", "jpeg": b"\xff\xd8\xff"}
 
@@ -58,12 +62,20 @@ def _image_result(namespace, client=None) -> dict | None:
     out = {"format": image, "data": base64.b64encode(raw).decode("ascii")}
     if client is not None and client._screenshots:
         digest = hashlib.sha256(raw).hexdigest()
-        for obj_id, shot_digest, op_index, omit_unchanged in reversed(client._screenshots):
-            if obj_id == id(raw) and shot_digest == digest:
-                out["capture"] = op_index
-                if omit_unchanged is not None:
-                    out["omit_unchanged"] = omit_unchanged
-                break
+        match = next(
+            (shot for shot in reversed(client._screenshots)
+             if shot["data"] is raw and shot["digest"] == digest),
+            None,
+        )
+        if match is None:
+            match = next(
+                (shot for shot in reversed(client._screenshots) if shot["digest"] == digest),
+                None,
+            )
+        if match is not None:
+            out["capture"] = match["op_index"]
+            if match["omit_unchanged"] is not None:
+                out["omit_unchanged"] = match["omit_unchanged"]
     return out
 
 
@@ -122,14 +134,40 @@ class _Client:
             self.deadline = time.monotonic() + frame["seconds_left"]
             reply = self.reply = frame["reply"]
             self.last = (endpoint, reply)
+            if endpoint in SCREENSHOT_ROUTES and isinstance(reply, dict) and not failed(reply):
+                data_url = reply.get("dataUrl")
+                if isinstance(data_url, str) and ";base64," in data_url:
+                    try:
+                        decoded = base64.b64decode(data_url.split(";base64,", 1)[1], validate=True)
+                    except (ValueError, TypeError):
+                        decoded = None
+                    if decoded is not None:
+                        self._screenshots.append({
+                            "op_index": op_index,
+                            "digest": hashlib.sha256(decoded).hexdigest(),
+                            "data": None,
+                            "omit_unchanged": None,
+                        })
             return reply
 
     def note_screenshot(self, data: bytes, *, omit_unchanged: bool | None = None):
         """Associate returned screenshot bytes with the operation that captured them (#802)."""
         op_index = getattr(self._thread_local, "last_op", None)
         if op_index is not None:
+            digest = hashlib.sha256(data).hexdigest()
             with _CALL_LOCK:
-                self._screenshots.append((id(data), hashlib.sha256(data).hexdigest(), op_index, omit_unchanged))
+                for record in reversed(self._screenshots):
+                    if record["op_index"] == op_index:
+                        record["data"] = data
+                        record["digest"] = digest
+                        record["omit_unchanged"] = omit_unchanged
+                        return
+                self._screenshots.append({
+                    "op_index": op_index,
+                    "digest": digest,
+                    "data": data,
+                    "omit_unchanged": omit_unchanged,
+                })
 
     def helper(self, domain):
         """The bytes of a site helper as the user approved them (#764). The host reads and checks the

@@ -5,14 +5,17 @@ consecutive duplicate vs return-to-previous-state, small visual changes, changed
 viewport, forced fresh capture, and isolation across clients, tabs, and documents.
 """
 import base64
+from datetime import timedelta
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 import anyio
 from mcp import types
+from mcp.shared.exceptions import McpError
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from kitsune import browser as kitsune_browser, playwright_tools, script_runner, server
@@ -44,10 +47,13 @@ class FakeScreenshotBridge:
         }
         self.include_document = True
         self.snapshot_text = '- button "Draft" [ref=e1]'
+        self.on_request = None
 
     def __call__(self, method, route, start_bridge=True, json=None, **kwargs):
         body = dict(json or {})
         self.requests.append((method, route, body))
+        if self.on_request is not None:
+            self.on_request(method, route, body)
         tab_id = body.get("tabId", TAB_A)
         if route == "/api/snapshot":
             return {"ok": True, "snapshot": self.snapshot_text}
@@ -325,6 +331,142 @@ class UnchangedScreenshotPreviewTests(unittest.TestCase):
         self.assertTrue(_has_image(r1))
         self.assertTrue(_has_image(r2), "returning the forced capture must deliver the image")
         self.assertTrue(_has_image(r3), "non-capture PNG bytes must deliver the image")
+
+    def test_copy_of_forced_capture_and_raw_request_after_discarded_capture(self):
+        with patch.object(server, "OMIT_UNCHANGED_PREVIEWS", True):
+            async def main():
+                async with create_connected_server_and_client_session(server.mcp) as session:
+                    r1 = await session.call_tool("browser_run_python", {
+                        "code": "result = tab.screenshot(preview=True)"})
+                    # (a) Returning a copy (bytearray or Path.read_bytes) of omit_unchanged=False
+                    # must preserve omit_unchanged=False even under KITSUNE_OMIT_UNCHANGED_PREVIEWS=1.
+                    r2 = await session.call_tool("browser_run_python", {
+                        "code": "raw = tab.screenshot(preview=True, omit_unchanged=False)\n"
+                                "result = bytearray(raw)"})
+                    with tempfile.TemporaryDirectory() as tmp:
+                        shot_path = str(Path(tmp) / "forced.png")
+                        r3 = await session.call_tool("browser_run_python", {
+                            "code": "from pathlib import Path\n"
+                                    f"p = Path({shot_path!r})\n"
+                                    "tab.screenshot(p, preview=True, omit_unchanged=False)\n"
+                                    "result = p.read_bytes()"})
+                    # Consecutive default preview after the copies is still omitted under env opt-in.
+                    r4 = await session.call_tool("browser_run_python", {
+                        "code": "result = tab.screenshot(preview=True)"})
+                    # (b) A discarded tab.screenshot(preview=True, omit_unchanged=True) followed by a
+                    # raw browser.request("/api/screenshot", {"imagePreview": False}) with identical
+                    # bytes must attribute to the raw non-preview capture (no freed-id misattribution)
+                    # and clear _SESSION_LAST_PREVIEW so the next preview is also shown.
+                    r5 = await session.call_tool("browser_run_python", {
+                        "code": "import base64\n"
+                                "tab.screenshot(preview=True, omit_unchanged=True)\n"
+                                'shot = browser.request("/api/screenshot", '
+                                f'{{"tabId": {TAB_A}, "imagePreview": False}})\n'
+                                'result = base64.b64decode(shot["dataUrl"].split(";base64,", 1)[1])'})
+                    r6 = await session.call_tool("browser_run_python", {
+                        "code": "result = tab.screenshot(preview=True, omit_unchanged=True)"})
+                    return r1, r2, r3, r4, r5, r6
+
+            r1, r2, r3, r4, r5, r6 = anyio.run(main)
+        self.assertTrue(_has_image(r1))
+        self.assertTrue(_has_image(r2), "bytearray copy of omit_unchanged=False must deliver image")
+        self.assertTrue(_has_image(r3), "read_bytes copy of omit_unchanged=False must deliver image")
+        self.assertFalse(_has_image(r4), "subsequent default preview omitted under env opt-in")
+        self.assertTrue(_has_image(r5), "raw non-preview request after discarded preview must deliver image")
+        self.assertTrue(_has_image(r6), "preview after raw non-preview request must not be suppressed")
+
+    def test_lost_script_never_omits_or_poisons_session_last_preview(self):
+        gate1_entered, gate1 = threading.Event(), threading.Event()
+        gate3_entered, gate3 = threading.Event(), threading.Event()
+        lost_presented = threading.Event()
+        lost_records = []
+        orig_present = server._present_script_image
+
+        def spy_present(session, result, image, *, lost=False):
+            shown = orig_present(session, result, image, lost=lost)
+            if lost and image is not None:
+                lost_records.append((bool(shown), dict(result)))
+                lost_presented.set()
+            return shown
+
+        def on_request(method, route, body):
+            if route == "/api/snapshot":
+                selector = body.get("selector")
+                if selector == "#gate1":
+                    gate1_entered.set()
+                    gate1.wait(10)
+                elif selector == "#gate2":
+                    gate1.set()
+                    lost_presented.wait(10)
+                elif selector == "#gate3":
+                    gate3_entered.set()
+                    gate3.wait(10)
+
+        self.bridge.on_request = on_request
+        with patch.object(server, "_present_script_image", side_effect=spy_present):
+            async def main():
+                async with create_connected_server_and_client_session(server.mcp) as session:
+                    # Case A: lost script finishes BEFORE a newer preview of the same image (A).
+                    with self.assertRaises(McpError):
+                        await session.call_tool(
+                            "browser_run_python",
+                            {"code": 'img = tab.screenshot(preview=True, omit_unchanged=True)\n'
+                                     'tab.snapshot(target="#gate1")\n'
+                                     'result = img'},
+                            read_timeout_seconds=timedelta(seconds=0.3),
+                        )
+                    await anyio.to_thread.run_sync(gate1_entered.wait, 10)
+                    # Script 2 marks Script 1 lost, lets Script 1 finish first, then captures PNG_A.
+                    r_after_before = await session.call_tool(
+                        "browser_run_python",
+                        {"code": 'tab.snapshot(target="#gate2")\n'
+                                 'result = tab.screenshot(preview=True, omit_unchanged=True)'},
+                    )
+                    # A normal consecutive repeat after Script 2 is still omitted.
+                    r_consecutive = await session.call_tool(
+                        "browser_run_python",
+                        {"code": "result = tab.screenshot(preview=True, omit_unchanged=True)"},
+                    )
+
+                    # Case B: lost script (capturing A) finishes AFTER a newer preview (B),
+                    # then a third script captures A (B -> A transition from client's view).
+                    lost_presented.clear()
+                    self.bridge.images[TAB_A] = PNG_A
+                    with self.assertRaises(McpError):
+                        await session.call_tool(
+                            "browser_run_python",
+                            {"code": 'img = tab.screenshot(preview=True, omit_unchanged=True)\n'
+                                     'tab.snapshot(target="#gate3")\n'
+                                     'result = img'},
+                            read_timeout_seconds=timedelta(seconds=0.3),
+                        )
+                    await anyio.to_thread.run_sync(gate3_entered.wait, 10)
+                    self.bridge.images[TAB_A] = PNG_B
+                    r_newer_b = await session.call_tool(
+                        "browser_run_python",
+                        {"code": "result = tab.screenshot(preview=True, omit_unchanged=True)"},
+                    )
+                    gate3.set()
+                    await anyio.to_thread.run_sync(lost_presented.wait, 10)
+                    # Client last saw B; lost script finished with A in background. Returning A now
+                    # must NOT be suppressed as unchanged.
+                    self.bridge.images[TAB_A] = PNG_A
+                    r_transition_a = await session.call_tool(
+                        "browser_run_python",
+                        {"code": "result = tab.screenshot(preview=True, omit_unchanged=True)"},
+                    )
+                    return r_after_before, r_consecutive, r_newer_b, r_transition_a
+
+            r_after_before, r_consecutive, r_newer_b, r_transition_a = anyio.run(main)
+
+        self.assertEqual(len(lost_records), 2)
+        for had_image, reply in lost_records:
+            self.assertTrue(had_image, "lost script must never omit its image")
+            self.assertNotIn("preview_unchanged", reply)
+        self.assertTrue(_has_image(r_after_before), "unseen lost preview must not suppress newer preview")
+        self.assertFalse(_has_image(r_consecutive), "normal consecutive repeat still omitted")
+        self.assertTrue(_has_image(r_newer_b))
+        self.assertTrue(_has_image(r_transition_a), "lost background preview must not suppress B -> A transition")
 
     def test_protocol_rejects_invalid_capture_and_omit_unchanged_fields(self):
         encoded = base64.b64encode(PNG_A).decode("ascii")

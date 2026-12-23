@@ -237,7 +237,7 @@ def _step_code(step_name: str, target: str | None, opt_in: bool) -> str:
     return "\n".join(lines)
 
 
-def _count_tokens_api(arms: list[dict], sample_images: dict[str, tuple[str, str]],
+def _count_tokens_api(sample_images: dict[str, tuple[str, str]],
                       unchanged_text: str) -> dict | None:
     """Optional exact Anthropic count_tokens measurement when API credentials are present."""
     headers = None
@@ -472,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
         "scope_checks": checks,
     }
     if args.count_tokens:
-        if counted := _count_tokens_api(arms, sample_images, sample_unchanged_json):
+        if counted := _count_tokens_api(sample_images, sample_unchanged_json):
             report["anthropic_count_tokens"] = counted
     print(json.dumps(report, indent=2) if args.json else format_report(report))
     return 0

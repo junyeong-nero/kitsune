@@ -79,7 +79,7 @@ browser.tabs.onRemoved.addListener(tabId => {
 });
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading' || changeInfo.url || changeInfo.discarded) invalidateHandoff(tabId);
-  if (changeInfo.status === 'loading' || changeInfo.url || changeInfo.discarded !== undefined) {
+  if (changeInfo.status === 'loading' || changeInfo.status === 'complete' || changeInfo.url || changeInfo.discarded !== undefined) {
     bumpTabDocumentGeneration(tabId);
   }
   if (changeInfo.discarded === true) mainFrameStatus.delete(tabId);

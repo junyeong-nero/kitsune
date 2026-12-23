@@ -868,7 +868,7 @@ def _preview_key(capture: dict | None, image_format_name: str) -> tuple | None:
     )
 
 
-def _present_script_image(session, result: dict, image: dict | None) -> list[ImageContent]:
+def _present_script_image(session, result: dict, image: dict | None, *, lost: bool = False) -> list[ImageContent]:
     """Return the ImageContent to attach, or [] when an opted-in consecutive preview is unchanged (#802)."""
     if not image:
         return []
@@ -878,7 +878,7 @@ def _present_script_image(session, result: dict, image: dict | None) -> list[Ima
     if omit is None:
         omit = OMIT_UNCHANGED_PREVIEWS
     previous = _SESSION_LAST_PREVIEW.get(session) if session is not None else None
-    if (session is not None and result.get("ok") is True and omit is True
+    if (not lost and session is not None and result.get("ok") is True and omit is True
             and key is not None and capture is not None and previous == key):
         meta = {
             "tab_id": capture["tab_id"],
@@ -901,7 +901,7 @@ def _present_script_image(session, result: dict, image: dict | None) -> list[Ima
             result["hint"] = UNCHANGED_PREVIEW_HINT
         return []
     if session is not None:
-        if key is not None:
+        if not lost and key is not None:
             _SESSION_LAST_PREVIEW[session] = key
         else:
             _SESSION_LAST_PREVIEW.pop(session, None)
@@ -1932,7 +1932,7 @@ async def browser_run_python(
             image = result.pop("image", None)
             # #698, #802: an image result is image content before the JSON, unless an opted-in
             # consecutive preview matched the previous preview for this tab and document.
-            shown = _present_script_image(session, result, image)
+            shown = _present_script_image(session, result, image, lost=bool(mine.get("lost")))
             # Before anything is awaited again: a cancellation from here on loses neither record.
             mine.update(at=time.monotonic(), reply=dict(result))
             # Read now, for an operation that was in flight and for a script cancelled while this one ran.

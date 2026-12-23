@@ -172,14 +172,18 @@ async function documentTokens() {
   const afterDocStart = (await h.context.captureScreenshot({ tabId: 2 })).document;
   assert.notEqual(afterDocStart, first.document);
 
-  // tabs.onUpdated invalidates on loading, url change, and discard transitions.
+  // tabs.onUpdated invalidates on loading, complete, url change, and discard transitions.
   h.onUpdated.emit(2, { status: 'loading' });
   const afterLoading = (await h.context.captureScreenshot({ tabId: 2 })).document;
   assert.notEqual(afterLoading, afterDocStart);
 
+  h.onUpdated.emit(2, { status: 'complete' });
+  const afterComplete = (await h.context.captureScreenshot({ tabId: 2 })).document;
+  assert.notEqual(afterComplete, afterLoading);
+
   h.onUpdated.emit(2, { url: 'https://example.test/next' });
   const afterUrl = (await h.context.captureScreenshot({ tabId: 2 })).document;
-  assert.notEqual(afterUrl, afterLoading);
+  assert.notEqual(afterUrl, afterComplete);
 
   h.onUpdated.emit(2, { discarded: true });
   const afterDiscard = (await h.context.captureScreenshot({ tabId: 2 })).document;
