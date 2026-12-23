@@ -14,6 +14,7 @@ PAGE = """<!doctype html><title>Names</title>
 <button id=icon aria-label="Open menu"></button>
 <span id=hidden-label hidden>Hidden caption</span><input aria-labelledby="hidden-label">
 <input placeholder="Collapsed field" style="display:none">
+<h2 id=songs style="text-transform: uppercase">Songs</h2>
 <p id=body>Plain body text</p>
 """
 TIMEOUT_MS = 300
@@ -72,6 +73,25 @@ class RealBrowserWaitForNameTests(harness.RealBrowserTestCase):
                 result = self.wait(tab, text)
                 self.assertIs(result["ok"], False)
                 self.assertNotIn("name_matches", result)
+                self.assertNotIn("case_matches", result)
                 # #574: a timed-out wait is coded and has the general hint, not the name diagnosis.
                 self.assertEqual((result["code"], result["retryable"]), ("timeout", True))
                 self.assertNotIn("not page text", result["hint"])
+
+    def test_case_only_near_miss_times_out_with_rendered_form(self):
+        # #815: CSS text-transform renders "SONGS" while the DOM text is "Songs".
+        tab = self.open_tab(self.page.origin + "/")
+        result = self.wait(tab, "Songs")
+        self.assertIs(result["ok"], False)
+        self.assertEqual(result["error"], f"Timed out after {TIMEOUT_MS}ms waiting for visible text")
+        self.assertEqual((result["code"], result["retryable"]), ("timeout", True))
+        self.assertEqual(result["matched_as"], "case_mismatch")
+        self.assertEqual(result["case_matches"], ["SONGS"])
+        self.assertNotIn("name_matches", result)
+        self.assertIn('"SONGS"', result["hint"])
+        self.assertIn("case-sensitive", result["hint"])
+
+        exact = self.wait(tab, "SONGS")
+        self.assertIs(exact["ok"], True)
+        self.assertNotIn("matched_as", exact)
+        self.assertNotIn("case_matches", exact)

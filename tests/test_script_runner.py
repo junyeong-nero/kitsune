@@ -415,6 +415,7 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"], result)
         shown = " ".join(result["output"].split())
         self.assertIn("else raise TimedOut", shown)
+        self.assertIn("text, text_gone: a case-sensitive literal substring", shown)
         self.assertIn("catch TimedOut (or TimeoutError) to go on after an unmet wait", shown)
         self.assertIn("A js wait is the exception", shown)
         # #776: where an agent reads how to click, it reads what to do about a target that may be missing.
