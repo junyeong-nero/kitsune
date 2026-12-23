@@ -357,10 +357,20 @@ def measure(name, urls, args, *, rendered):
 # wait, its deadline, or its polling interval. The shadow read never resolves the wait.
 WAIT_TRACE = """(() => {
   const traces = new Map(), handle = handleCommand, wait = waitForTabLoad, state = pageState;
+  browser.webRequest?.onBeforeRequest.addListener(({tabId, url}) => {
+    const trace = traces.get(tabId);
+    if (trace && trace.replacing && trace.start != null && trace.replacement_at == null && url === trace.target) {
+      trace.replacement_at = performance.now() - trace.start;
+    }
+  }, MAIN_FRAME);
   handleCommand = async command => {
     if (command.action !== 'navigate' || !command.url.includes('/probe/')) return handle(command);
     const start = performance.now(), id = command.tabId;
-    const trace = {target: command.url.replace('/replace/', '/final/'), before: tabDocuments.get(id)};
+    const trace = {
+      target: command.url.replace('/replace/', '/final/'),
+      replacing: command.url.includes('/replace/'),
+      before: tabDocuments.get(id),
+    };
     traces.set(id, trace);
     try {
       const result = await handle(command);
@@ -467,7 +477,7 @@ def profile_waits(origin, tab, case, pages, *, shadow=False):
 
     metrics = defaultdict(list)
     wrong = Counter()
-    correct = missed = errors = pending = early = early_wrong = early_errors = 0
+    correct = missed = missed_in_flight = missed_after_wait = errors = pending = early = early_wrong = early_errors = 0
     for i in range(-1 if case == "reload" else 0, pages):
         n = 0 if case == "reload" else i
         url = f"{origin}/probe/{case}/{n}" + ("?shadow" if shadow else "")
@@ -504,7 +514,12 @@ def profile_waits(origin, tab, case, pages, *, shadow=False):
                 early_wrong += 1
         if reason := _wrong_document(page, target, n, start, nav["snapshot"]):
             wrong[reason] += 1
-            missed += case == "replace" and (page["url"] != target or "Interim" in nav["snapshot"])
+            if case == "replace" and (page["url"] != target or "Interim" in nav["snapshot"]):
+                missed += 1
+                if trace.get("replacement_at") is not None and trace["replacement_at"] <= trace["wait"]:
+                    missed_in_flight += 1
+                else:
+                    missed_after_wait += 1
             continue
         correct += 1
         metrics["response"].append(page["response"])
@@ -519,7 +534,9 @@ def profile_waits(origin, tab, case, pages, *, shadow=False):
             metrics["load"].append(page["load"])
             metrics["dcl_to_load"].append(page["load"] - page["dcl"])
     print(json.dumps(dict(case=case, correct=correct, wrong=wrong.total(), reasons=wrong,
-                          missed_redirects=missed, errors=errors, pending=pending, loaded=len(metrics["load"]),
+                          missed_redirects=missed, missed_in_flight=missed_in_flight,
+                          missed_after_wait=missed_after_wait, errors=errors, pending=pending,
+                          loaded=len(metrics["load"]),
                           nav_per_s=round(correct * 1000 / sum(metrics["wall"]), 2),
                           shadow=shadow, early=early, early_wrong=early_wrong, early_errors=early_errors,
                           parsed_polls=len(metrics["parsed_poll"]),

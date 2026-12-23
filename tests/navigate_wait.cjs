@@ -47,6 +47,8 @@ function harness(startUrl, onNavigate = () => {}, page = null) {
     request: (requestId, url) => webRequest.onBeforeRequest.emit({ tabId: 7, requestId, url, type: 'main_frame' }),
     headers: (requestId, url, statusCode) =>
       webRequest.onHeadersReceived.emit({ tabId: 7, requestId, url, statusCode, type: 'main_frame' }),
+    completed: (requestId, url, statusCode) =>
+      webRequest.onCompleted.emit({ tabId: 7, requestId, url, statusCode, type: 'main_frame' }),
     requestFailed: requestId => webRequest.onErrorOccurred.emit({ tabId: 7, requestId, type: 'main_frame' }),
     async tick(ms) {
       const end = now + ms;
@@ -310,6 +312,34 @@ async function main() {
   assert.deepEqual(await lateLoadingNav.result, { ok: true, url: 'https://example.com/reload' });
   lateLoadingAbort.assertClean();
 
+  // #811: even if the reload's new request receives onHeadersReceived before the old document's
+  // abort 'complete' (and before the new documentStart), the old 'complete' still needs
+  // LATE_COMPLETE_MS confirmation and must not settle prematurely.
+  {
+    const earlyHeadersAbort = harness('https://example.com/reload', h => {
+      h.request('r2', 'https://example.com/reload');
+      h.headers('r2', 'https://example.com/reload', 200);
+      h.update({ status: 'loading' });
+      h.update({ status: 'complete' });
+    });
+    earlyHeadersAbort.silentUpdate({ status: 'loading' });
+    earlyHeadersAbort.request('r1', 'https://example.com/reload');
+    earlyHeadersAbort.headers('r1', 'https://example.com/reload', 200);
+    earlyHeadersAbort.documentStart();
+    const earlyHeadersNav = start(earlyHeadersAbort, { action: 'navigate', url: 'https://example.com/reload' });
+    await earlyHeadersAbort.tick(5);
+    assert.equal(earlyHeadersNav.settled, false, 'answered new request before documentStart still requires confirm');
+    earlyHeadersAbort.update({ status: 'loading' });
+    await earlyHeadersAbort.tick(150);
+    assert.equal(earlyHeadersNav.settled, false, 'replacement loading cancels confirmation');
+    earlyHeadersAbort.documentStart();
+    earlyHeadersAbort.update({ status: 'complete' });
+    await earlyHeadersAbort.tick(0);
+    assert.equal(earlyHeadersNav.settled, true);
+    assert.deepEqual(await earlyHeadersNav.result, { ok: true, url: 'https://example.com/reload' });
+    earlyHeadersAbort.assertClean();
+  }
+
   // #811: if a browser keeps status 'loading' across a pending reload without a second 'loading'
   // event, the new document's own 'complete' still resolves the wait immediately.
   const directCommit = harness('https://example.com/reload');
@@ -514,6 +544,211 @@ async function main() {
     assert.deepEqual(await routedNav.result, {
       ok: true, url: 'https://example.com/redirecting', ...(next ? { load_pending: true } : {}) });
     routed.assertClean();
+  }
+
+  // #812: a replacement triggered before the first 200 ms poll records lastParsed emits the
+  // interim document's abort 'complete' immediately before the replacement's 'loading' and
+  // request. It must not settle on the interim document.
+  {
+    let earlyPage = ['https://example.com/interim', 'interactive'];
+    const early = harness('https://example.com/start', h => {
+      h.update({ status: 'loading' });
+      h.request('r1', 'https://example.com/interim');
+      h.headers('r1', 'https://example.com/interim', 200);
+    }, () => earlyPage);
+    const earlyNav = start(early, { action: 'navigate', url: 'https://example.com/interim' });
+    await early.tick(50);
+    early.documentStart();
+    await early.tick(50); // t=100, before the first 200 ms poll sets lastParsed
+    early.update({ status: 'complete' });
+    early.update({ status: 'loading' });
+    early.request('r2', 'https://example.com/final');
+    await early.tick(700);
+    assert.equal(earlyNav.settled, false, 'early replacement abort complete must not settle on interim');
+    early.headers('r2', 'https://example.com/final', 200);
+    await early.tick(100);
+    early.documentStart();
+    earlyPage = ['https://example.com/final', 'interactive'];
+    await early.tick(400);
+    assert.equal(earlyNav.settled, false, 'grace runs on the replacement document');
+    await early.tick(400);
+    assert.equal(earlyNav.settled, true);
+    assert.deepEqual(await earlyNav.result, { ok: true, url: 'https://example.com/interim', load_pending: true });
+    early.assertClean();
+  }
+
+  // #812: a replacement triggered while pageState() is still in flight on the interim document
+  // must not settle on either the abort 'complete' or the stale pageState() answer.
+  {
+    let resolveInterim = null;
+    let finalReady = false;
+    const inflight = harness('https://example.com/start', h => {
+      h.update({ status: 'loading' });
+      h.request('r1', 'https://example.com/interim');
+      h.headers('r1', 'https://example.com/interim', 200);
+    }, () => finalReady ? ['https://example.com/final', 'interactive']
+      : new Promise(resolve => { resolveInterim = resolve; }));
+    const inflightNav = start(inflight, { action: 'navigate', url: 'https://example.com/interim' });
+    await inflight.tick(50);
+    inflight.documentStart();
+    await inflight.tick(150); // t=200: first poll calls pageState(), now in flight
+    assert.ok(resolveInterim, 'first poll asked pageState');
+    inflight.update({ status: 'complete' });
+    inflight.update({ status: 'loading' });
+    inflight.request('r2', 'https://example.com/final');
+    resolveInterim(['https://example.com/interim', 'complete']);
+    await inflight.tick(1000);
+    assert.equal(inflightNav.settled, false, 'in-flight replacement holds wait past interim grace');
+    inflight.headers('r2', 'https://example.com/final', 200);
+    inflight.documentStart();
+    finalReady = true;
+    await inflight.tick(800);
+    assert.equal(inflightNav.settled, true);
+    assert.deepEqual(await inflightNav.result, { ok: true, url: 'https://example.com/interim', load_pending: true });
+    inflight.assertClean();
+  }
+
+  // #812: a replacement load that starts right before the grace expires, before
+  // webRequest.onBeforeRequest reaches the background page, must not finish with the interim page.
+  {
+    let laggedPage = ['https://example.com/interim', 'interactive'];
+    const lagged = harness('https://example.com/start', h => {
+      h.update({ status: 'loading' });
+      h.request('r1', 'https://example.com/interim');
+      h.headers('r1', 'https://example.com/interim', 200);
+    }, () => laggedPage);
+    const laggedNav = start(lagged, { action: 'navigate', url: 'https://example.com/interim' });
+    await lagged.tick(50);
+    lagged.documentStart();
+    await lagged.tick(550); // t=600: parsed at t=200; next poll at t=800 would end the 500 ms grace
+    lagged.update({ status: 'complete' });
+    lagged.update({ status: 'loading' }); // new tabLoads entry before onBeforeRequest arrives
+    await lagged.tick(200); // t=800: poll runs before r2 arrives
+    assert.equal(laggedNav.settled, false, 'new tab load before onBeforeRequest holds the grace');
+    lagged.request('r2', 'https://example.com/final');
+    await lagged.tick(700);
+    assert.equal(laggedNav.settled, false, 'unanswered replacement request continues holding wait');
+    lagged.headers('r2', 'https://example.com/final', 200);
+    lagged.documentStart();
+    laggedPage = ['https://example.com/final', 'interactive'];
+    await lagged.tick(800);
+    assert.equal(laggedNav.settled, true);
+    assert.deepEqual(await laggedNav.result, { ok: true, url: 'https://example.com/interim', load_pending: true });
+    lagged.assertClean();
+  }
+
+  // #812: a poll that runs after the replacement headers arrive, while tab.status is 'loading'
+  // and before the new document starts, must not re-parse the interim document as the replacement.
+  {
+    let gapPage = ['https://example.com/interim', 'interactive'];
+    const gap = harness('https://example.com/start', h => {
+      h.update({ status: 'loading' });
+      h.request('r1', 'https://example.com/interim');
+      h.headers('r1', 'https://example.com/interim', 200);
+    }, () => gapPage);
+    const gapNav = start(gap, { action: 'navigate', url: 'https://example.com/interim' });
+    await gap.tick(50);
+    gap.documentStart();
+    await gap.tick(250); // t=300: interim parsed at t=200
+    assert.equal(gap.pageInfoRequests, 1);
+    gap.update({ status: 'complete' });
+    gap.update({ status: 'loading' });
+    gap.request('r2', 'https://example.com/final');
+    await gap.tick(700); // t=1000
+    gap.headers('r2', 'https://example.com/final', 200);
+    await gap.tick(300); // t=1300: poll at t=1200 lands between headers and new documentStart
+    assert.equal(gap.pageInfoRequests, 1, 'interim document is not re-polled while replacement document starts');
+    assert.equal(gapNav.settled, false);
+    gap.documentStart();
+    gapPage = ['https://example.com/final', 'interactive'];
+    await gap.tick(800);
+    assert.equal(gapNav.settled, true);
+    assert.equal(gap.pageInfoRequests, 2, 'final document was polled once it started');
+    gap.assertClean();
+  }
+
+  // #812: if an in-flight replacement request never answers before the 15 s deadline, navigate
+  // times out waiting for the response instead of falling back to the interim document.
+  {
+    const stalled = harness('https://example.com/start', h => {
+      h.update({ status: 'loading' });
+      h.request('r1', 'https://example.com/interim');
+      h.headers('r1', 'https://example.com/interim', 200);
+    }, () => ['https://example.com/interim', 'interactive']);
+    const stalledNav = start(stalled, { action: 'navigate', url: 'https://example.com/interim' });
+    await stalled.tick(50);
+    stalled.documentStart();
+    await stalled.tick(250);
+    stalled.update({ status: 'complete' });
+    stalled.update({ status: 'loading' });
+    stalled.request('r2', 'https://example.com/unanswered-final');
+    await stalled.tick(14700);
+    assert.equal(stalledNav.settled, true);
+    const res = await stalledNav.result;
+    assert.deepEqual({ ok: res.ok, timedOut: res.timedOut, waiting_for: res.waiting_for },
+      { ok: false, timedOut: true, waiting_for: 'response' });
+    stalled.assertClean();
+  }
+
+  // #812: an early replacement (before the first 200 ms poll sets lastParsed) whose headers
+  // arrive before the replacement's documentStart must not poll the dying interim document during
+  // the gap — whether the replacement responds quickly or after ACTION_LOAD_GRACE_MS — and without
+  // setting lastParsed so an immediate final 'complete' still resolves right away.
+  for (const [label, responseDelay, completeDirectly] of [
+    ['fast response', 50, false],
+    ['slow response', 700, false],
+    ['direct complete without lastParsed', 50, true],
+  ]) {
+    let earlyGapPage = ['https://example.com/interim', 'interactive'];
+    const earlyGap = harness('https://example.com/start', h => {
+      h.update({ status: 'loading' });
+      h.request('r1', 'https://example.com/interim');
+      h.headers('r1', 'https://example.com/interim', 200);
+    }, () => earlyGapPage);
+    const earlyGapNav = start(earlyGap, { action: 'navigate', url: 'https://example.com/interim' });
+    await earlyGap.tick(50);
+    earlyGap.documentStart();
+    await earlyGap.tick(50); // t=100: before the first 200 ms poll sets lastParsed
+    earlyGap.update({ status: 'complete' });
+    earlyGap.update({ status: 'loading' });
+    earlyGap.request('r2', 'https://example.com/final');
+    await earlyGap.tick(responseDelay);
+    earlyGap.headers('r2', 'https://example.com/final', 200);
+    await earlyGap.tick(250); // poll lands between onHeadersReceived and /final's documentStart
+    assert.equal(earlyGap.pageInfoRequests, 0, `${label}: dying interim document must not be polled during gap`);
+    assert.equal(earlyGapNav.settled, false, `${label}: wait stays open until /final starts`);
+    earlyGap.documentStart();
+    earlyGapPage = ['https://example.com/final', 'interactive'];
+    if (completeDirectly) {
+      earlyGap.update({ status: 'complete' });
+      await earlyGap.tick(0);
+      assert.equal(earlyGapNav.settled, true, `${label}: final complete resolves immediately without LATE_COMPLETE_MS`);
+      assert.deepEqual(await earlyGapNav.result, { ok: true, url: 'https://example.com/interim' });
+    } else {
+      await earlyGap.tick(800);
+      assert.equal(earlyGapNav.settled, true, `${label}: resolves after /final parses`);
+      assert.equal(earlyGap.pageInfoRequests, 1, `${label}: only /final was polled`);
+      assert.deepEqual(await earlyGapNav.result, { ok: true, url: 'https://example.com/interim', load_pending: true });
+    }
+    earlyGap.assertClean();
+  }
+
+  // #812: a main-frame request that completes via webRequest.onCompleted without firing
+  // onHeadersReceived still marks the request answered so the wait does not stall for 15 s.
+  {
+    const completedOnly = harness('https://example.com/start', h => {
+      h.update({ status: 'loading' });
+      h.request('r1', 'https://example.com/cached');
+    });
+    const completedNav = start(completedOnly, { action: 'navigate', url: 'https://example.com/cached' });
+    await completedOnly.tick(50);
+    completedOnly.completed('r1', 'https://example.com/cached', 200);
+    completedOnly.documentStart();
+    completedOnly.update({ status: 'complete' });
+    await completedOnly.tick(0);
+    assert.equal(completedNav.settled, true, 'onCompleted without onHeadersReceived must not stall awaitingMainFrameResponse');
+    assert.deepEqual(await completedNav.result, { ok: true, url: 'https://example.com/cached' });
+    completedOnly.assertClean();
   }
 
   // The document being navigated away from answers until the new one starts: its parsed DOM is

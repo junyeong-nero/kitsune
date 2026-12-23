@@ -44,6 +44,9 @@ PAGES = {
     # #739: an app that replaces its first document after it is parsed; the next one is slow to answer.
     "/redirecting": "<!doctype html>" + AFTER + """<title>Redirecting</title><h1>Redirecting</h1><img src="/held.png" alt="">
 <script>after(300, () => location.replace('/routed'));</script>""",
+    # #812: replacement triggered before the first 200 ms wait poll records the parsed interim page.
+    "/redirecting-early": "<!doctype html>" + AFTER + """<title>Redirecting</title><h1>Redirecting</h1><img src="/held.png" alt="">
+<script>after(50, () => location.replace('/routed'));</script>""",
     "/routed": """<!doctype html><title>Routed</title><h1>Routed app</h1><img src="/held.png" alt="">""",
 }
 # Seconds /routed takes to answer.
@@ -235,24 +238,27 @@ class RealBrowserNavigateWaitTests(harness.RealBrowserTestCase):
                                  {"ok": True, "timedOut": None, "load_pending": True, "url": url}, result)
 
     def test_a_page_that_replaces_its_document_after_it_is_parsed_waits_for_the_next(self):
-        # #739: the parsed first document is not what the caller reads next; the next one is.
-        url, routed = f"{self.site.origin}/redirecting", f"{self.site.origin}/routed"
-        for name, call in (("new_tab", lambda: self.call("/api/new-tab", {"url": url, "wait": True})),
-                           ("navigate", lambda: self.call("/api/navigate", {"tabId": tab, "url": url}))):
-            with self.subTest(name):
-                tab = self.open_tab(f"{self.site.origin}/start")
-                result = call()
-                tab = result.get("tabId", tab)
-                if name == "new_tab":
-                    self.addCleanup(self.call, "/api/close-tab", {"tabId": tab})
-                self.assertEqual({key: result.get(key) for key in ("ok", "timedOut", "load_pending")},
-                                 {"ok": True, "timedOut": None, "load_pending": True}, result)
-                if name == "new_tab":
-                    self.assertEqual(result["url"], routed, result)
-                else:
-                    self.assertIn('heading "Routed app"', result.get("snapshot", ""), result)
-                info = self.call("/api/page-info", {"tabId": tab})
-                self.assertEqual((info["url"], info["readyState"]), (routed, "interactive"), info)
+        # #739, #812: the parsed first document is not what the caller reads next; the next one is,
+        # whether the replacement fires before or after the first 200 ms poll.
+        routed = f"{self.site.origin}/routed"
+        for path in ("/redirecting", "/redirecting-early"):
+            url = f"{self.site.origin}{path}"
+            for name, call in (("new_tab", lambda u=url: self.call("/api/new-tab", {"url": u, "wait": True})),
+                               ("navigate", lambda u=url: self.call("/api/navigate", {"tabId": tab, "url": u}))):
+                with self.subTest(path=path, name=name):
+                    tab = self.open_tab(f"{self.site.origin}/start")
+                    result = call()
+                    tab = result.get("tabId", tab)
+                    if name == "new_tab":
+                        self.addCleanup(self.call, "/api/close-tab", {"tabId": tab})
+                    self.assertEqual({key: result.get(key) for key in ("ok", "timedOut", "load_pending")},
+                                     {"ok": True, "timedOut": None, "load_pending": True}, result)
+                    if name == "new_tab":
+                        self.assertEqual(result["url"], routed, result)
+                    else:
+                        self.assertIn('heading "Routed app"', result.get("snapshot", ""), result)
+                    info = self.call("/api/page-info", {"tabId": tab})
+                    self.assertEqual((info["url"], info["readyState"]), (routed, "interactive"), info)
 
     def test_navigate_to_an_ordinary_page_still_waits_for_its_load(self):
         tab = self.open_tab(f"{self.site.origin}/start")
