@@ -45,6 +45,22 @@ const tabLoads = new Map();
 // (getDialogPolicy). A new document does so as it starts, so a change says that the tab shows
 // another document than before (#561).
 const tabDocuments = new Map();
+// Monotonic document token per tab, scoped to this background instance (#802). Increments on
+// top-frame document starts, reloads/navigations, URL changes, and discard/wake transitions so
+// screenshot previews are never compared across documents or extension restarts.
+const documentEpoch = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+let nextDocumentGeneration = 0;
+const tabDocumentGenerations = new Map();
+function bumpTabDocumentGeneration(tabId) {
+  if (tabId == null) return;
+  nextDocumentGeneration += 1;
+  tabDocumentGenerations.set(tabId, `${documentEpoch}:${tabId}:${nextDocumentGeneration}`);
+}
+function tabDocumentGeneration(tabId) {
+  if (tabId == null) return null;
+  if (!tabDocumentGenerations.has(tabId)) bumpTabDocumentGeneration(tabId);
+  return tabDocumentGenerations.get(tabId);
+}
 const notifyStatusWaiters = (tabId, closed = false) =>
   [...(mainFrameStatusWaiters.get(tabId) || [])].forEach(notify => notify(closed));
 browser.tabs.onRemoved.addListener(tabId => {
@@ -55,6 +71,7 @@ browser.tabs.onRemoved.addListener(tabId => {
   tabReloads.delete(tabId);
   tabLoads.delete(tabId);
   tabDocuments.delete(tabId);
+  tabDocumentGenerations.delete(tabId);
   frameUserInputs.delete(tabId);
   actionPages.delete(tabId);
   blockedNavigations.delete(tabId);
@@ -62,6 +79,9 @@ browser.tabs.onRemoved.addListener(tabId => {
 });
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading' || changeInfo.url || changeInfo.discarded) invalidateHandoff(tabId);
+  if (changeInfo.status === 'loading' || changeInfo.status === 'complete' || changeInfo.url || changeInfo.discarded !== undefined) {
+    bumpTabDocumentGeneration(tabId);
+  }
   if (changeInfo.discarded === true) mainFrameStatus.delete(tabId);
   // The browser also wakes discarded tabs, e.g. when one is selected.
   if (changeInfo.discarded === false) tabReloads.set(tabId, Date.now());
@@ -1312,7 +1332,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
   if (msg.action === 'getDialogPolicy') {
     const tabId = sender.tab?.id;
-    if (tabId != null && sender.frameId === 0) tabDocuments.set(tabId, (tabDocuments.get(tabId) || 0) + 1);
+    if (tabId != null && sender.frameId === 0) {
+      tabDocuments.set(tabId, (tabDocuments.get(tabId) || 0) + 1);
+      bumpTabDocumentGeneration(tabId);
+    }
     return agentTabsRestored.then(() => ({ policy: dialogPolicies.get(tabId) || null, agentTab: dialogAgentTab(tabId) }));
   }
   // A hidden tab's timers are throttled to 1 s, the background's are not (#351).
@@ -2766,11 +2789,15 @@ async function captureScreenshot(params = {}) {
       stage = 'wakeTab';
       await wakeTab(tab.id);
     }
+    const docBefore = tabDocumentGeneration(tab.id);
     stage = 'tabs.captureTab';
     const dataUrl = await browser.tabs.captureTab(tab.id, { format, quality: 90 });
     stage = 'image preview';
+    const docAfter = tabDocumentGeneration(tab.id);
     return {
       dataUrl: params.imagePreview ? await imagePreview(dataUrl) : dataUrl,
+      tabId: tab.id,
+      document: docBefore === docAfter ? docAfter : null,
       url: tab.url || '',
       title: tab.title || '',
       width: tab.width || 0,
@@ -4743,6 +4770,7 @@ async function elementScreenshot(tabId, selector, scale, preview, format, author
     captureAttribute = target.attribute;
     const tab = await browser.tabs.get(id);
     if (isRestrictedUrl(tab.url)) return { error: 'Cannot access browser internal page' };
+    const docBefore = tabDocumentGeneration(id);
     const measure = async () => {
       stage = 'captureMeasure';
       const r = await zlContent(id, 'captureMeasure', { selector }, authorization);
@@ -4797,7 +4825,9 @@ async function elementScreenshot(tabId, selector, scale, preview, format, author
     stage = 'encode element image';
     const cropped = await encodeScreenshotCanvas(canvas, format);
     stage = 'image preview';
-    return { ok: true, selector, bounds: { x: m.x, y: m.y, width: W, height: H }, scale: want, segments,
+    const docAfter = tabDocumentGeneration(id);
+    return { ok: true, tabId: id, document: docBefore === docAfter ? docAfter : null,
+             selector, bounds: { x: m.x, y: m.y, width: W, height: H }, scale: want, segments,
              complete: covered >= cssH - 1, dataUrl: preview ? await imagePreview(cropped) : cropped };
   } catch (e) { return screenshotFailure(e, stage, id); }
   finally {
@@ -4817,6 +4847,7 @@ async function fullPageScreenshot(tabId, preview, format, authorization) {
     if (!id) return { error: 'No tab' };
     const tab = await browser.tabs.get(id);
     if (isRestrictedUrl(tab.url)) return { error: 'Cannot access browser internal page' };
+    const docBefore = tabDocumentGeneration(id);
     stage = 'fullPageMetrics';
     const m = await zlContent(id, 'fullPageMetrics', {}, authorization);
     stage = 'captureScroll';
@@ -4850,7 +4881,9 @@ async function fullPageScreenshot(tabId, preview, format, authorization) {
     stage = 'encode full-page image';
     const dataUrl = await encodeScreenshotCanvas(canvas, format);
     stage = 'image preview';
-    return { ok: true, width: canvas.width, height: canvas.height, segments: segments.length,
+    const docAfter = tabDocumentGeneration(id);
+    return { ok: true, tabId: id, document: docBefore === docAfter ? docAfter : null,
+             width: canvas.width, height: canvas.height, segments: segments.length,
              truncated: m.docHeight > CANVAS_MAX, dataUrl: preview ? await imagePreview(dataUrl) : dataUrl };
   } catch (e) { return screenshotFailure(e, stage, id); }
   finally {

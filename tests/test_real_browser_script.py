@@ -80,6 +80,13 @@ const again = () => { side.innerHTML = side.innerHTML; };
     "/rows2": ("Rows 2", '<ul><li>Row 3</li><li>Row 4</li></ul><a href="/rows1">Previous</a> <a href="/rows3">Next</a>'),
     "/rows3": ("Rows 3", '<ul><li>Row 5</li></ul><a href="/rows2">Previous</a>'),
     "/rows-twice": ("Rows twice", '<a href="/rows2">Next</a> <ul><li>Row 1</li></ul> <a href="/rows3">Next</a>'),
+    # #802: identical solid tiles with a 1-CSS-pixel indicator for preview suppression checks.
+    "/preview": ("Preview", """<style>
+body { background: #ddd }
+.tile { position: absolute; left: 16px; top: 96px; width: 96px; height: 64px; background: white }
+#copy { left: 128px } #dot { display: block; width: 1px; height: 1px; margin: 16px; background: white }
+</style><h1>Editor</h1><div id=tile class=tile role=button aria-label=Draft><i id=dot></i></div>
+<div id=copy class=tile></div>"""),
 }
 FLIPS = []  # /flip renames its field on every load
 WRITES = []  # the POSTs /draft's buttons sent, as they are answered (#775)
@@ -194,6 +201,81 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertFalse(closed.isError, closed)
             self.assertNotIn(opened, json.loads(closed.content[0].text)["result"])
         self.run_scenario(run)
+
+    def test_opt_in_unchanged_screenshot_preview_omits_consecutive_repeats_only(self):
+        # #802: opt-in suppression omits consecutive identical previews within a tab and document,
+        # while preserving the bytes contract, DOM reads, returns to earlier states, small visual
+        # changes, changed crop/scale, reloads, cross-tab isolation, and forced fresh captures.
+        async def run(session, tab_id):
+            async def call(code):
+                reply = await session.call_tool("browser_run_python", {"code": code})
+                self.assertFalse(reply.isError, reply)
+                images = [item for item in reply.content if item.type == "image"]
+                payload = json.loads(reply.content[-1].text)
+                return images, payload
+
+            url = f"{self.nav.origin}/preview"
+            images, _ = await call(f'tab.navigate({url!r})\n'
+                                   'data = tab.screenshot(target="#tile", preview=True, omit_unchanged=True)\n'
+                                   'assert type(data) is bytes and data.startswith(b"\\x89PNG")\n'
+                                   'result = data')
+            self.assertEqual(len(images), 1, "initial capture delivers an image")
+
+            # DOM-only change with identical pixels: snapshot reads new DOM, preview is omitted.
+            images, payload = await call(
+                'tab.evaluate("el => el.setAttribute(\'aria-label\', \'Saved\')", "#tile")\n'
+                'assert \'button "Saved"\' in tab.snapshot()\n'
+                'data = tab.screenshot(target="#tile", preview=True, omit_unchanged=True)\n'
+                'assert type(data) is bytes\nresult = data')
+            self.assertEqual(images, [], "consecutive identical preview omitted when opted in")
+            self.assertTrue(payload["preview_unchanged"])
+            self.assertEqual(payload["preview"]["target"], "#tile")
+            self.assertIn("tab.snapshot()", payload["hint"])
+
+            # 1-CSS-pixel visual change -> must deliver an image.
+            images, _ = await call(
+                'tab.evaluate("el => el.style.background = \'black\'", "#dot")\n'
+                'result = tab.screenshot(target="#tile", preview=True, omit_unchanged=True)')
+            self.assertEqual(len(images), 1, "1px visual change must not be suppressed")
+
+            # Return to the earlier state (white dot again) -> not consecutive, must deliver an image.
+            images, _ = await call(
+                'tab.evaluate("el => el.style.background = \'white\'", "#dot")\n'
+                'result = tab.screenshot(target="#tile", preview=True, omit_unchanged=True)')
+            self.assertEqual(len(images), 1, "return to earlier state must not be suppressed")
+
+            # Forced fresh capture via omit_unchanged=False -> must deliver an image.
+            images, _ = await call('result = tab.screenshot(target="#tile", preview=True, omit_unchanged=False)')
+            self.assertEqual(len(images), 1, "forced fresh capture must not be suppressed")
+
+            # Same-URL reload (new document generation) -> must deliver an image.
+            images, _ = await call(f'tab.navigate({url!r})\n'
+                                   'result = tab.screenshot(target="#tile", preview=True, omit_unchanged=True)')
+            self.assertEqual(len(images), 1, "new document after reload must not be suppressed")
+
+            # Changed crop (#copy has identical solid white pixels) -> must deliver an image.
+            images, _ = await call('result = tab.screenshot(target="#copy", preview=True, omit_unchanged=True)')
+            self.assertEqual(len(images), 1, "changed crop must not be suppressed")
+
+            # Changed scale (halve #copy so scale=2 yields identical PNG bytes) -> must deliver an image.
+            images, _ = await call(
+                'import base64\n'
+                'tab.evaluate("el => el.style.cssText = \'width:48px;height:32px\'", "#copy")\n'
+                f'shot = browser.request("/api/element-screenshot", {{"tabId": {tab_id}, '
+                '"selector": "#copy", "scale": 2, "imagePreview": True})\n'
+                'result = base64.b64decode(shot["dataUrl"].split(";base64,", 1)[1])')
+            self.assertEqual(len(images), 1, "changed scale with identical bytes must not be suppressed")
+
+            # Different tab and returning to first tab -> neither is suppressed.
+            images, payload = await call(f'other = browser.new_tab({url!r})\nprint(other.id)\n'
+                                         'result = other.screenshot(target="#tile", preview=True, omit_unchanged=True)')
+            other_id = int(payload["output"].strip())
+            self.addCleanup(self.call, "/api/close-tab", {"tabId": other_id})
+            self.assertEqual(len(images), 1, "different tab must not be suppressed")
+            images, _ = await call(f'browser.tab({other_id}).close()\n'
+                                   'result = tab.screenshot(target="#tile", preview=True, omit_unchanged=True)')
+            self.assertEqual(len(images), 1, "returning to first tab after another tab must not be suppressed")
+        self.run_scenario(run, KITSUNE_OMIT_UNCHANGED_PREVIEWS="1")
 
     def test_actions_return_what_changed_and_a_script_of_only_actions_returns_it(self):
         # #575: agents printed the whole page after each action; the action's result already had the change.

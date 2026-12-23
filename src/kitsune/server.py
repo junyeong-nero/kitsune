@@ -693,6 +693,21 @@ def _helpers_directory(value: str | None) -> str | None:
 
 HELPERS_DIRECTORY = _helpers_directory(os.environ.get("KITSUNE_HELPERS"))
 
+
+def _omit_unchanged_previews(value: str | None) -> bool:
+    """Opt-in omission of consecutive identical screenshot previews within a tab (#802).
+
+    Off by default (0): keep explicit previews unchanged until token savings and task correctness
+    are evaluated.
+    """
+    normalized = (value or "0").strip() or "0"
+    if normalized not in {"0", "1"}:
+        raise ValueError(f"KITSUNE_OMIT_UNCHANGED_PREVIEWS must be 0 or 1, not {value!r}")
+    return normalized == "1"
+
+
+OMIT_UNCHANGED_PREVIEWS = _omit_unchanged_previews(os.environ.get("KITSUNE_OMIT_UNCHANGED_PREVIEWS"))
+
 # Code-first surface: composition, which returns images too, plus the handoff request and direct recovery.
 # See docs/tools.md.
 MINIMAL_TOOLS = frozenset({"browser_tabs", "browser_run_python", "browser_recover"})
@@ -824,6 +839,73 @@ _SESSION_HELPERS: "weakref.WeakKeyDictionary[object, set[str]]" = weakref.WeakKe
 # previous_script, once, and a script reads the one before it as browser.last_script, since a
 # client need not cancel what it stops waiting for. _script_before says which are kept.
 _SESSION_SCRIPTS: "weakref.WeakKeyDictionary[object, list[dict]]" = weakref.WeakKeyDictionary()
+# Last screenshot preview scope+digest shown to each MCP session (#802); never shared across sessions.
+_SESSION_LAST_PREVIEW: "weakref.WeakKeyDictionary[object, tuple]" = weakref.WeakKeyDictionary()
+UNCHANGED_PREVIEW_HINT = (
+    "Preview unchanged from the previous preview for this tab and document; image omitted. "
+    "Identical pixels do not mean the DOM or refs are unchanged—read tab.snapshot() for page state, "
+    "or call tab.screenshot(preview=True, omit_unchanged=False) for a fresh image.")
+
+
+def _preview_key(capture: dict | None, image_format_name: str) -> tuple | None:
+    """Scope-bound key for a preview capture, or None when scope identity is incomplete."""
+    if not isinstance(capture, dict) or capture.get("preview") is not True:
+        return None
+    tab_id = capture.get("tab_id")
+    document = capture.get("document")
+    if type(tab_id) is not int or not isinstance(document, str) or not document:
+        return None
+    return (
+        capture.get("route"),
+        tab_id,
+        document,
+        capture.get("target"),
+        capture.get("scale"),
+        capture.get("requested_format"),
+        image_format_name,
+        capture.get("geometry"),
+        capture.get("digest"),
+    )
+
+
+def _present_script_image(session, result: dict, image: dict | None, *, lost: bool = False) -> list[ImageContent]:
+    """Return the ImageContent to attach, or [] when an opted-in consecutive preview is unchanged (#802)."""
+    if not image:
+        return []
+    capture = image.get("capture")
+    key = _preview_key(capture, image["format"])
+    omit = image.get("omit_unchanged")
+    if omit is None:
+        omit = OMIT_UNCHANGED_PREVIEWS
+    previous = _SESSION_LAST_PREVIEW.get(session) if session is not None else None
+    if (not lost and session is not None and result.get("ok") is True and omit is True
+            and key is not None and capture is not None and previous == key):
+        meta = {
+            "tab_id": capture["tab_id"],
+            "kind": capture["kind"],
+            "format": image["format"],
+            "bytes": capture["bytes"],
+        }
+        if capture.get("width") is not None and capture.get("height") is not None:
+            meta["width"] = capture["width"]
+            meta["height"] = capture["height"]
+        if capture["kind"] == "element":
+            target = next((part for part in capture.get("target") or () if part), None)
+            if target is not None:
+                meta["target"] = target
+        if capture.get("scale") not in (None, 1, 1.0):
+            meta["scale"] = capture["scale"]
+        result["preview_unchanged"] = True
+        result["preview"] = meta
+        if "hint" not in result:
+            result["hint"] = UNCHANGED_PREVIEW_HINT
+        return []
+    if session is not None:
+        if not lost and key is not None:
+            _SESSION_LAST_PREVIEW[session] = key
+        else:
+            _SESSION_LAST_PREVIEW.pop(session, None)
+    return [ImageContent(type="image", data=image["data"], mimeType=f"image/{image['format']}")]
 # The end of a cancelled script's output that its record keeps.
 ABANDONED_OUTPUT_LIMIT = 2000
 ABANDONED_HINT = ("The client stopped waiting for your previous browser_run_python call (its MCP request timed out or "
@@ -921,6 +1003,8 @@ def _mcp_errors(function):
     def call(*args, **kwargs):
         result = function(*args, **kwargs)
         if isinstance(result, list):
+            if any(isinstance(item, tools.Image) for item in result) and (session := mcp.session()) is not None:
+                _SESSION_LAST_PREVIEW.pop(session, None)
             return [_compact_json(item) if isinstance(item, dict)
                     else McpImage(data=item.data, format=item.format) if isinstance(item, tools.Image)
                     else item for item in result]
@@ -1836,6 +1920,7 @@ async def browser_run_python(
 
     _progress.set(itertools.count(1))  # shared with the keep-alive of an approval prompt in the script
     error = None
+    shown: list[ImageContent] = []
     async with anyio.create_task_group() as group:
         # #775: a client that resets its request timeout on progress keeps waiting for a long script.
         if _sends_progress(request):
@@ -1844,8 +1929,12 @@ async def browser_run_python(
             result = await run_python(code, _client, timeout=timeout, tab_id=tab_id, approve=approve,
                                       rendering_tabs=tools.rendering_tabs, helpers=HELPERS_DIRECTORY,
                                       used_tabs=used_tabs, on_abandon=abandon, last_script=last)
+            image = result.pop("image", None)
+            # #698, #802: an image result is image content before the JSON, unless an opted-in
+            # consecutive preview matched the previous preview for this tab and document.
+            shown = _present_script_image(session, result, image, lost=bool(mine.get("lost")))
             # Before anything is awaited again: a cancellation from here on loses neither record.
-            mine.update(at=time.monotonic(), reply={key: value for key, value in result.items() if key != "image"})
+            mine.update(at=time.monotonic(), reply=dict(result))
             # Read now, for an operation that was in flight and for a script cancelled while this one ran.
             if cancelled := _cancelled_scripts(scripts):
                 result["previous_script"] = cancelled
@@ -1859,9 +1948,6 @@ async def browser_run_python(
         named = _SESSION_HELPERS.setdefault(session, set()) if session is not None else set()
         if line := await anyio.to_thread.run_sync(_helpers_hint, used_tabs, named):
             result["helpers"] = line
-    image = result.pop("image", None)
-    # #698: an image result is image content, as browser_take_screenshot returns one, before the JSON.
-    shown = [ImageContent(type="image", data=image["data"], mimeType=f"image/{image['format']}")] if image else []
     return CallToolResult(content=[*shown, _compact_json(result)], isError=_failed(result))
 
 
