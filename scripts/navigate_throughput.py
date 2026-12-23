@@ -384,7 +384,6 @@ WAIT_TRACE = """(() => {
     trace.start = performance.now();
     const result = await wait(id, ...args);
     trace.wait = performance.now() - trace.start;
-    trace.docs_at_wait = tabDocuments.get(id);
     return result;
   };
   pageState = async id => {

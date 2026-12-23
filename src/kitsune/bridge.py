@@ -4036,8 +4036,8 @@ def _coded_wait_timeout(result):
     """A wait route's result, whose timeout is coded like other failures (#574).
 
     A wait that ran out of time answers ok=false with the page's message and what it read. It
-    gains code, retryable (a wait changes nothing) and a hint; a text wait keeps the hint that
-    its text is an element's name. Other failures are returned as they are.
+    gains code, retryable (a wait changes nothing) and a hint; a text wait keeps its diagnosis
+    hint (element name or case-only near miss). Other failures are returned as they are.
     """
     if (isinstance(result, dict) and result.get("ok") is False and not result.get("code")
             and str(result.get("error") or "").startswith("Timed out")):
@@ -4678,8 +4678,8 @@ async def _poll_page_wait(action, params):
     poll_s = (params.get("pollInterval") or 100) / 1000
     start = time.monotonic()
     deadline = start + timeout_ms / 1000
-    # A text wait's last read also says whether unmet text is an element's name, not
-    # page text (#275); earlier reads skip that search.
+    # A text wait's last read also diagnoses unmet text (an element's name, #275, or a
+    # case-only near miss in rendered text, #815); earlier reads skip that search.
     diagnose = action == "waitForText" and params.get("text") is not None
     incomplete = False
     if timeout_ms <= 0:

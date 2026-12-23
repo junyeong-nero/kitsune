@@ -4047,7 +4047,9 @@ which snapshots show as names, are not page text and never match. Returns
 text of a timed-out `text` wait is the name of a visible element, the result also has
 `matched_as: "accessible_name"`, `name_matches` (up to 3 `{ref, role, name, source}`,
 where `source` is the attribute) and a `hint`: act on the ref, or wait for text the page
-shows. A `text` wait met by its first read, because the text was already on the page (in a
+shows. Otherwise, when the rendered page text contains only different-case matches for `text`
+(exceeding the starting count for `new_only`), the result has `matched_as: "case_mismatch"`,
+`case_matches` (up to 3 distinct rendered substrings) and a `hint` (#815). A `text` wait met by its first read, because the text was already on the page (in a
 field's label, say), adds `already_present: true` and a `hint` (#402). With `"new_only": true`
 (`browser_wait_for(new_only=True)`; the core tool's `newOnly` is accepted but not published), the wait
 counts the text's occurrences at its start and is met only once more occur. The bridge polls

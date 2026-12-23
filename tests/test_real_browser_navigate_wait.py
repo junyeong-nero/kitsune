@@ -58,11 +58,21 @@ HOLD_SECONDS = 40
 class Handler(BaseHTTPRequestHandler):
     # Replaced by each test and set in its cleanup: held requests answer only then.
     release = threading.Event()
+    # Counter for /reload-pending generations (#811); reset per test in setUp.
+    reload_generation = 0
 
     def do_GET(self):
-        page = PAGES.get(self.path)
-        if self.path == "/routed":
-            time.sleep(ROUTED_DELAY)
+        path = self.path.partition("?")[0]
+        if path == "/reload-pending":
+            time.sleep(0.15)
+            Handler.reload_generation += 1
+            gen = Handler.reload_generation
+            page = (f"<!doctype html><title>Reload {gen}</title><h1>Reload generation {gen}</h1>"
+                    f'<p id="part">Part</p><img src="/held.png?{gen}" alt="">')
+        else:
+            page = PAGES.get(self.path)
+            if self.path == "/routed":
+                time.sleep(ROUTED_DELAY)
         if page is None:  # /held.png, /held.js and /unanswered, a document that never answers
             self.release.wait(HOLD_SECONDS)
         try:
@@ -92,6 +102,7 @@ class RealBrowserNavigateWaitTests(harness.RealBrowserTestCase):
 
     def setUp(self):
         Handler.release = threading.Event()
+        Handler.reload_generation = 0
         self.addCleanup(Handler.release.set)
 
     def assert_heavy_page_is_readable(self, tab):
@@ -255,6 +266,26 @@ class RealBrowserNavigateWaitTests(harness.RealBrowserTestCase):
         self.assertNotIn("load_pending", result)
         self.assertIn('heading "Plain page"', result["snapshot"])
         self.assertEqual(self.call("/api/page-info", {"tabId": tab})["readyState"], "complete")
+
+    def test_same_url_navigate_while_a_resource_is_pending_waits_for_the_new_document(self):
+        # #811: navigating to the same URL while a resource is still loading cancels the old
+        # load with a late 'complete'. The reload must wait for the new document, not snapshot
+        # the prior one, while fragment navigation stays same-document and immediate.
+        url = f"{self.site.origin}/reload-pending"
+        tab = self.open_tab(f"{self.site.origin}/start")
+        for expected_gen in (1, 2, 3):
+            result = self.assert_ok(self.call("/api/navigate", {"tabId": tab, "url": url}))
+            self.assertIs(result.get("load_pending"), True, result)
+            heading = f"Reload generation {expected_gen}"
+            self.assertIn(f'heading "{heading}"', result.get("snapshot", ""), result)
+            dom_heading = self.call("/api/js", {"tabId": tab, "code": "document.querySelector('h1').textContent"})["result"]
+            self.assertEqual(dom_heading, heading)
+        # Same-document fragment navigation on the still-pending tab does not reload or block.
+        started = time.monotonic()
+        frag = self.assert_ok(self.call("/api/navigate", {"tabId": tab, "url": f"{url}#part"}))
+        self.assertLess(time.monotonic() - started, 2, frag)
+        self.assertIn('heading "Reload generation 3"', frag.get("snapshot", ""), frag)
+        self.assertEqual(Handler.reload_generation, 3)
 
     def test_a_new_tab_whose_dom_is_not_parsed_is_still_a_timeout(self):
         url = f"{self.site.origin}/blocked"
