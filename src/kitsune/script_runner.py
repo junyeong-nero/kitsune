@@ -181,6 +181,9 @@ READ_BUDGET_HINT = (
 PARALLEL_HINT = (
     "For independent reads only, see help(browser.parallel). Start with 2 agent-owned tabs; "
     "keep writes and state-dependent steps serial.")
+REPEATED_READ_HINT = (
+    "Check browser.calls_left and browser.seconds_left; print bounded progress and next index as you go. "
+    "For independent reads only, see help(browser.parallel); keep writes and state-dependent steps serial.")
 
 
 def _compact_operations(operations):
@@ -668,11 +671,12 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                 await asyncio.gather(*tasks, watchdog, return_exceptions=True)
                 await process.communicate()
 
-    # The runner cannot tell if the next pages depend on prior ones. Point to the example,
-    # never schedule them, and leave warnings and non-budget failures alone (#800).
+    # The runner cannot tell if the next pages depend on prior ones. Teach checkpointing before the
+    # first deadline, point to the parallel example for independent reads only, never schedule them,
+    # and leave warnings and non-budget failures alone (#800, #816).
     suggest_parallel = not (wrote or batched or blocked_write or blocked or dialogs or downloads or dropped)
     if result.get("ok") and suggest_parallel and len(pages_read) >= 3:
-        result["hint"] = PARALLEL_HINT
+        result["hint"] = REPEATED_READ_HINT
     if not result.get("ok"):
         # Only a needs_user stop is for browser_recover, which the server lists once a result names it (#698).
         stop = (result.get("failed_operation") or {}).get("code")

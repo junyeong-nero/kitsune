@@ -1327,8 +1327,9 @@ class Tab:
         same-origin frames too), or a Playwright form (text=, role=...[name=...], :has-text, >>).
         A ref or CSS checks the first match. A Playwright form resolves as click does: several
         matches raise ambiguous_target unless first=True. An action waits for its own target with
-        wait=True, as in tab.click(target, wait=True). text, text_gone: a literal substring of the
-        rendered page text (snapshot names from placeholders or aria-labels are not page text). url, title: a
+        wait=True, as in tab.click(target, wait=True). text, text_gone: a case-sensitive literal
+        substring of the rendered page text (snapshot names from placeholders or aria-labels are not
+        page text). url, title: a
         JavaScript regex on the tab, which survives navigation. js: an expression with a
         non-empty result (developer build only). network_idle: 500 ms without new resources.
         content: the page shows content, needing no text of it: not empty, no line that is only a

@@ -3847,6 +3847,7 @@
   // Names a snapshot shows but innerText lacks (#275): placeholders and aria labels.
   const TEXT_NAME_SOURCES = ['aria-label', 'aria-labelledby', 'placeholder'];
   const TEXT_NAME_MATCH_LIMIT = 3;
+  const TEXT_CASE_MATCH_LIMIT = 3;
   function textNameSource(el, text) {
     return TEXT_NAME_SOURCES.find(attr => normalizeSelectorText(
       attr === 'aria-labelledby' ? labelledByText(el) : el.getAttribute(attr)).includes(text));
@@ -3868,6 +3869,37 @@
       hint: `Found as the name of ${first.role} ${JSON.stringify(first.name)} (${first.source}), not page ` +
         'text: text waits match only rendered page text (innerText). Act on its ref from ' +
         'name_matches, or wait for text the page shows.' };
+  }
+
+  // A timed-out text wait whose text appears in rendered text only with different case (#815),
+  // e.g. CSS text-transform: uppercase. Runs a case-insensitive regex directly on visibleText
+  // so Unicode case-folding length differences never shift substring slices.
+  function textCaseDiagnosis(text, visibleText, textSeen = null) {
+    if (!text || !visibleText) return {};
+    const re = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    const needed = textSeen == null ? 0 : textSeen;
+    let count = 0;
+    const matches = [];
+    for (const [found] of visibleText.matchAll(re)) {
+      count++;
+      if (found !== text && matches.length < TEXT_CASE_MATCH_LIMIT && !matches.includes(found)) {
+        matches.push(found);
+      }
+      if (count > needed && matches.length >= TEXT_CASE_MATCH_LIMIT) break;
+    }
+    if (count <= needed || !matches.length) return {};
+    const shown = matches.map(m => JSON.stringify(m)).join(', ');
+    return {
+      matched_as: 'case_mismatch',
+      case_matches: matches,
+      hint: `Found rendered text ${shown} with different case: text waits are case-sensitive. ` +
+        'Wait for the rendered text as shown on the page.',
+    };
+  }
+
+  function textDiagnosis(text, visibleText, textSeen) {
+    const byName = textNameDiagnosis(text);
+    return byName.matched_as ? byName : textCaseDiagnosis(text, visibleText, textSeen);
   }
 
   // textSeen (#402): how often text occurred when a new_only wait began; text then counts as
@@ -3895,7 +3927,7 @@
         if (appeared && disappeared) resolve({ ok: true, text, text_gone: textGone, elapsed, ...counted });
         else if (elapsed >= timeout) resolve({ ok: false, text, text_gone: textGone, elapsed, ...counted,
           error: `Timed out after ${timeout}ms waiting for ${textSeen ? 'new ' : ''}visible text`,
-          ...(diagnose && !appeared ? textNameDiagnosis(text) : {}) });
+          ...(diagnose && !appeared ? textDiagnosis(text, visibleText, textSeen) : {}) });
         else setTimeout(poll, Math.min(100, timeout - elapsed));
       }
       poll();
