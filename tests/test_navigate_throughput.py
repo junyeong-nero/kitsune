@@ -21,14 +21,19 @@ class NavigateThroughputTests(unittest.TestCase):
         self.assertEqual(bench._wrong_document(page, "/reload", 0, 100, old), "stale_document")
 
     def test_interim_read_is_a_missed_redirect_not_a_fast_success(self):
-        nav = {"ok": True, "snapshot": "Interim", "trace": {"wait": 800, "extension": 810}}
+        in_flight = {"ok": True, "snapshot": "Interim",
+                     "trace": {"wait": 800, "extension": 810, "replacement_at": 350}}
+        after_wait = {"ok": True, "snapshot": "Interim",
+                      "trace": {"wait": 800, "extension": 810, "replacement_at": 805}}
         page = {"url": "http://127.0.0.1/probe/replace/0", "heading": "Interim"}
-        replies = [nav, {"result": json.dumps(page)}, {"ok": False}]
+        replies = [in_flight, {"result": json.dumps(page)},
+                   after_wait, {"result": json.dumps(page)}, {"ok": False}]
         with patch.object(bench._Browser, "call", side_effect=replies), \
              patch.object(bench, "_audited_navigations", return_value=[812]), patch("builtins.print") as log:
-            bench.profile_waits("http://127.0.0.1", 1, "replace", 2)
+            bench.profile_waits("http://127.0.0.1", 1, "replace", 3)
         row = json.loads(log.call_args.args[0])
-        self.assertEqual((row["correct"], row["wrong"], row["missed_redirects"], row["errors"]), (0, 1, 1, 1))
+        self.assertEqual((row["correct"], row["wrong"], row["missed_redirects"], row["errors"]), (0, 2, 2, 1))
+        self.assertEqual((row["missed_in_flight"], row["missed_after_wait"]), (1, 1))
         self.assertEqual(row["nav_per_s"], 0)
         self.assertEqual(row["ms_p50_p95"]["bridge_residual"], [2, 2])
         self.assertIsNone(row["ms_p50_p95"]["load"])

@@ -2816,6 +2816,12 @@ async function loadedPageUrl(tabId) {
 // and other resources still load (#561).
 const domParsed = page => page?.readyState === 'interactive' || page?.readyState === 'complete';
 
+// Whether the tab has an unanswered main-frame request started since requestBefore (#812).
+const awaitingMainFrameResponse = (tabId, requestBefore) => {
+  const request = mainFrameStatus.get(tabId);
+  return Boolean(request && request !== requestBefore && request.answered === false && !request.failed);
+};
+
 // Runs startNavigation and resolves true once the tab finishes loading, false on timeout.
 // Subscribes first so a fast 'complete' is not missed. Gecko may never emit a fresh
 // 'complete' (e.g. reloading a page with iframes in headed Zen), so tab.status is also
@@ -2828,39 +2834,51 @@ const domParsed = page => page?.readyState === 'interactive' || page?.readyState
 // caller reports it ok with load_pending while it still loads. The wait then resolves to that
 // document's pageState answer, also at the deadline while it is still the tab's, so the caller
 // does not ask again a page that may be too busy to answer by then (#739). A main-frame request
-// sent after it parsed (a client-side redirect or reload) restarts the grace, which does not end
-// while that request has no answer: its document would replace the parsed one. Meanwhile the
-// parsed document's late 'complete' (see above) is not a load either. It comes just before the
-// next document's 'loading' and request, so once a document has parsed, a 'complete' counts only
-// when it still stands LATE_COMPLETE_MS later.
+// or new load sent after it parsed (a client-side redirect or reload) restarts the grace, which
+// does not end while that replacement has no answer or its document has not started yet (#739,
+// #812): its document would replace the parsed one. Meanwhile the parsed document's late
+// 'complete' (see above) is not a load either. Even before the first poll records lastParsed,
+// Gecko emits it just before the next document's 'loading' and request, so 'complete' always
+// re-checks the tab state instead of settling synchronously, and once a document has parsed, a
+// 'complete' counts only when it still stands LATE_COMPLETE_MS later.
 const LATE_COMPLETE_MS = 100;
 function waitForTabLoad(tabId, startNavigation,
   { reload = false, timeout = 15000, parsedGrace = false, newTab = false } = {}) {
   const documentsBefore = newTab ? undefined : tabDocuments.get(tabId);
+  const requestBefore = newTab ? undefined : mainFrameStatus.get(tabId);
   const waitStart = Date.now();
   return new Promise((resolve, reject) => {
     let settled = false;
-    // { documents, request, at, page }: the document count and main-frame request when a started
-    // document was first seen parsed, when, and its pageState answer.
+    // { documents, request, load, at, page }: the document count, main-frame request and tab load
+    // when a started document was first seen parsed, when, and its pageState answer.
     let parsed = null;
     // The last such record, kept when parsed is reset.
     let lastParsed = null;
     const parsedPage = () => parsed && tabDocuments.get(tabId) === parsed.documents
-      && mainFrameStatus.get(tabId) === parsed.request ? parsed.page : false;
-    // A request sent after a document parsed: until it is answered, and briefly after while its
-    // document has not started (none comes for a 204 or a download).
+      && mainFrameStatus.get(tabId) === parsed.request
+      && tabLoads.get(tabId) === parsed.load ? parsed.page : false;
+    // A replacement in flight: an unanswered request started during this wait, a request sent
+    // after a document parsed (until answered and briefly after while its document has not
+    // started; none comes for a 204 or a download), or a new tab load started after a document
+    // parsed before webRequest.onBeforeRequest reaches the background page (#739, #812).
     const replacing = () => {
+      if (awaitingMainFrameResponse(tabId, requestBefore)) return true;
+      if (lastParsed === null) return false;
       const request = mainFrameStatus.get(tabId);
-      if (lastParsed === null || !request || request === lastParsed.request || request.failed) return false;
-      return !request.answered || (tabDocuments.get(tabId) === lastParsed.documents
-        && Date.now() - request.answeredAt < ACTION_LOAD_GRACE_MS);
+      const sameDocument = tabDocuments.get(tabId) === lastParsed.documents;
+      if (request && request !== lastParsed.request && !request.failed && (!request.answered
+        || (sameDocument && Date.now() - request.answeredAt < ACTION_LOAD_GRACE_MS))) return true;
+      const load = tabLoads.get(tabId);
+      return Boolean(sameDocument && load && load !== lastParsed.load
+        && Date.now() - load.at < ACTION_LOAD_GRACE_MS);
     };
     let sawLoading = false;
     // When the tab was first seen complete after a document parsed, and the check that confirms it.
     let completeSince = null, confirm = null;
     let poll = null;
     // A check that asks the page (loadedPageUrl) can outlast the poll interval; one at a time.
-    let checking = false;
+    // A 'complete' event arriving while a check runs asks for one follow-up check when it finishes.
+    let checking = false, recheck = false;
     const finish = (loaded, error) => {
       if (settled) return;
       settled = true;
@@ -2874,15 +2892,20 @@ function waitForTabLoad(tabId, startNavigation,
     const isLoaded = tab => tab.status === 'complete' && tab.url && !tab.url.startsWith('about:');
     function listener(updatedTabId, changeInfo, tab) {
       if (updatedTabId !== tabId || settled) return;
-      if (changeInfo.status === 'loading') sawLoading = true;
+      if (changeInfo.status === 'loading') {
+        sawLoading = true;
+        completeSince = null;
+        clearTimeout(confirm);
+        if (parsed && tabLoads.get(tabId) !== parsed.load) parsed = null;
+      }
       if (changeInfo.status !== 'complete' || !(sawLoading || reload) || !isLoaded(tab)) return;
-      if (lastParsed === null) finish(true);
+      if (checking) recheck = true;
       else check();
     }
     // Whether the tab's 'complete' counts as the load (see LATE_COMPLETE_MS).
     const completeStands = () => {
-      if (lastParsed === null) return true;
       if (replacing()) return false;
+      if (lastParsed === null) return true;
       if (completeSince === null) {
         completeSince = Date.now();
         clearTimeout(confirm);
@@ -2896,19 +2919,31 @@ function waitForTabLoad(tabId, startNavigation,
       if (checking) return;
       checking = true;
       try {
+        const loadBeforeGet = tabLoads.get(tabId);
         const tab = await browser.tabs.get(tabId);
         if (settled) return;
-        if (tab.status === 'loading') {
+        if (tab.status === 'loading' || tabLoads.get(tabId) !== loadBeforeGet) {
           sawLoading = true;
           completeSince = null;
           const documents = tabDocuments.get(tabId);
           const request = mainFrameStatus.get(tabId);
+          const load = tabLoads.get(tabId);
           if (parsedGrace && documents !== documentsBefore) {
-            if (parsed && (parsed.documents !== documents || parsed.request !== request)) parsed = null;
-            // Not while a request that may bring the next document has no answer.
-            if (!parsed && !(request?.answered === false && !request.failed)) {
+            if (parsed && (parsed.documents !== documents || parsed.request !== request || parsed.load !== load)) {
+              parsed = null;
+            }
+            // Not while a request or load that may bring the next document is in flight.
+            if (!parsed && !replacing() && !(request?.answered === false && !request.failed)) {
               const page = await pageState(tabId);
-              if (domParsed(page)) parsed = lastParsed = { documents, request, at: Date.now(), page };
+              if (settled) return;
+              if (domParsed(page)) {
+                const record = { documents, request, load, at: Date.now(), page };
+                lastParsed = record;
+                if (tabDocuments.get(tabId) === documents && mainFrameStatus.get(tabId) === request
+                  && tabLoads.get(tabId) === load) {
+                  parsed = record;
+                }
+              }
             }
             if (parsed && Date.now() - parsed.at >= ACTION_LOAD_GRACE_MS) finish(parsed.page);
           }
@@ -2922,6 +2957,10 @@ function waitForTabLoad(tabId, startNavigation,
         finish(false, e);
       } finally {
         checking = false;
+        if (recheck && !settled) {
+          recheck = false;
+          check();
+        }
       }
     };
     const deadline = setTimeout(() => finish(parsedPage()), timeout);
@@ -2955,7 +2994,7 @@ async function navigateTab(url, tabId, expectTitle, authorization) {
       const outcome = await waitForTabLoad(targetTabId, () => { requireTabAdmission(authorization); return browser.tabs.update(targetTabId, { url }); }, { reload: sameUrl, parsedGrace: true });
       loaded = outcome === true;
       started = !loaded && tabDocuments.get(targetTabId) !== documents;
-      if (started) page = outcome || await pageState(targetTabId);
+      if (started && !awaitingMainFrameResponse(targetTabId, requestBefore)) page = outcome || await pageState(targetTabId);
     }
 
     // Check if page title matches expectation (catches silent redirects)
@@ -3069,8 +3108,9 @@ async function createTab(url, { wait = false, timeout = 15000, ownerId = null } 
     const outcome = target.startsWith('about:')
       || await waitForTabLoad(tab.id, () => {}, { reload: true, timeout, parsedGrace: true, newTab: true });
     const loaded = outcome === true;
-    // For the same reason, the page that answers after a timeout is the destination's.
-    const page = loaded ? null : outcome || await pageState(tab.id);
+    // For the same reason, the page that answers after a timeout is the destination's,
+    // unless a replacement request is still awaiting a response (#812).
+    const page = loaded || awaitingMainFrameResponse(tab.id) ? null : outcome || await pageState(tab.id);
     const parsed = domParsed(page);
     const current = await browser.tabs.get(tab.id);
     const shownUrl = current.url.startsWith('about:') && !target.startsWith('about:')
