@@ -520,6 +520,21 @@ the bridge runs with `KITSUNE_POST_ACTION_SNAPSHOT=0`, which also turns the sett
   Keep it short and say why in a comment. A sleep after every action spends the script's deadline
   on waiting the actions have already done.
 
+- **Timing actions from start to start.** A click waits for the UI before returning. If two actions should
+  start a given interval apart, keep them in one script and subtract that wait. For example:
+
+  ```python
+  interval_s = 3.0
+  due = time.monotonic() + interval_s
+  tab.click('#start')
+  time.sleep(max(0, due - time.monotonic()))
+  tab.click('#stop')
+  ```
+
+  This is best effort, not a guarantee of page event timing. If the first call takes longer than the
+  interval, the second runs without another delay. If a late action would be unsafe, stop instead.
+  For a pause measured **after completion** use the full delay, not this pattern.
+
 ## Waiting
 
 `tab.wait_for(...)` waits up to `timeout` ms (default `10000`) for one condition, raising `TimedOut`

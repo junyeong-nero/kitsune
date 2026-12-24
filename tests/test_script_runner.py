@@ -151,6 +151,20 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         result = await script_runner.run_python("result = 'secret' in globals()", client)
         self.assertIs(result["result"], False)
 
+    async def test_timed_actions_example_subtracts_the_first_call_and_never_sleeps_negative(self):
+        example = docs_block('**Timing actions from start to start.')
+        for elapsed, remaining in [(0.5, 2.5), (3.5, 0)]:
+            with self.subTest(elapsed=elapsed):
+                client = Client({'/api/click': DELTA})
+                # Replace the example's clock, not the worker's real execution deadline.
+                clock = (f'ticks = iter([100.0, 100.0 + {elapsed}])\n'
+                         'class Clock:\n    monotonic = staticmethod(lambda: next(ticks))\n'
+                         '    sleep = staticmethod(print)\ntime = Clock()\n')
+                result = await script_runner.run_python(clock + example, client, tab_id=7)
+                self.assertTrue(result['ok'], result)
+                self.assertEqual(float(result['output']), remaining)
+                self.assertEqual([kwargs['json']['selector'] for _, _, kwargs in client.calls], ['#start', '#stop'])
+
     async def test_time_re_and_json_are_preloaded_and_can_still_be_imported(self):
         # #574: scripts used time.sleep, re and json after earlier operations had been sent.
         client = Client()

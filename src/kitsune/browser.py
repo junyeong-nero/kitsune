@@ -1107,6 +1107,9 @@ class Tab:
         the result's snapshot: no sleep is needed to read that. A click that loads another page also
         waits for it, up to 10 s, and returns that page's snapshot with navigated. For what comes
         later, wait for it: tab.wait_for(text=..., timeout=10000).
+        For a timed sequence, set due = time.monotonic() + interval_s before the first click,
+        then time.sleep(max(0, due - time.monotonic())) before the next. This is best effort:
+        if the first click took longer than the interval, the next action is already late.
 
         In a browser_run_python script a failed click, like any failed action, stops the script even
         if it catches. Where the target may be missing (a last page's Next link), check it first with
