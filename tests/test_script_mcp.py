@@ -219,12 +219,13 @@ class ScriptMcpTests(unittest.TestCase):
         routes = {"click": "/api/click", "double_click": "/api/double-click", "hover": "/api/hover",
                   "drag": "/api/drag", "fill": "/api/fill", "type": "/api/type", "check": "/api/check",
                   "select_option": "/api/select-option", "press": "/api/keypress", "navigate": "/api/navigate",
+                  "select_text": "/api/select-text",
                   "fill_form": "/api/form-fill", "scroll": "/api/scroll", "back": "/api/back",
                   "close": "/api/close-tab", "handle_dialogs": "/api/handle-dialog"}
         self.assertEqual(sorted(listed + plain), sorted(routes), "every action of the sheet is in one group")
         self.assertEqual({name for name in listed if routes[name] not in script_worker.SNAPSHOT_ACTION_ROUTES}, set())
         self.assertEqual({name for name in plain if routes[name] in script_worker.SNAPSHOT_ACTION_ROUTES}, set())
-        self.assertEqual(set(plain), {"fill_form", "scroll", "back", "close", "handle_dialogs"})
+        self.assertEqual(set(plain), {"fill_form", "select_text", "scroll", "back", "close", "handle_dialogs"})
 
     def assert_sheet_call_is_real(self, name, args):
         """name(args) as the sheet writes it: a parameter name is the method's, a keyword's value and a

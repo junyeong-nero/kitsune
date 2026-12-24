@@ -434,6 +434,7 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 | `scroll(direction="down", amount=500, target=None)` | Scroll page or element |
 | `submit_form(target=None)` | Submit a form |
 | `handle_dialogs(accept=True, prompt_text=None)` | Set policy for upcoming alert/confirm/prompt dialogs |
+| `select_text(target)` | Select the text inside one small rendered element, e.g. `tab.select_text('article p:nth-of-type(2)')`. Unlike `highlight`, this sets the page selection. No clipboard access, text or snapshot in the reply. [Limits](api-reference.md#post-apiselect-text) |
 | `focus(target)`, `blur(target=None)` | Move or clear focus |
 | `drag(source, destination, from_offset=None, to_offset=None)` | HTML5 drag (or pointer events); `(dx, dy)` offsets support canvas drags ([details](api-reference.md#post-apidrag)) |
 | `insert(target, text, html=False, clear=False)` | Insert text/HTML at an editor caret |

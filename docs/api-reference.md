@@ -191,7 +191,7 @@ intended behavior change: these actions used to act on the first match silently.
 `click` and `hover` take some equivalent matches as one target, as described below.
 
 - Write actions: `click`, `doubleClick`, `hover`, `drag` (both ends), `type`, `fill`,
-  `setEditableContent`, `checkBox`, `selectOption`, `submitForm`, `keypress`,
+  `setEditableContent`, `checkBox`, `selectOption`, `selectText`, `submitForm`, `keypress`,
   `focusElement`, `blurElement` and `scroll` with a selector, the `uploadFile` target,
   and each `formFill` key (a per-key error). Labels and placeholders count every
   matching field, including duplicates in the same tree and across shadow roots.
@@ -4283,6 +4283,15 @@ lists the options (#574), so the caller need not read them from the page:
   "state": { "total": 2, "options": [{ "value": "relevance", "text": "Relevance" },
                                      { "value": "price_low", "text": "Price: low to high" }] } }
 ```
+
+### POST /api/select-text
+
+`{"tabId": 12, "selector": "article p:nth-of-type(2)"}` replaces the document selection with the
+contents of one rendered element. Use this for ordinary page text, not a visual outline, editor or form
+field. Accepts a ref or strict selector. Targets are limited to 256 element/text nodes and 10,000 UTF-16
+units. Hidden, masked and non-selectable text is refused. Returns `selected: true` after checking the
+range, not the selected string or a snapshot. No clipboard or OS input is used. The `selectText` action
+uses the same write protections and per-tool approval as `browser_drag`.
 
 ### POST /api/check
 `{ "selector": "#agree", "checked": true }`

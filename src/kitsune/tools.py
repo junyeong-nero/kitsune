@@ -99,7 +99,7 @@ TAB_WRITE_STEPS = frozenset({
     "blurElement", "checkBox", "click", "clickAndWaitNavigation", "closeTab", "detachTab", "doubleClick",
     "drag", "duplicateTab", "executeJS", "fill", "focusElement", "formFill", "goBack", "goForward",
     "highlight", "hover", "if", "js", "keypress", "media", "moveTab", "muteTab", "navigate", "pinTab",
-    "reloadTabBrowser", "resizeWindow", "scroll", "selectOption", "setEditableContent", "setZoom",
+    "reloadTabBrowser", "resizeWindow", "scroll", "selectOption", "selectText", "setEditableContent", "setZoom",
     "storageOp", "submitForm", "switchTab", "trustedClick", "type", "wakeTab", "while",
 })
 # Page storage ops that only read (the bridge's read-only mode permits them too).

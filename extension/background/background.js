@@ -1680,7 +1680,7 @@ const actionPages = new Map();
 const actionCaller = params => JSON.stringify([params.ownerId ?? null, params.sessionId ?? null]);
 // Page actions on one existing tab (the bridge's outcome actions) report opened_tabs.
 const OPENER_ACTIONS = new Set([
-  'click', 'doubleClick', 'type', 'fill', 'setEditableContent', 'selectOption', 'checkBox',
+  'click', 'doubleClick', 'type', 'fill', 'setEditableContent', 'selectOption', 'selectText', 'checkBox',
   'keypress', 'submitForm', 'formFill', 'hover', 'scroll', 'drag', 'focusElement', 'blurElement',
   'navigate', 'goBack', 'goForward', 'reloadTabBrowser', 'clickAndWaitNavigation',
 ]);
@@ -2660,6 +2660,7 @@ async function dispatchCommand(command) {
     case 'getReadability':
     case 'getMarkdown':
     case 'selectOption':
+    case 'selectText':
     case 'checkBox':
     case 'focusElement':
     case 'blurElement':

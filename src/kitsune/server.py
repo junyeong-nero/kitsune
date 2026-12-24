@@ -1877,7 +1877,7 @@ async def browser_run_python(
     result = tab.screenshot(preview=True). tab is the current, else the viewed tab (None if several windows).
     browser.tabs() -> list[dict] (id, url, title, owned); browser.tab(t["id"]) -> Tab;
     browser.new_tab(url) -> Tab; tab never changes, so later scripts use browser.tab(tab_id).
-    Targets: refs (e12) or selectors (CSS, text=, role=).
+    Targets: refs (e12), CSS, text=, role=.
     Reads: tab.snapshot(target=None, max_depth=None, text=False) -> str; text() -> str;
     forms() -> list[dict]; info() -> dict; find(query: a description) -> list[dict];
     query(selector: CSS, fields=None, limit=None: 50) -> list[dict].
@@ -1885,12 +1885,12 @@ async def browser_run_python(
     click(target); double_click; hover; drag(source, destination); fill(target, value) replaces;
     type(target, text) appends; check(target, True); select_option(target, value, by_text=False);
     press(key, target=None: the focused element); navigate(url). No snapshot: fill_form({target: value});
-    scroll('down', 500, target=None); back(); close(); handle_dialogs(accept=True) before a confirm
-    to accept (else dismissed).
+    select_text(target); scroll('down', 500, target=None); back(); close();
+    handle_dialogs(accept=True) before a confirm to accept (else dismissed).
     wait_for(text= | text_gone= | target= | url=, timeout=10000) -> dict; raises TimedOut.
     Example: tab.fill('e12', 'Ada'); r = tab.click('e15'); result = r['snapshot'].
     A script that prints nothing and sets no result returns its last action's snapshot.
-    help(tab.query) prints its details. Max 100 calls. A failed read or wait raises
+    See help(tab.query). Max 100 calls. A failed read or wait raises
     KitsuneError (catchable); other failures stop the script: follow the hint, do not replay.
     """
     from .script_runner import run_python

@@ -760,7 +760,7 @@
   // can then mean the page has not painted yet (#328). Visible tabs add nothing.
   const VISIBILITY_ACTIONS = new Set(['getSnapshot', 'click', 'doubleClick', 'type', 'fill',
     'setEditableContent', 'selectOption', 'checkBox', 'keypress', 'submitForm', 'formFill', 'hover',
-    'scroll', 'drag', 'focusElement', 'blurElement']);
+    'scroll', 'drag', 'selectText', 'focusElement', 'blurElement']);
 
   function withVisibility(action, result) {
     if (!VISIBILITY_ACTIONS.has(action) || !tabHidden() || !result || typeof result !== 'object' ||
@@ -859,6 +859,7 @@
       'getMarkdown':           () => getMarkdown(msg.selector, msg.lines === true),
       'selectOption':          () => selectOption(msg.selector, msg.value, msg.byText, msg.first, msg.values),
       'checkBox':              () => checkBox(msg.selector, msg.checked, msg.first),
+      'selectText':            () => selectText(msg.selector, msg.first),
       'focusElement':          () => focusEl(msg.selector, msg.first),
       'blurElement':           () => blurEl(msg.selector, msg.first),
       'keypress':              () => pressKey(msg.selector, msg.key, msg.modifiers, msg.text, msg.first, msg.repeat),
@@ -6397,6 +6398,39 @@
   function agentInput(ms) {
     agentTrustedKeysUntil = Date.now() + Math.min(Math.max(Number(ms) || 0, 0), 60000);
     return { ok: true };
+  }
+
+  // Synthetic drags do not perform Firefox's default text selection (#822). Check the
+  // entire range before replacing the document selection; never return the selected text.
+  function selectText(selector, first) {
+    const el = resolveTarget(selector, null, { first, pointer: true });
+    if (!el) return notFound();
+    const doc = docOf(el);
+    const refused = { error: 'Expected a small, selectable block of ordinary rendered text',
+      code: 'unsupported_target', retryable: false,
+      hint: 'Use a visible, non-editable paragraph or span without hidden or sensitive content.' };
+    if (el === doc.body || el === doc.documentElement || hiddenByAttribute(el)) return refused;
+    const walker = doc.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let nodes = 0, length = 0;
+    for (let node = el; node; node = walker.nextNode()) {
+      if (++nodes > 256) return refused;
+      if (node.nodeType === 3) {
+        length += node.length;
+        if (length > 10000) return refused;
+      } else if (TEXTLESS_TAGS.has(node.tagName) || node.matches('input,textarea,select,iframe,slot,[aria-hidden=true]') ||
+                 node.shadowRoot || isEditableRegion(node) || holdsSensitiveText(node) || !isRendered(node) ||
+                 styleOf(node).userSelect === 'none') return refused;
+    }
+    const selection = doc.getSelection();
+    if (!selection || !length || !el.textContent.trim()) return refused;
+    selection.selectAllChildren(el);
+    const range = selection.rangeCount === 1 && selection.getRangeAt(0);
+    if (!range || range.startContainer !== el || range.startOffset !== 0 || range.endContainer !== el ||
+        range.endOffset !== el.childNodes.length || !selection.toString().trim()) {
+      return actionError('The requested text selection was not established', 'outcome_not_observed',
+        'Check the page selection before continuing.');
+    }
+    return { ok: true, selected: true };
   }
 
   function focusEl(selector, first) {

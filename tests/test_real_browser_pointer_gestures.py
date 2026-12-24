@@ -79,7 +79,13 @@ BOARD = """<!doctype html><title>Board</title>
   window.probe = () => {{ try {{ board.setPointerCapture(7); return 'captured'; }} catch (e) {{ return e.name; }} }};
 </script>"""
 
-PAGES = {"/long-press": LONG_PRESS, "/hover-intent": HOVER_INTENT, "/board": BOARD.format(nonce=""),
+TEXT_SELECTION = '''<!doctype html><p>Before</p><p id="target">Two <b>bold</b> words.</p><p>After</p>
+<div id="hidden">Public<span hidden>secret</span></div>
+<div id="locked" style="user-select:none">Not selectable</div>
+<div id="editor" contenteditable>Draft</div><textarea>Field</textarea>
+<div id="long"></div><script>document.getElementById('long').textContent='x'.repeat(10001)</script>'''
+
+PAGES = {"/selection": TEXT_SELECTION, "/long-press": LONG_PRESS, "/hover-intent": HOVER_INTENT, "/board": BOARD.format(nonce=""),
          "/board-csp": BOARD.format(nonce="board")}
 
 
@@ -113,6 +119,22 @@ class RealBrowserPointerGestureTests(harness.RealBrowserTestCase):
     def report(self, tab):
         """The board page's own record, read in the page's world."""
         return json.loads(self.js(tab, "window.wrappedJSObject.report()"))
+
+    def test_select_text_changes_only_the_requested_range(self):
+        tab = self.open_tab(self.site.origin + '/selection')
+
+        def select(selector):
+            return self.call('/api/select-text', {'tabId': tab, 'selector': selector})
+
+        result = self.assert_ok(select('#target'))
+        self.assertTrue(result['selected'])
+        self.assertNotIn('Two', json.dumps(result))
+        self.assertEqual(self.js(tab, 'getSelection().toString()'), 'Two bold words.')
+        self.assert_error(select('p'), 'ambiguous_target', False)
+        for selector in ('#hidden', '#locked', '#editor', 'textarea', '#long', 'body'):
+            with self.subTest(selector=selector):
+                self.assert_error(select(selector), 'unsupported_target', False)
+                self.assertEqual(self.js(tab, 'getSelection().toString()'), 'Two bold words.')
 
     def test_a_held_click_satisfies_a_long_press(self):
         tab = self.open_tab(self.site.origin + "/long-press")
