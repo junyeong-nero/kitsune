@@ -1251,6 +1251,8 @@ class Tab:
         """Drag source onto destination with HTML5 drag events, else pointer events (via says which).
 
         To select an ordinary paragraph's text, use tab.select_text(target) rather than a drag.
+        Synthetic drags cannot operate a native textarea resize grip. When starting near one,
+        check the returned resize (before, after, changed) rather than treating ok as a size change.
         On one canvas or SVG: tab.drag('#board', '#board', from_offset=(100, 100), to_offset=(300, 300)).
         Offsets are (dx, dy) in CSS pixels from each element's top-left corner, not viewport
         coordinates or SVG units. Omit either to use that element's center. With offsets the result's

@@ -85,7 +85,14 @@ TEXT_SELECTION = '''<!doctype html><p>Before</p><p id="target">Two <b>bold</b> w
 <div id="editor" contenteditable>Draft</div><textarea>Field</textarea>
 <div id="long"></div><script>document.getElementById('long').textContent='x'.repeat(10001)</script>'''
 
-PAGES = {"/selection": TEXT_SELECTION, "/long-press": LONG_PRESS, "/hover-intent": HOVER_INTENT, "/board": BOARD.format(nonce=""),
+TEXTAREA = '''<!doctype html><style>
+textarea {display:block; width:100px; height:60px; box-sizing:border-box; resize:both}
+</style><textarea id="native"></textarea><textarea id="custom"></textarea>
+<textarea id="disabled" style="resize:none"></textarea><textarea id="rtl" dir="rtl"></textarea>
+<script>document.querySelector('#custom').addEventListener('pointerup', e => e.target.style.width='70px')</script>'''
+
+PAGES = {"/textarea": TEXTAREA, "/selection": TEXT_SELECTION, "/long-press": LONG_PRESS,
+         "/hover-intent": HOVER_INTENT, "/board": BOARD.format(nonce=""),
          "/board-csp": BOARD.format(nonce="board")}
 
 
@@ -135,6 +142,27 @@ class RealBrowserPointerGestureTests(harness.RealBrowserTestCase):
             with self.subTest(selector=selector):
                 self.assert_error(select(selector), 'unsupported_target', False)
                 self.assertEqual(self.js(tab, 'getSelection().toString()'), 'Two bold words.')
+
+    def test_resize_grip_distinguishes_dispatch_from_observed_bounds(self):
+        tab = self.open_tab(self.site.origin + '/textarea')
+
+        def drag(selector, x=96):
+            return self.assert_ok(self.call('/api/drag', {
+                'tabId': tab, 'from': selector, 'to': selector,
+                'fromOffset': {'x': x, 'y': 56}, 'toOffset': {'x': 65, 'y': 56}}))
+
+        native = drag('#native')
+        size = {'width': 100, 'height': 60}
+        self.assertEqual(native['resize'], {'before': size, 'after': size, 'changed': False})
+        self.assertIn('native resize grip', native['hint'])
+        self.assertIsNone(self.js(tab, "document.querySelector('#native').getAttribute('style')"))
+        self.assertNotIn('resize', drag('#native', 50))
+        self.assertNotIn('resize', drag('#disabled'))
+        self.assertNotIn('resize', drag('#rtl'))
+        self.assertFalse(drag('#rtl', 4)['resize']['changed'])
+        custom = drag('#custom')
+        self.assertEqual(custom['resize'], {'before': size, 'after': {'width': 70, 'height': 60}, 'changed': True})
+        self.assertNotIn('hint', custom)
 
     def test_a_held_click_satisfies_a_long_press(self):
         tab = self.open_tab(self.site.origin + "/long-press")

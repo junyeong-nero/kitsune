@@ -4395,6 +4395,12 @@ and drags from center to center; the bridge reports that as `extension_version_m
 An offset that is not two finite numbers returns `invalid_argument` and dispatches nothing. A target that is not a string, such as
 `{"x": 400, "y": 150}`, returns `invalid_argument` too (#722).
 
+**Textarea resize grips (#823).** `ok` means the drag was dispatched, not that Firefox performed a native
+resize. When `fromOffset` starts near a resizable textarea's lower end corner (left for RTL), the response
+includes `resize: {before: {width, height}, after: {width, height}, changed}` in CSS pixels if the source
+is still connected. Unchanged bounds at release include a `hint`. Check again for delayed page handlers.
+The gesture still reaches page listeners. Kitsune does not set inline styles or switch to desktop input.
+
 **Pointer capture (#721).** A page's `pointerdown` handler often calls
 `setPointerCapture(event.pointerId)`, and Firefox threw `NotFoundError` ("Invalid pointer
 id") for the synthetic pointer, which it does not track, so the handler stopped. During a

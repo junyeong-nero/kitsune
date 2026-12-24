@@ -1002,6 +1002,10 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
              {**page, "submitted": "button", "navigated": {"url": "https://shop.example/cart", "title": "Cart"}},
              {"snapshot": page["snapshot"], "navigated": {"url": "https://shop.example/cart", "title": "Cart"}}),
             ("tab.navigate('https://shop.example/cart')", "/api/navigate", page, {"snapshot": page["snapshot"]}),
+            ("tab.drag('textarea', 'textarea', from_offset=(96, 56), to_offset=(65, 56))", "/api/drag",
+             {**DELTA, "resize": {"changed": False}, "hint": "Unchanged at release."},
+             {"snapshot": DELTA["snapshot"], "snapshot_delta": True,
+              "resize": {"changed": False}, "hint": "Unchanged at release."}),
             # #774: a double-click and a drag settle and return a delta like a click.
             ("tab.double_click('e6')", "/api/double-click", DELTA,
              {"snapshot": DELTA["snapshot"], "snapshot_delta": True}),

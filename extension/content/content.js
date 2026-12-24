@@ -7201,6 +7201,19 @@
     return offset ? [r.x + offset.x, r.y + offset.y] : [r.x + r.width / 2, r.y + r.height / 2];
   }
 
+  // An explicit press near the resize grip is only a hint of intent. Still dispatch the
+  // full gesture: the page may implement its own handle. Never set the element's style.
+  function textareaGrip(el, offset) {
+    if (el.tagName !== 'TEXTAREA' || !offset) return null;
+    const style = styleOf(el);
+    if (!style.resize || style.resize === 'none') return null;
+    const { width, height } = el.getBoundingClientRect();
+    const dx = style.direction === 'rtl' ? offset.x : width - offset.x;
+    const dy = height - offset.y;
+    return dx >= 0 && dx <= Math.min(12, width / 2) && dy >= 0 && dy <= Math.min(12, height / 2)
+      ? { width, height } : null;
+  }
+
   // fromOffset and toOffset make it a drag between two points, also on one element such as a canvas.
   async function dragElement(fromSel, toSel, first, fromOffset, toOffset) {
     for (const [name, offset] of [['fromOffset', fromOffset], ['toOffset', toOffset]]) {
@@ -7221,6 +7234,19 @@
     // the bridge the offsets were read: an extension older than them drags center to center.
     const points = fromOffset || toOffset
       ? { points: [[fx, fy], [tx, ty]].map(point => point.map(Math.round)) } : {};
+    const before = textareaGrip(from, fromOffset);
+    const finish = via => {
+      const result = { ok: true, from: fromSel, to: toSel, via, ...points };
+      if (before && from.isConnected) {
+        const { width, height } = from.getBoundingClientRect();
+        const changed = width !== before.width || height !== before.height;
+        result.resize = { before, after: { width, height }, changed };
+        if (!changed) result.hint = 'Drag dispatched, but the textarea size was unchanged at release. ' +
+          'Synthetic drags do not operate the native resize grip. Check bounds before continuing; ' +
+          'for a native resize, ask the user to drag the grip.';
+      }
+      return result;
+    };
     const dt = new DataTransfer();
     const dispatch = (target, type, x, y, related) => {
       const ev = new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, dataTransfer: dt, relatedTarget: related || null });
@@ -7246,7 +7272,7 @@
     if (draggable && started && accepted) {
       press(to, 'pointerup', tx, ty);
       press(to, 'mouseup', tx, ty);
-      return { ok: true, from: fromSel, to: toSel, via: 'html5', ...points };
+      return finish('html5');
     }
     // Pointer events stay on the source, or go to the element a pointerdown handler captured the
     // pointer to (dispatchPointerOrMouse); they bubble to document listeners. The compat mouseup
@@ -7260,7 +7286,7 @@
     await nextTask();
     press(from, 'pointerup', tx, ty);
     press(to, 'mouseup', tx, ty);
-    return { ok: true, from: fromSel, to: toSel, via: 'pointer', ...points };
+    return finish('pointer');
   }
 
   // ── waitForUrl / waitForTitle ──

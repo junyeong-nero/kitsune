@@ -226,7 +226,10 @@ def _last_action_snapshot(last):
     if route != "/api/navigate" and reply.get("snapshot_delta") is not True and (
             "navigated" not in reply or reply.get("navigation_pending")):
         return None
-    return {"last_action": route, **{field: reply[field] for field in _SNAPSHOT_FIELDS if field in reply}}
+    fields = _SNAPSHOT_FIELDS
+    if route == "/api/drag" and "resize" in reply:
+        fields += ("resize", "hint")  # A tree delta alone cannot confirm textarea dimensions.
+    return {"last_action": route, **{field: reply[field] for field in fields if field in reply}}
 
 
 class _Output:
