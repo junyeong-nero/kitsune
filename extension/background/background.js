@@ -4062,7 +4062,7 @@ function leadingShortRef(value) {
 }
 const REF_RESULT_ACTIONS = new Set([
   'getSnapshot', 'getAccessibilityTree', 'getFormFields', 'find', 'waitForElement',
-  'waitForText', 'getIframes', 'submitForm', 'openedPopup', 'sameElement',
+  'waitForText', 'getIframes', 'submitForm', 'openedPopup', 'sameElement', 'drag',
 ]);
 let nextShortRef = null;
 let shortRefEnd = 0n;

@@ -4398,8 +4398,11 @@ An offset that is not two finite numbers returns `invalid_argument` and dispatch
 **Textarea resize grips (#823).** `ok` means the drag was dispatched, not that Firefox performed a native
 resize. When `fromOffset` starts near a resizable textarea's lower end corner (left for RTL), the response
 includes `resize: {before: {width, height}, after: {width, height}, changed}` in CSS pixels if the source
-is still connected. Unchanged bounds at release include a `hint`. Check again for delayed page handlers.
-The gesture still reaches page listeners. Kitsune does not set inline styles or switch to desktop input.
+is still connected. If an unchanged textarea has a separate sibling with a resize cursor at the press point,
+`resize.handle` gives its `ref` and the same gesture's `from_offset` and `to_offset` relative to that handle.
+Use both offsets with the handle as source and destination after checking bounds. For an unchanged native
+handle, `hint` explains the limitation. Check again for delayed page handlers. The gesture still reaches the
+requested element; Kitsune does not silently retarget, set inline styles or switch to desktop input.
 
 **Pointer capture (#721).** A page's `pointerdown` handler often calls
 `setPointerCapture(event.pointerId)`, and Firefox threw `NotFoundError` ("Invalid pointer

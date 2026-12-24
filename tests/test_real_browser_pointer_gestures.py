@@ -89,7 +89,17 @@ TEXTAREA = '''<!doctype html><style>
 textarea {display:block; width:100px; height:60px; box-sizing:border-box; resize:both}
 </style><textarea id="native"></textarea><textarea id="custom"></textarea>
 <textarea id="disabled" style="resize:none"></textarea><textarea id="rtl" dir="rtl"></textarea>
-<script>document.querySelector('#custom').addEventListener('pointerup', e => e.target.style.width='70px')</script>'''
+<div style="position:relative;width:100px"><textarea style="resize:none" id="field"></textarea>
+<div id="grip" style="position:absolute;right:0;bottom:0;width:12px;height:12px;cursor:se-resize"></div></div>
+<script>
+document.querySelector('#custom').addEventListener('pointerup', e => e.target.style.width='70px');
+document.querySelector('#grip').addEventListener('pointerdown', start => {
+  const field = document.querySelector('#field');
+  start.target.addEventListener('pointerup', end => {
+    field.style.width = (field.offsetWidth + end.clientX - start.clientX) + 'px';
+  }, {once:true});
+});
+</script>'''
 
 PAGES = {"/textarea": TEXTAREA, "/selection": TEXT_SELECTION, "/long-press": LONG_PRESS,
          "/hover-intent": HOVER_INTENT, "/board": BOARD.format(nonce=""),
@@ -163,6 +173,23 @@ class RealBrowserPointerGestureTests(harness.RealBrowserTestCase):
         custom = drag('#custom')
         self.assertEqual(custom['resize'], {'before': size, 'after': {'width': 70, 'height': 60}, 'changed': True})
         self.assertNotIn('hint', custom)
+
+    def test_separate_resize_handle_is_offered_not_silently_dragged(self):
+        tab = self.open_tab(self.site.origin + '/textarea')
+        result = self.assert_ok(self.call('/api/drag', {
+            'tabId': tab, 'from': '#field', 'to': '#field',
+            'fromOffset': {'x': 96, 'y': 56}, 'toOffset': {'x': 65, 'y': 56}}))
+        width = "document.querySelector('#field').offsetWidth"
+        self.assertEqual(self.js(tab, width), 100)
+        self.assertFalse(result['resize']['changed'])
+        handle = result['resize']['handle']
+        self.assertRegex(handle['ref'], r'^e\d+$')
+        self.assertEqual(handle['from_offset'], [8, 8])
+        self.assertEqual(handle['to_offset'], [-23, 8])
+        self.assert_ok(self.call('/api/drag', {
+            'tabId': tab, 'from': handle['ref'], 'to': handle['ref'],
+            'fromOffset': dict(zip('xy', handle['from_offset'])), 'toOffset': dict(zip('xy', handle['to_offset']))}))
+        self.assertEqual(self.js(tab, width), 69)
 
     def test_a_held_click_satisfies_a_long_press(self):
         tab = self.open_tab(self.site.origin + "/long-press")

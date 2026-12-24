@@ -7203,15 +7203,20 @@
 
   // An explicit press near the resize grip is only a hint of intent. Still dispatch the
   // full gesture: the page may implement its own handle. Never set the element's style.
-  function textareaGrip(el, offset) {
+  function textareaGrip(el, offset, x, y) {
     if (el.tagName !== 'TEXTAREA' || !offset) return null;
     const style = styleOf(el);
-    if (!style.resize || style.resize === 'none') return null;
     const { width, height } = el.getBoundingClientRect();
     const dx = style.direction === 'rtl' ? offset.x : width - offset.x;
     const dy = height - offset.y;
-    return dx >= 0 && dx <= Math.min(12, width / 2) && dy >= 0 && dy <= Math.min(12, height / 2)
-      ? { width, height } : null;
+    if (dx < 0 || dx > Math.min(12, width / 2) || dy < 0 || dy > Math.min(12, height / 2)) return null;
+    // Widgets can disable native resizing and place a separate handle above the textarea.
+    // Only suggest the hit-tested sibling. Never redirect the caller's gesture to another node.
+    const hit = deepElementFromPoint(x, y, docOf(el));
+    const handle = hit && hit !== el && hit.parentElement === el.parentElement &&
+      styleOf(hit).cursor.endsWith('-resize') ? hit : null;
+    if (!handle && (hit !== el || !style.resize || style.resize === 'none')) return null;
+    return { before: { width, height }, handle };
   }
 
   // fromOffset and toOffset make it a drag between two points, also on one element such as a canvas.
@@ -7234,16 +7239,25 @@
     // the bridge the offsets were read: an extension older than them drags center to center.
     const points = fromOffset || toOffset
       ? { points: [[fx, fy], [tx, ty]].map(point => point.map(Math.round)) } : {};
-    const before = textareaGrip(from, fromOffset);
+    const grip = textareaGrip(from, fromOffset, fx, fy);
     const finish = via => {
       const result = { ok: true, from: fromSel, to: toSel, via, ...points };
-      if (before && from.isConnected) {
+      if (grip && from.isConnected) {
+        const { before, handle } = grip;
         const { width, height } = from.getBoundingClientRect();
         const changed = width !== before.width || height !== before.height;
         result.resize = { before, after: { width, height }, changed };
-        if (!changed) result.hint = 'Drag dispatched, but the textarea size was unchanged at release. ' +
-          'Synthetic drags do not operate the native resize grip. Check bounds before continuing; ' +
-          'for a native resize, ask the user to drag the grip.';
+        if (!changed && handle && handle.isConnected && deepElementFromPoint(fx, fy, docOf(from)) === handle) {
+          const rect = handle.getBoundingClientRect();
+          result.resize.handle = { ref: issueRef(handle),
+            from_offset: [fx - rect.x, fy - rect.y], to_offset: [tx - rect.x, ty - rect.y] };
+          result.hint = 'Textarea unchanged. A separate resize handle covers the press point. ' +
+            'Check bounds, then drag resize.handle.ref onto itself using the handle offsets, not the textarea.';
+        } else if (!changed && !handle) {
+          result.hint = 'Drag dispatched, but the textarea size was unchanged at release. ' +
+            'Synthetic drags do not operate the native resize grip. Check bounds before continuing; ' +
+            'for a native resize, ask the user to drag the grip.';
+        }
       }
       return result;
     };
