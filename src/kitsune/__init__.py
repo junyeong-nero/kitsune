@@ -1,4 +1,4 @@
-__version__ = "0.9.3"
+__version__ = "0.9.4"
 
 from .browser import Bookmarks, Browser, Cookies, History, Tab, connect
 from .errors import ConfirmationRequired, ConnectionFailed, KitsuneError, TimedOut
