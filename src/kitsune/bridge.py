@@ -2249,7 +2249,7 @@ WRITE_ACTIONS = {
     "click", "type", "setEditableContent", "scroll", "hover", "fill",
     "navigate", "newTab", "closeTab", "switchTab", "executeJS", "trustedClick", "trustedType", "trustedPressKey",
     "trustedDrag",
-    "selectOption", "checkBox", "keypress", "doubleClick", "submitForm",
+    "selectOption", "selectText", "checkBox", "keypress", "doubleClick", "submitForm",
     "formFill", "fillCredentials", "drag", "cookies", "clipboard", "downloads",
     "clearBrowsingData", "intercept", "clickAndWaitNavigation",
     "pinTab", "muteTab", "duplicateTab", "reloadTabBrowser", "goBack", "goForward",
@@ -3138,7 +3138,7 @@ _ASK_CLICK_ACTIONS = {"click", "doubleClick", "trustedClick", "clickAndWaitNavig
 _EQUIVALENT_MATCH_CLICKS = {"click", "clickAndWaitNavigation"}
 # Page actions held on payment-like pages; they target one tab, which the token is bound to.
 _ASK_PAGE_ACTIONS = _ASK_CLICK_ACTIONS | {
-    "keypress", "type", "setEditableContent", "fill", "formFill", "selectOption", "checkBox",
+    "keypress", "type", "setEditableContent", "fill", "formFill", "selectOption", "selectText", "checkBox",
     "drag", "submitForm", "uploadFile", "handleDialog", "storageOp", "executeJS", "waitForResult",
     "trustedType", "trustedPressKey", "trustedDrag",
 }
@@ -4360,7 +4360,7 @@ _OUTCOME_CONDITIONS = ("url", "url_changed", "new_tab", "selector", "text", "tex
 _OUTCOME_TRANSIENT_CODES = {"navigating", "content_unavailable"}
 # Page actions on one existing tab; the outcome is observed in that tab.
 _OUTCOME_ACTIONS = {
-    "click", "doubleClick", "type", "fill", "setEditableContent", "selectOption", "checkBox",
+    "click", "doubleClick", "type", "fill", "setEditableContent", "selectOption", "selectText", "checkBox",
     "keypress", "submitForm", "formFill", "hover", "scroll", "drag", "focusElement", "blurElement",
     "navigate", "goBack", "goForward", "reloadTabBrowser", "clickAndWaitNavigation",
 }
@@ -4946,7 +4946,7 @@ CONTAINER_ACTIONS = frozenset({
     "getMarkdown", "getMeta", "getPageInfo", "getPageText", "getPageTextFromTab", "getReadability", "getSnapshot",
     "getStructuredData", "getTabs", "getWindows", "getZoom", "goBack", "goForward", "highlight", "hover", "if",
     "intercept", "keypress", "media", "moveTab", "muteTab", "navigate", "newTab", "parallel", "pinTab", "query",
-    "reloadExtension", "reloadTabBrowser", "resizeWindow", "retry", "screenshot", "scroll", "selectOption",
+    "reloadExtension", "reloadTabBrowser", "resizeWindow", "retry", "screenshot", "scroll", "selectOption", "selectText",
     "sequence", "setEditableContent", "setZoom", "sleep", "storageOp", "submitForm", "switchTab", "syncBarrier",
     "trustedClick", "try", "type", "waitForElement", "waitForNetworkIdle", "waitForResult", "waitForTitle",
     "waitForUrl", "wakeTab", "watchConsole", "while",
@@ -4965,7 +4965,7 @@ BATCH_ACTION_MAP = {
         'fullPageScreenshot', 'cookies', 'clipboard', 'downloads', 'clearBrowsingData', 'intercept',
         'clickAndWaitNavigation', 'query', 'getHTML', 'getLinks', 'getImages', 'getMeta',
         'getStructuredData', 'getBounds', 'getComputedStyle', 'getReadability', 'getMarkdown',
-        'selectOption', 'checkBox', 'focusElement', 'blurElement', 'keypress', 'doubleClick',
+        'selectOption', 'selectText', 'checkBox', 'focusElement', 'blurElement', 'keypress', 'doubleClick',
         'submitForm', 'formFill', 'media', 'drag', 'waitForUrl', 'waitForTitle', 'waitForNetworkIdle',
         'captureNetwork', 'watchConsole', 'consoleLogs', 'storageOp', 'getIframes', 'explainSelector',
         'fullPageMetrics',
@@ -6178,6 +6178,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             "/api/readability": lambda: self._forward("getReadability"),
             "/api/markdown": lambda: self._forward("getMarkdown"),
             "/api/select-option": lambda: self._forward("selectOption"),
+            "/api/select-text": lambda: self._forward("selectText"),
             "/api/check": lambda: self._forward("checkBox"),
             "/api/focus": lambda: self._forward("focusElement"),
             "/api/blur": lambda: self._forward("blurElement"),

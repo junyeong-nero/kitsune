@@ -434,6 +434,7 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 | `scroll(direction="down", amount=500, target=None)` | Scroll page or element |
 | `submit_form(target=None)` | Submit a form |
 | `handle_dialogs(accept=True, prompt_text=None)` | Set policy for upcoming alert/confirm/prompt dialogs |
+| `select_text(target)` | Select the text inside one small rendered element, e.g. `tab.select_text('article p:nth-of-type(2)')`. Unlike `highlight`, this sets the page selection. No clipboard access, text or snapshot in the reply. [Limits](api-reference.md#post-apiselect-text) |
 | `focus(target)`, `blur(target=None)` | Move or clear focus |
 | `drag(source, destination, from_offset=None, to_offset=None)` | HTML5 drag (or pointer events); `(dx, dy)` offsets support canvas drags ([details](api-reference.md#post-apidrag)) |
 | `insert(target, text, html=False, clear=False)` | Insert text/HTML at an editor caret |
@@ -518,6 +519,21 @@ the bridge runs with `KITSUNE_POST_ACTION_SNAPSHOT=0`, which also turns the sett
   has to finish, a debounce with no visible state, a site's rate limit), `time.sleep` is the tool.
   Keep it short and say why in a comment. A sleep after every action spends the script's deadline
   on waiting the actions have already done.
+
+- **Timing actions from start to start.** A click waits for the UI before returning. If two actions should
+  start a given interval apart, keep them in one script and subtract that wait. For example:
+
+  ```python
+  interval_s = 3.0
+  due = time.monotonic() + interval_s
+  tab.click('#start')
+  time.sleep(max(0, due - time.monotonic()))
+  tab.click('#stop')
+  ```
+
+  This is best effort, not a guarantee of page event timing. If the first call takes longer than the
+  interval, the second runs without another delay. If a late action would be unsafe, stop instead.
+  For a pause measured **after completion** use the full delay, not this pattern.
 
 ## Waiting
 

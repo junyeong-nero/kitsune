@@ -191,7 +191,7 @@ intended behavior change: these actions used to act on the first match silently.
 `click` and `hover` take some equivalent matches as one target, as described below.
 
 - Write actions: `click`, `doubleClick`, `hover`, `drag` (both ends), `type`, `fill`,
-  `setEditableContent`, `checkBox`, `selectOption`, `submitForm`, `keypress`,
+  `setEditableContent`, `checkBox`, `selectOption`, `selectText`, `submitForm`, `keypress`,
   `focusElement`, `blurElement` and `scroll` with a selector, the `uploadFile` target,
   and each `formFill` key (a per-key error). Labels and placeholders count every
   matching field, including duplicates in the same tree and across shadow roots.
@@ -4284,6 +4284,15 @@ lists the options (#574), so the caller need not read them from the page:
                                      { "value": "price_low", "text": "Price: low to high" }] } }
 ```
 
+### POST /api/select-text
+
+`{"tabId": 12, "selector": "article p:nth-of-type(2)"}` replaces the document selection with the
+contents of one rendered element. Use this for ordinary page text, not a visual outline, editor or form
+field. Accepts a ref or strict selector. Targets are limited to 256 element/text nodes and 10,000 UTF-16
+units. Hidden, masked and non-selectable text is refused. Returns `selected: true` after checking the
+range, not the selected string or a snapshot. No clipboard or OS input is used. The `selectText` action
+uses the same write protections and per-tool approval as `browser_drag`.
+
 ### POST /api/check
 `{ "selector": "#agree", "checked": true }`
 
@@ -4385,6 +4394,15 @@ and drags from center to center; the bridge reports that as `extension_version_m
 (`state.reason: "drag_offsets_unsupported"`, `retryable: false`: the drag already happened).
 An offset that is not two finite numbers returns `invalid_argument` and dispatches nothing. A target that is not a string, such as
 `{"x": 400, "y": 150}`, returns `invalid_argument` too (#722).
+
+**Textarea resize grips (#823).** `ok` means the drag was dispatched, not that Firefox performed a native
+resize. When `fromOffset` starts near a resizable textarea's lower end corner (left for RTL), the response
+includes `resize: {before: {width, height}, after: {width, height}, changed}` in CSS pixels if the source
+is still connected. If an unchanged textarea has a separate sibling with a resize cursor at the press point,
+`resize.handle` gives its `ref` and the same gesture's `from_offset` and `to_offset` relative to that handle.
+Use both offsets with the handle as source and destination after checking bounds. For an unchanged native
+handle, `hint` explains the limitation. Check again for delayed page handlers. The gesture still reaches the
+requested element; Kitsune does not silently retarget, set inline styles or switch to desktop input.
 
 **Pointer capture (#721).** A page's `pointerdown` handler often calls
 `setPointerCapture(event.pointerId)`, and Firefox threw `NotFoundError` ("Invalid pointer

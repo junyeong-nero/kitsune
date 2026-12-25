@@ -8,11 +8,11 @@
     "onDemand": true
   },
   "browser_run_python": {
-    "description": 1798,
-    "firstParagraph": 1798,
+    "description": 1790,
+    "firstParagraph": 1790,
     "inputSchema": 359,
-    "total": 2341,
-    "firstParagraphTotal": 2341
+    "total": 2333,
+    "firstParagraphTotal": 2333
   },
   "browser_tabs": {
     "description": 29,

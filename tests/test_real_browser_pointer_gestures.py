@@ -79,7 +79,30 @@ BOARD = """<!doctype html><title>Board</title>
   window.probe = () => {{ try {{ board.setPointerCapture(7); return 'captured'; }} catch (e) {{ return e.name; }} }};
 </script>"""
 
-PAGES = {"/long-press": LONG_PRESS, "/hover-intent": HOVER_INTENT, "/board": BOARD.format(nonce=""),
+TEXT_SELECTION = '''<!doctype html><p>Before</p><p id="target">Two <b>bold</b> words.</p><p>After</p>
+<div id="hidden">Public<span hidden>secret</span></div>
+<div id="locked" style="user-select:none">Not selectable</div>
+<div id="editor" contenteditable>Draft</div><textarea>Field</textarea>
+<div id="long"></div><script>document.getElementById('long').textContent='x'.repeat(10001)</script>'''
+
+TEXTAREA = '''<!doctype html><style>
+textarea {display:block; width:100px; height:60px; box-sizing:border-box; resize:both}
+</style><textarea id="native"></textarea><textarea id="custom"></textarea>
+<textarea id="disabled" style="resize:none"></textarea><textarea id="rtl" dir="rtl"></textarea>
+<div style="position:relative;width:100px"><textarea style="resize:none" id="field"></textarea>
+<div id="grip" style="position:absolute;right:0;bottom:0;width:12px;height:12px;cursor:se-resize"></div></div>
+<script>
+document.querySelector('#custom').addEventListener('pointerup', e => e.target.style.width='70px');
+document.querySelector('#grip').addEventListener('pointerdown', start => {
+  const field = document.querySelector('#field');
+  start.target.addEventListener('pointerup', end => {
+    field.style.width = (field.offsetWidth + end.clientX - start.clientX) + 'px';
+  }, {once:true});
+});
+</script>'''
+
+PAGES = {"/textarea": TEXTAREA, "/selection": TEXT_SELECTION, "/long-press": LONG_PRESS,
+         "/hover-intent": HOVER_INTENT, "/board": BOARD.format(nonce=""),
          "/board-csp": BOARD.format(nonce="board")}
 
 
@@ -113,6 +136,60 @@ class RealBrowserPointerGestureTests(harness.RealBrowserTestCase):
     def report(self, tab):
         """The board page's own record, read in the page's world."""
         return json.loads(self.js(tab, "window.wrappedJSObject.report()"))
+
+    def test_select_text_changes_only_the_requested_range(self):
+        tab = self.open_tab(self.site.origin + '/selection')
+
+        def select(selector):
+            return self.call('/api/select-text', {'tabId': tab, 'selector': selector})
+
+        result = self.assert_ok(select('#target'))
+        self.assertTrue(result['selected'])
+        self.assertNotIn('Two', json.dumps(result))
+        self.assertEqual(self.js(tab, 'getSelection().toString()'), 'Two bold words.')
+        self.assert_error(select('p'), 'ambiguous_target', False)
+        for selector in ('#hidden', '#locked', '#editor', 'textarea', '#long', 'body'):
+            with self.subTest(selector=selector):
+                self.assert_error(select(selector), 'unsupported_target', False)
+                self.assertEqual(self.js(tab, 'getSelection().toString()'), 'Two bold words.')
+
+    def test_resize_grip_distinguishes_dispatch_from_observed_bounds(self):
+        tab = self.open_tab(self.site.origin + '/textarea')
+
+        def drag(selector, x=96):
+            return self.assert_ok(self.call('/api/drag', {
+                'tabId': tab, 'from': selector, 'to': selector,
+                'fromOffset': {'x': x, 'y': 56}, 'toOffset': {'x': 65, 'y': 56}}))
+
+        native = drag('#native')
+        size = {'width': 100, 'height': 60}
+        self.assertEqual(native['resize'], {'before': size, 'after': size, 'changed': False})
+        self.assertIn('native resize grip', native['hint'])
+        self.assertIsNone(self.js(tab, "document.querySelector('#native').getAttribute('style')"))
+        self.assertNotIn('resize', drag('#native', 50))
+        self.assertNotIn('resize', drag('#disabled'))
+        self.assertNotIn('resize', drag('#rtl'))
+        self.assertFalse(drag('#rtl', 4)['resize']['changed'])
+        custom = drag('#custom')
+        self.assertEqual(custom['resize'], {'before': size, 'after': {'width': 70, 'height': 60}, 'changed': True})
+        self.assertNotIn('hint', custom)
+
+    def test_separate_resize_handle_is_offered_not_silently_dragged(self):
+        tab = self.open_tab(self.site.origin + '/textarea')
+        result = self.assert_ok(self.call('/api/drag', {
+            'tabId': tab, 'from': '#field', 'to': '#field',
+            'fromOffset': {'x': 96, 'y': 56}, 'toOffset': {'x': 65, 'y': 56}}))
+        width = "document.querySelector('#field').offsetWidth"
+        self.assertEqual(self.js(tab, width), 100)
+        self.assertFalse(result['resize']['changed'])
+        handle = result['resize']['handle']
+        self.assertRegex(handle['ref'], r'^e\d+$')
+        self.assertEqual(handle['from_offset'], [8, 8])
+        self.assertEqual(handle['to_offset'], [-23, 8])
+        self.assert_ok(self.call('/api/drag', {
+            'tabId': tab, 'from': handle['ref'], 'to': handle['ref'],
+            'fromOffset': dict(zip('xy', handle['from_offset'])), 'toOffset': dict(zip('xy', handle['to_offset']))}))
+        self.assertEqual(self.js(tab, width), 69)
 
     def test_a_held_click_satisfies_a_long_press(self):
         tab = self.open_tab(self.site.origin + "/long-press")

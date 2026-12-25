@@ -1107,6 +1107,9 @@ class Tab:
         the result's snapshot: no sleep is needed to read that. A click that loads another page also
         waits for it, up to 10 s, and returns that page's snapshot with navigated. For what comes
         later, wait for it: tab.wait_for(text=..., timeout=10000).
+        For a timed sequence, set due = time.monotonic() + interval_s before the first click,
+        then time.sleep(max(0, due - time.monotonic())) before the next. This is best effort:
+        if the first click took longer than the interval, the next action is already late.
 
         In a browser_run_python script a failed click, like any failed action, stops the script even
         if it catches. Where the target may be missing (a last page's Next link), check it first with
@@ -1230,6 +1233,14 @@ class Tab:
         the policy and recent dialogs."""
         return self._request("/api/handle-dialog", _with_confirm({"accept": accept, "prompt_text": prompt_text}, confirm))
 
+    def select_text(self, target: str, *, first: bool = False, confirm: str | None = None) -> dict:
+        """Select one element's rendered text, e.g. tab.select_text('article p:nth-of-type(2)').
+
+        This changes the page selection, unlike highlight(), without copying or returning its text.
+        Use a small, non-editable text element (at most 10,000 UTF-16 units and 256 nodes).
+        """
+        return self._action("/api/select-text", _action_target(target), first=first, confirm=confirm)
+
     def focus(self, target: str, *, first: bool = False, confirm: str | None = None) -> dict:
         return self._action("/api/focus", _action_target(target), first=first, confirm=confirm)
 
@@ -1242,6 +1253,11 @@ class Tab:
              expect: dict | None = None, first: bool = False, confirm: str | None = None) -> dict:
         """Drag source onto destination with HTML5 drag events, else pointer events (via says which).
 
+        To select an ordinary paragraph's text, use tab.select_text(target) rather than a drag.
+        For a textarea, look for a separate resize handle over its corner. If dragging the field
+        left it unchanged and r['resize'] includes 'handle', use h = r['resize']['handle'];
+        tab.drag(h['ref'], h['ref'], from_offset=h['from_offset'], to_offset=h['to_offset']).
+        Verify with tab.bounds(target). Synthetic drags cannot operate a native resize grip.
         On one canvas or SVG: tab.drag('#board', '#board', from_offset=(100, 100), to_offset=(300, 300)).
         Offsets are (dx, dy) in CSS pixels from each element's top-left corner, not viewport
         coordinates or SVG units. Omit either to use that element's center. With offsets the result's
