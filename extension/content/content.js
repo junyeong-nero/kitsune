@@ -6502,8 +6502,21 @@
   function blurEl(selector, first) {
     const el = selector ? resolveTarget(selector, null, { first }) : activeElement();
     if (!el) return notFound();
-    if (typeof el.blur === 'function') el.blur();
-    return { ok: true };
+    if (typeof el.blur !== 'function') return { ok: true };
+    // A background document can change activeElement without delivering blur (#830).
+    // Observe the page event; never synthesize a second commit or show the user's tab.
+    if (el !== activeElement() || !FILL_TAGS.includes(el.tagName)) {
+      el.blur();
+      return { ok: true };
+    }
+    let observed = false;
+    const note = () => { observed = true; };
+    el.addEventListener('blur', note);
+    try { el.blur(); }
+    finally { el.removeEventListener('blur', note); }
+    return { ok: true, blur_observed: observed, ...(!observed && {
+      hint: 'No blur event was observed on the field. Check the page for a save confirmation before continuing.'
+    }) };
   }
 
   const KEY_ALIASES = { Space: ' ', Spacebar: ' ', Esc: 'Escape', Return: 'Enter',

@@ -503,6 +503,7 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 
 - `fill` replaces the entire value; `type` appends (or inserts at the caret in contenteditable). For caret-sensitive edits in native inputs, use `press` with a character.
 - **CodeMirror 6:** The `.cm-content` editing host may hold only part of the document. `fill` (including `fill(target, "")`), `type` or `insert` with `clear=True`, and synthetic Select All [fail before editing](api-reference.md#post-apifill) with `not_editable` (`state.reason: codemirror_document`). Use a whole-document control the page provides instead of clearing and retyping.
+- For a focused input, textarea or select, `blur()` reports `blur_observed` when it calls the field's blur method. In a background tab, focus can move without a blur event. Neither an observed event nor a changed field value proves the application saved it.
 - A same-page `fill` delta can report `fill_focus: 'detached'` or `'not_focused'`. Re-check the intended control and its value before pressing Enter. `press(target=...)` resolves the target again and can focus its editable field; omitting it uses current focus. `effect` and `prevented` describe input handling, not a durable save. Verify the application's own confirmation or persisted state.
 
 ### Settling: read the result, wait for a condition, sleep last

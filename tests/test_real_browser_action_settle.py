@@ -201,6 +201,9 @@ class RealBrowserActionSettleTests(harness.RealBrowserTestCase):
             with self.subTest(mode=mode, targeted=targeted):
                 url = self.site.origin + '/commit?' + mode
                 tab = self.open_tab(url)
+                if mode == 'blur':
+                    # A native field blur is delivered reliably only in the active document.
+                    self.assert_ok(self.call('/api/switch-tab', {'tabId': tab}))
                 field = {'tabId': tab, 'selector': '#width'}
                 filled = self.assert_ok(self.call('/api/fill', {**field, 'value': '700'}))
                 expected_focus = {'replace': 'detached', 'move': 'not_focused'}.get(mode)
@@ -214,10 +217,23 @@ class RealBrowserActionSettleTests(harness.RealBrowserTestCase):
                     'tabId': tab, 'code': "sessionStorage.getItem('saved') || '100'"})['result']
                 self.assertEqual(saved_before_blur, '100' if mode == 'blur' else saved)
                 if mode == 'blur':
-                    self.assert_ok(self.call('/api/blur', field))
+                    blurred = self.assert_ok(self.call('/api/blur', field))
+                    self.assertTrue(blurred['blur_observed'], blurred)
                 # Load a fresh copy; browser form history restoration must not count as a save.
                 self.assert_ok(self.call('/api/navigate', {'tabId': tab, 'url': url + '&verify'}))
                 self.assertEqual(self.call('/api/query', {**field, 'fields': ['value']})['items'][0]['value'], saved)
+
+    def test_blur_reports_whether_the_field_event_was_observed(self):
+        tab = self.open_tab(self.site.origin + '/commit?blur')
+        field = {'tabId': tab, 'selector': '#width'}
+        self.assert_ok(self.call('/api/fill', {**field, 'value': '700'}))
+        # Some browsers skip blur in a hidden tab. Compare with the fixture's listener,
+        # without prescribing visibility or requiring a native event in the background.
+        result = self.assert_ok(self.call('/api/blur', field))
+        stored = self.call('/api/js', {'tabId': tab, 'code': "sessionStorage.getItem('saved') || '100'"})['result']
+        self.assertEqual(result['blur_observed'], stored == '700')
+        if not result['blur_observed']:
+            self.assertIn('save confirmation', result['hint'])
 
     def test_a_confirmation_rendered_inside_a_shadow_root_after_the_click_is_in_the_delta(self):
         tab = self.open_tab(f"{self.site.origin}/shadow")
