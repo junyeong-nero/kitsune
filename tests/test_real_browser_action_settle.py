@@ -21,6 +21,28 @@ import real_browser_harness as harness
 from test_real_browser_unnamed_controls import _SuiteBridge
 
 PAGES = {
+    # #830: the visible value and application commit are deliberately separate. Each tab has
+    # its own sessionStorage; a fresh navigation only restores a value accepted by the app.
+    '/commit': '''<!doctype html><title>Commit</title><input id=width value=100><input id=other>
+<script>
+const mode = location.search.slice(1).split('&')[0], field = document.querySelector('#width');
+field.value = sessionStorage.getItem('saved') || '100';
+field.oninput = () => {
+  if (mode === 'move') document.querySelector('#other').focus();
+  if (mode === 'replace') {
+    const replacement = field.cloneNode();
+    replacement.value = field.value;
+    queueMicrotask(() => field.replaceWith(replacement));
+  }
+};
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  document.body.dataset.enter = e.target.id || e.target.tagName;
+  if (e.target.id === 'width' && mode !== 'blur') sessionStorage.setItem('saved', e.target.value);
+  e.preventDefault();
+});
+field.onblur = () => { if (mode === 'blur') sessionStorage.setItem('saved', field.value); };
+</script>''',
     # ui-shadow: the newsletter form is in an open shadow root; the confirmation follows the click.
     "/shadow": """<!doctype html><title>shadow</title><div id=host></div><script>
 const root = document.getElementById('host').attachShadow({mode: 'open'});
@@ -170,6 +192,32 @@ class RealBrowserActionSettleTests(harness.RealBrowserTestCase):
         started = time.monotonic()
         result = self.assert_ok(self.call(path, body))
         return result, time.monotonic() - started
+
+    def test_fill_readback_is_not_a_commit_after_focus_moves_or_the_field_is_replaced(self):
+        for mode, targeted, receives, saved in [('normal', False, 'width', '700'),
+                                                 ('move', False, 'other', '100'), ('move', True, 'width', '700'),
+                                                 ('replace', False, 'BODY', '100'), ('replace', True, 'width', '700'),
+                                                 ('blur', True, 'width', '700')]:
+            with self.subTest(mode=mode, targeted=targeted):
+                url = self.site.origin + '/commit?' + mode
+                tab = self.open_tab(url)
+                field = {'tabId': tab, 'selector': '#width'}
+                filled = self.assert_ok(self.call('/api/fill', {**field, 'value': '700'}))
+                expected_focus = {'replace': 'detached', 'move': 'not_focused'}.get(mode)
+                self.assertEqual(filled.get('fill_focus'), expected_focus, filled)
+                if expected_focus:
+                    self.assertIn('before pressing Enter', filled['hint'])
+                self.assertEqual(self.call('/api/query', {**field, 'fields': ['value']})['items'][0]['value'], '700')
+                self.assert_ok(self.call('/api/keypress', {'tabId': tab, 'key': 'Enter', **(field if targeted else {})}))
+                self.assertEqual(self.call('/api/js', {'tabId': tab, 'code': 'document.body.dataset.enter'})['result'], receives)
+                saved_before_blur = self.call('/api/js', {
+                    'tabId': tab, 'code': "sessionStorage.getItem('saved') || '100'"})['result']
+                self.assertEqual(saved_before_blur, '100' if mode == 'blur' else saved)
+                if mode == 'blur':
+                    self.assert_ok(self.call('/api/blur', field))
+                # Load a fresh copy; browser form history restoration must not count as a save.
+                self.assert_ok(self.call('/api/navigate', {'tabId': tab, 'url': url + '&verify'}))
+                self.assertEqual(self.call('/api/query', {**field, 'fields': ['value']})['items'][0]['value'], saved)
 
     def test_a_confirmation_rendered_inside_a_shadow_root_after_the_click_is_in_the_delta(self):
         tab = self.open_tab(f"{self.site.origin}/shadow")

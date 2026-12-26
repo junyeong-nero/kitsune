@@ -4236,7 +4236,13 @@ A drag that does not finish within 35 s returns a `timeout` [action error](#acti
 `{ "selector": "input#email", "value": "user@example.com" }`
 
 A text field's value is set through the native setter and followed by `input` and `change`
-events, so React and Vue state follows it. A web-component host is filled through the
+events. This reports dispatch, not application persistence. With a same-page delta snapshot,
+`fill_focus: "detached"` means the filled input or textarea was removed; `"not_focused"` means
+it lacks focus at observation. Absence of a warning is not proof of a commit. Before pressing
+Enter, check that the intended field still holds the value. An untargeted key uses the current
+focus. Some widgets commit only on blur or explicit save; verify the application's own state.
+
+A web-component host is filled through the
 first input, textarea or select in its open or closed shadow root, else in the shadow
 roots of hosts nested inside it, up to 8 roots deep (closed roots through Firefox's
 `openOrClosedShadowRoot`). `/api/type`, `/api/set-editable-content` and

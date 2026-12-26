@@ -1181,7 +1181,11 @@ class Tab:
 
     def fill(self, target: str, value: str, *, wait: bool = False, timeout: int = 10000,
              expect: dict | None = None, first: bool = False, confirm: str | None = None) -> dict:
-        """Replace a field's or editor's value, as a framework-aware setter with input and change events."""
+        """Replace a field's or editor's value with input and change events, not a save guarantee.
+
+        A delta reply may report fill_focus ('detached' or 'not_focused'). Check the field and value
+        before sending Enter: an untargeted press goes to the current focus.
+        """
         return self._action("/api/fill", {**_action_target(target), "value": value}, wait=wait, timeout=timeout,
                             expect=expect, first=first, confirm=confirm)
 

@@ -1556,7 +1556,16 @@
     const full = mode === 'full' || (mode === 'delta' && !baseline);
     let target = null;
     let changedDuringWatch = false;
+    let fillFocus;
     if (mode === 'full' || mode === 'delta') {
+      // An untargeted Enter would go to the current focus, not necessarily the field
+      // that received input. Observe after settling; never refocus or repeat the write.
+      const field = lastActedElement;
+      if (mode === 'delta' && focusLastAction && settleWatch?.action === 'fill' &&
+          (field?.tagName === 'TEXTAREA' || (field?.tagName === 'INPUT' && READONLY_INPUT_TYPES.has(field.type)))) {
+        if (field.isConnected === false) fillFocus = 'detached';
+        else if (activeElement() !== field) fillFocus = 'not_focused';
+      }
       actionBaseline = null;
       changedDuringWatch = mode === 'delta' && settleWatchChanged(settleWatch);
       stopSettleWatch();
@@ -2281,6 +2290,7 @@
     return {
       snapshot,
       ...(truncated ? { truncated: true } : {}),
+      ...(fillFocus ? { fill_focus: fillFocus } : {}),
       ...(targetIndex >= 0 ? { target_ref: entries[targetIndex].ref } : {}),
       // For boundPublicSnapshot, which can cut again after aliases and URL redaction.
       ...(cuts ? { cuts: cuts.filter(cut => cut <= selected.length) } : {}),
