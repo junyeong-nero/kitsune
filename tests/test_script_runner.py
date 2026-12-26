@@ -15,6 +15,14 @@ from unittest.mock import patch
 from kitsune import playwright_tools, script_runner, script_worker, tools
 
 
+def _wait_until_expired(seconds):
+    # Python 3.12 on Windows can wake from sleep before its coarser monotonic
+    # clock reaches the deadline. The simulated bridge must time out after it.
+    deadline = time.monotonic() + seconds
+    while (remaining := deadline - time.monotonic()) > 0:
+        time.sleep(remaining)
+
+
 def _exited(pid):
     """Whether no process runs with pid. On Windows os.kill(pid, 0) would terminate it."""
     if os.name == "nt":
@@ -855,7 +863,7 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
             """As BridgeClient: gives up at the request's timeout, which the script's deadline cut."""
             def request(self, method, route, **kwargs):
                 self.calls.append((method, route, kwargs))
-                time.sleep(kwargs["timeout"])
+                _wait_until_expired(kwargs["timeout"])
                 return {"error": "timed out", "code": "timeout", "retryable": False}
         client = SlowClient()
         # #618: the script still gets to print what it had.
@@ -1579,7 +1587,7 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
             def request(self, method, route, **kwargs):
                 reply = super().request(method, route, **kwargs)
                 if route == '/api/click':
-                    time.sleep(kwargs['timeout'])
+                    _wait_until_expired(kwargs['timeout'])
                     return {'error': 'timed out', 'code': 'timeout'}
                 return reply
 
