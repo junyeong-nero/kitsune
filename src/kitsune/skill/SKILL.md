@@ -25,7 +25,9 @@ Each call starts with fresh variables; tabs persist. Keep tab ids and get a tab 
 in all. Filter in Python and return only what the next step needs. Output over the limit is cut
 (`truncated: true`); a match missing from cut output is not missing from the page.
 
-100 browser calls, 30 s by default (120 s max). Reserve the next page's cost (here 2 calls and 5 s).
+100 browser calls, 30 s by default (120 s max). For writes, reserve calls and time for verification
+and print a checkpoint after each verified step. If stopped, inspect the page and `progress.unknown`
+before continuing; never replay the loop. For reads, reserve the next page's cost (here 2 calls and 5 s).
 Print small rows or update `result` as you go; other locals are lost. In your own tab:
 
 ```python

@@ -96,6 +96,28 @@ result = tab.snapshot()
 | Timeout | 30 s default, 120 s max (worker killed 2 s past deadline) |
 
 - Check remaining budget with `browser.calls_left` and `browser.seconds_left`.
+- **Checkpoint writes.** `timeout` above 120 s is rejected before execution. In a long script, budget
+  for both the write and a state check. Print a short checkpoint **after** each verified change. For
+  example, on a list that removes an item after archiving it, with stable item IDs:
+
+    ```python
+    for item in (17, 23, 35):
+        if browser.calls_left < 3 or browser.seconds_left < 6:
+            break
+        selector = f'#item-{item}'
+        if not tab.query(selector):
+            break  # already absent or no longer on this page; inspect before continuing
+        tab.click(selector + ' button.archive')
+        if tab.query(selector):
+            break  # effect not yet verified
+        print('removed from view:', item)
+    ```
+
+    After a write or batch hits the operation limit or deadline, `progress.last_ok` identifies the last
+    successful browser reply and `progress.unknown` an in-flight call, each by zero-based operation
+    index, route and tab ID when known (`null` if absent). A reply can be a read and does not prove
+    the site saved a change. Re-read authoritative state before continuing; never replay the whole loop.
+
 - **What a limit keeps:** everything the script printed, and its `result` variable as it is when the script stops. A `result` that is not JSON, such as a set, is dropped without a word. Other variables are not returned: a list that is only printed after the loop is lost with the loop. So in a loop, print as you go, or set `result` to the collection before the loop and fill it in place. Three stops keep what was printed and not `result`:
     - a browser call made after the limit, in `finally` or after catching `ScriptLimit`: that call stops the script;
     - a script still sleeping or computing 2 s after its deadline, which reaches no browser call and is stopped there;

@@ -52,6 +52,8 @@ async def main():
                 result.update(example=example, example_result=json.loads(ran.content[0].text))
                 failed = await session.call_tool("browser_run_python", {"code": "browser.tab(7).click('#send')"})
                 invalid = await session.call_tool("browser_run_python", {"code": "pass", "timeout": 0})
+                too_long = await session.call_tool("browser_run_python", {"code": "pass", "timeout": 121})
+                result['over_limit'] = too_long.isError
                 described = await session.call_tool("browser_recover", {"action": "tool", "name": "browser_click"})
                 recovered = await session.call_tool("browser_recover", {
                     "action": "tool", "name": "browser_click", "arguments": {"target": "#send"}})
@@ -307,6 +309,8 @@ class ScriptMcpTests(unittest.TestCase):
         self.assertEqual(result["ok"]["result"], [{"id": 7}])
         self.assertEqual(result["failed"]["code"], "script_operation_failed")
         self.assertNotIn("resume_token", result["failed"])
+        self.assertTrue(result['over_limit'])
+        self.assertIn('120', result['schema']['properties']['timeout']['description'])
         self.assertEqual(set(result["schema"]["properties"]), {"code", "timeout"})
 
 

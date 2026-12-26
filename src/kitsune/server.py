@@ -1869,7 +1869,7 @@ def _helpers_hint(tab_ids, shown: set[str]) -> str | None:
 async def browser_run_python(
     code: Annotated[str, Field(description="Python. Clicks wait for the UI. Time intervals from call start with time.monotonic().",
                                min_length=1, max_length=64000)],
-    timeout: Annotated[float, Field(description="Execution deadline in seconds, including browser calls.", gt=0, le=120)] = 30,
+    timeout: Annotated[float, Field(description="Seconds incl. browser calls (max 120). Checkpoint long writes.", gt=0, le=120)] = 30,
 ) -> CallToolResult:
     """Browse with Python: read, act and wait in one call. Trusted local Python with host file/network
     access, NOT a sandbox. Variables reset each call; tabs persist; time/re/json are preloaded. Return
