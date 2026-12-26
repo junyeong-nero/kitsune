@@ -45,7 +45,7 @@ result = tab.snapshot("main")          # tree with refs such as e12; text=True a
 
 `tab.find("login button")` ranks elements by a description. `tab.query(css, fields=[...], limit=...)`
 reads rows of fields. `tab.text()` and `tab.forms()` read text and form fields. On a long page,
-read a known region or a bounded list first, then snapshot the section you found.
+read a known region or a bounded list first. For stable forms, query one active panel and group duplicate names in Python.
 
 **Act.** Targets are refs (`e12`), CSS, or `text=` and `role=` selectors. A write needs exactly
 one match, else `ambiguous_target`; `first=True` takes the first. `fill` replaces a value,

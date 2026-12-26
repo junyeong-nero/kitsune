@@ -3,7 +3,10 @@
 Opt-in through KITSUNE_E2E_BROWSER; uses only the isolated real_browser_harness profile.
 """
 from http.server import BaseHTTPRequestHandler
+import json
 import os
+from statistics import median
+from time import perf_counter
 from unittest.mock import patch
 import warnings
 
@@ -16,9 +19,20 @@ PAGE = ('<!doctype html><title>Query warnings</title>'
         + "".join(f'<a href="/item/{i}">Item {i}</a>' for i in range(60)))
 
 
+# 70 named slots including an absent field, a duplicate and a masked value. Other panels
+# reuse names but do not belong to this read. The active panel exceeds the default limit.
+DENSE = ('<!doctype html><meta charset="utf-8"><title>Invoice</title>'
+         + ''.join('<section hidden>' + ''.join(f'<input name="f{i}" value="inactive">' for i in range(70))
+                   + '</section>' for _ in range(12))
+         + '<section id="current">'
+         + ''.join(f'<input name="f{i}" value="{i}">' for i in range(68) if i != 13)
+         + '<input name="f67" value="second"><input name="f68" type="password" value="fixture-secret">'
+         + '<input name="f69" value=""></section>')
+
+
 class _Site(BaseHTTPRequestHandler):
     def do_GET(self):
-        data = PAGE.encode()
+        data = (DENSE if self.path == '/dense' else PAGE).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -82,6 +96,60 @@ class RealBrowserQueryWarningsTests(harness.RealBrowserTestCase):
                                          "fields": ["title", "innerHTML", "bounds"]})
         self.assertEqual(reply["unknownFields"], ["innerHTML"])
         self.assertNotIn("unknownFields", self.call("/api/query", {"tabId": self.tab.id, "selector": "a"}))
+
+    def test_dense_form_scoped_read_matches_individual_fields(self):
+        self.tab.navigate(self.site.origin + '/dense')
+        names = [f'f{i}' for i in range(70)]
+        scope = '#current input[name]'
+        fields = ['name', 'value']
+
+        def collect(separate):
+            buckets = {name: [] for name in names}
+            selectors = [f'{scope}[name="{name}"]' for name in names] if separate else [scope]
+            start = perf_counter()
+            for selector in selectors:
+                for row in self.tab.query(selector, fields=fields, limit=100):
+                    buckets[row['name']].append(row)
+            return buckets, (perf_counter() - start) * 1000
+
+        with self.assertWarnsRegex(UserWarning, 'truncated'):
+            self.assertEqual(len(self.tab.query(scope, fields=fields)), 50)
+        samples = {True: [], False: []}
+        for order in ((True, False), (False, True), (True, False), (False, True)):
+            results = []
+            for separate in order:
+                rows, ms = collect(separate)
+                samples[separate].append(ms)
+                results.append(rows)
+            self.assertEqual(*results)
+        self.assertEqual(rows['f13'], [])
+        self.assertEqual([r['value'] for r in rows['f67']], ['67', 'second'])
+        self.assertTrue(rows['f68'][0]['redacted'])
+        self.assertEqual(rows['f69'][0]['value'], '')
+        payload = json.dumps(rows, separators=(',', ':'))
+        self.assertNotIn('fixture-secret', payload)
+        self.assertNotIn('inactive', payload)
+        self.tab.evaluate('''() => {
+          const old = document.querySelector('#current input[name=f69]');
+          const updated = old.cloneNode();
+          updated.value = 'updated';
+          old.replaceWith(updated);
+        }''')
+        refreshed, _ = collect(False)
+        self.assertEqual(refreshed['f69'][0]['value'], 'updated')
+        # Fixture only: isolate selector work from end-to-end timing (which also covers
+        # field reads, redaction, transport and Python). Never use evaluation in a WAP run.
+        css_ms = self.tab.evaluate('''() => {
+          const scope = '#current input[name]';
+          const individual = Array.from({length:70}, (_, i) => `${scope}[name="f${i}"]`);
+          return [individual, [scope]].map(selectors => {
+            const start = performance.now();
+            for (let i = 0; i < 20; i++) for (const s of selectors) document.querySelectorAll(s);
+            return (performance.now() - start) / 20;
+          });
+        }''')
+        print(f'Dense form: 70 requests {median(samples[True]):.1f} ms, scoped {median(samples[False]):.1f} ms, '
+              f'CSS only {css_ms}, equal output {len(payload)} chars')
 
     def test_truncation_advice_only_at_the_default_limit_or_the_ceiling(self):
         rows, said = self.query("a", limit=1)

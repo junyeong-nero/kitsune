@@ -251,9 +251,10 @@ class _Output:
 # Keep the complete Python docs available. Only the common geometry lookups get a
 # short first view in scripts; generate signatures from the actual bound methods.
 _QUICK_HELP = {
-    Tab.query: "Native CSS only, not refs. Returns rows (default 50, max 500). "
-               "tab.query('button', fields=['text', 'bounds']): bounds is [x, y, width, height] or None, "
-               "not rect. tab.bounds(target) returns a dict. Other field names read attributes.",
+    Tab.query: "Native CSS only, not refs; 50 rows by default, max 500. Read a stable panel once: "
+               "tab.query('#panel input[name]', fields=['name', 'value', 'bounds']). Group in Python. "
+               "bounds is [x, y, width, height] or None, not rect; tab.bounds(target) returns a dict. "
+               "Other field names read attributes.",
     Tab.drag: "Offsets are CSS pixels from each element's top left; default center. "
               "tab.drag('#board', '#board', from_offset=(100, 100), to_offset=(300, 300)). "
               "For text use tab.select_text(target). Check resize.handle on an unchanged textarea.",

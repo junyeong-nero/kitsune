@@ -282,6 +282,26 @@ Also available: `browser.windows` (`list()`, `create(url=None, incognito=False)`
 - **`snapshot()` live regions:** Even with `text=False`, `<output>` and `role="status"` / `"alert"` / `"log"` elements include their text (`status "…"`).
 - **`query()` fields & warnings:** Built-in fields are `text` (400 chars), `html` (inner markup), `href` and `src` (always resolved to absolute URLs), `value`, `alt`, `id`, `name`, `bounds` (a list, `[x, y, width, height]`; `tab.bounds(target)` returns a dict), and `attrs`. A row has no `ref`: `tab.snapshot(target)` and `tab.find(text)` list refs. Any other field name is read as an HTML attribute; unknown fields with no matches emit a warning suggesting the right built-in field (e.g., `innerHTML` → `html`, `innerText`/`textContent` → `text`, `className` → `class`). `query()` also warns when results exceed the default 50 or hard 500 cap (not when an explicit `limit` truncates), or when a selector mistakes an ARIA role or snapshot annotation for a tag/attribute.
 
+### Reading many form fields
+
+For a stable section, query the fields together rather than making one call per name. Scope to the
+active panel: CSS can also match hidden controls. Preserve duplicate names and distinguish missing,
+redacted and empty values. Return only what the next decision needs, not the whole form.
+
+```python
+wanted = {'quantity': [], 'price': []}
+rows = tab.query('#invoice .active input[name]', fields=['name', 'value'], limit=500)
+for row in rows:
+    if row.get('name') in wanted:
+        wanted[row['name']].append(row)
+result = wanted
+```
+
+If the read hits the 500-row cap or a field is clipped, narrow the scope before assuming coverage.
+Re-read after a change; never combine observations from opposite sides of a write. The isolated
+`test_real_browser_query_warnings.py` dense form case compares grouped and individual results and
+reports selector-only and end-to-end timing. It does not measure model tokens.
+
 ### Selector contract by method
 
 | Method | CSS | Ref (`e12`) | [Playwright-style](api-reference.md#target-selectors) | Matching rule |
