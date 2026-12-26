@@ -182,7 +182,8 @@ class ScriptMcpTests(unittest.TestCase):
                           "query(selector: CSS, fields=None, limit=None: 50) -> list[dict]", "fill(target, value) replaces",
                           "type(target, text) appends", "select_option(target, value, by_text=False)",
                           "press(key, target=None: use focus, repeat=1)", "scroll('down', 500, target=None)",
-                          "drag(source, destination)", "wait_for(text= | text_gone= | target= | url=, timeout=10000)",
+                          "click(target, expect=None)", "drag(source, destination)",
+                          "wait_for(text= | text_gone= | target= | url=, timeout=10000)",
                           "raises TimedOut", "NOT a sandbox", "time/re/json are preloaded", "16 KB",
                           "filter in Python", "coverage", "help(tab.query)", "Max 100 calls", "KitsuneError",
                           # Kept after the local fixtures (#691): without them agents acted on tab after

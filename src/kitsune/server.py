@@ -1871,7 +1871,7 @@ async def browser_run_python(
                                min_length=1, max_length=64000)],
     timeout: Annotated[float, Field(description="Seconds incl. browser calls (max 120). Checkpoint long writes.", gt=0, le=120)] = 30,
 ) -> CallToolResult:
-    """Browse with Python: read, act and wait in one call. Trusted local Python with host file/network
+    """Browse in Python, many steps per call. Trusted local Python with host file/network
     access, NOT a sandbox. Variables reset each call; tabs persist; time/re/json are preloaded. Return
     JSON in result or print it (16 KB in all: filter in Python, state coverage), or an image:
     result = tab.screenshot(preview=True). tab is the current, else the viewed tab (None if several windows).
@@ -1882,7 +1882,7 @@ async def browser_run_python(
     forms() -> list[dict]; info() -> dict; find(query: a description) -> list[dict];
     query(selector: CSS, fields=None, limit=None: 50) -> list[dict].
     Actions -> dict; r['snapshot'] holds what changed, with refs (the new page after navigating):
-    click(target); double_click; hover; drag(source, destination); fill(target, value) replaces;
+    click(target, expect=None); double_click; hover; drag(source, destination); fill(target, value) replaces;
     type(target, text) appends; check(target, True); select_option(target, value, by_text=False);
     press(key, target=None: use focus, repeat=1); navigate(url). No snapshot: fill_form({target: value});
     select_text(target); scroll('down', 500, target=None); back(); close();

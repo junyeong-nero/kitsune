@@ -1123,7 +1123,9 @@ class Tab:
         hidden one, at most 1.5 s, or 4 s while requests it started are pending), with what changed in
         the result's snapshot: no sleep is needed to read that. A click that loads another page also
         waits for it, up to 10 s, and returns that page's snapshot with navigated. For what comes
-        later, wait for it: tab.wait_for(text=..., timeout=10000).
+        later, wait for it: tab.wait_for(text=..., timeout=10000). For pagination, prefer a new
+        page marker such as tab.click('#next', expect={'text': 'Page 2.'}) over a fixed pause.
+        Inspect the page on a missed expectation; the click may already have happened.
         For a timed sequence, set due = time.monotonic() + interval_s before the first click,
         then time.sleep(max(0, due - time.monotonic())) before the next. This is best effort:
         if the first click took longer than the interval, the next action is already late.

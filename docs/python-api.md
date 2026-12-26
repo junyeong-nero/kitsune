@@ -503,7 +503,7 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 
 - `fill` replaces the entire value; `type` appends (or inserts at the caret in contenteditable). For caret-sensitive edits in native inputs, use `press` with a character.
 - **CodeMirror 6:** The `.cm-content` editing host may hold only part of the document. `fill` (including `fill(target, "")`), `type` or `insert` with `clear=True`, and synthetic Select All [fail before editing](api-reference.md#post-apifill) with `not_editable` (`state.reason: codemirror_document`). Use a whole-document control the page provides instead of clearing and retyping.
-- `press(target=...)` dispatches to that element without focusing it; omit `target` to send to the currently focused element. Inspect `effect` and `prevented`—and read the page—rather than relying on `ok` alone.
+- A same-page `fill` delta can report `fill_focus: 'detached'` or `'not_focused'`. Re-check the intended control and its value before pressing Enter. `press(target=...)` resolves the target again and can focus its editable field; omitting it uses current focus. `effect` and `prevented` describe input handling, not a durable save. Verify the application's own confirmation or persisted state.
 
 ### Settling: read the result, wait for a condition, sleep last
 
@@ -534,6 +534,23 @@ if "Order placed" not in r.get("snapshot", ""):       # the first reaction is he
 
 `r.get`, since a result has no `snapshot` when the page could not be read (`snapshot_error`) or
 the bridge runs with `KITSUNE_POST_ACTION_SNAPSHOT=0`, which also turns the settle wait off.
+
+For pagination with a predictable marker **not already present**, verify it with the click instead of
+sleeping after each page. For example, if `#current-page` identifies only the active page:
+
+```python
+for number in range(2, 6):
+    tab.click('#next', expect={'selector': f'#current-page[data-page="{number}"]'})
+    print(number, tab.text()[:100])
+```
+
+A missed expectation does not mean the click failed to dispatch. Inspect the current state before
+continuing; a second Next may skip a page. Do not use text that also appears in a navigation link.
+To measure this trade-off locally, run `KITSUNE_E2E_BROWSER=/path/to/firefox uv run python scripts/action_timing.py --pages 30`.
+The fixture alternates a one-second post-click pause with `expect` on a unique marker, checks the page
+sequence independently and reports median/p95 times. The first reaction and network request can overlap
+settling. Quiet time is the age of the last mutation when settling ends, not an extra delay. Do not add
+these values together.
 
 - **Delayed rendering:** A confirmation after a slow request, a debounced search, a job the server
   finishes seconds later or a page that polls can change the page after the settle wait has ended.
