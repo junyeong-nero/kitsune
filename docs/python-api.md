@@ -569,21 +569,24 @@ these values together.
     result = seen = []                     # set first: a limit keeps result
     rows = None
     while True:
-        for _ in range(6):                 # up to 3 s for the list to show the rows it scrolled to
+        deadline = time.monotonic() + 8    # hidden tabs can delay a scroll event for several seconds
+        while True:
             now = [row["text"] for row in tab.query("#list li", ["text"])]
-            if now != rows:
+            if now != rows or time.monotonic() >= deadline:
                 break
             time.sleep(0.5)
+        if now == rows:
+            print('Rows did not change; coverage incomplete. Inspect before scrolling further.')
+            break
         rows = now
         seen += [row for row in rows if row not in seen]
         if not tab.scroll("down", 300, target="#list")["scrolled_by"]:
             break                          # the container did not move: the end of the list
     ```
 
-    Scroll by about the container's height. A step costs three or four of a script's 100 calls, so
-    a list of more than some twenty-five steps ends at that limit with the rows so far in `result`
-    ([Execution limits](#execution-limits)); the list stays where it is, and the next script goes on
-    from there. Rows with the same text are kept once.
+    Scroll by about the container's height. Each poll costs a call. A slow or long list may reach the
+    [execution limits](#execution-limits); keep the rows so far in `result` and verify the current
+    window before continuing. Rows with the same text are kept once.
 
 - **When a sleep is right:** When nothing on the page says that the work is done (an animation that
   has to finish, a debounce with no visible state, a site's rate limit), `time.sleep` is the tool.
