@@ -294,6 +294,20 @@ async function testKeypressRepeat() {
   const missing = await send({ action: 'keypress', selector: '#gone', key: 'ArrowLeft', repeat: 3 });
   assert.equal(missing.code, 'not_found');
   assert.equal(missing.pressed, undefined);
+
+  // #826: implicit presses follow focus; explicit presses resolve the selector again.
+  const a = slider(), b = slider();
+  const elements = { '#a': a, '#b': b };
+  const dispatch = page(elements);
+  a.focus();
+  a.addEventListener('keydown', () => b.focus());
+  await dispatch({ action: 'keypress', key: 'ArrowLeft', repeat: 3 });
+  assert.deepEqual([a.keys.length, b.keys.length], [1, 2]);
+  a.addEventListener('keydown', () => { delete elements['#a']; });
+  const partial = await dispatch({ action: 'keypress', selector: '#a', key: 'ArrowRight', repeat: 3 });
+  assert.deepEqual([partial.code, partial.pressed, partial.retryable], ['not_found', 1, false]);
+  assert.match(partial.hint, /do not replay/);
+  assert.deepEqual([a.keys.length, b.keys.length], [2, 2]);
 }
 
 // #475: settleState's floor after a key with a delta: dropped once a key the page handled

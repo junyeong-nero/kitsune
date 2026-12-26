@@ -428,7 +428,7 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 | `fill(target, value)` | Replace a field's value |
 | `type(target, text, clear=False)` | Append to input/textarea, or insert at caret in contenteditable |
 | `fill_form(fields)` | Fill multiple fields keyed by ref, selector, name, label, or placeholder |
-| `press(key, target=None, modifiers=None, text=None)` | Key press (e.g., `"Enter"` with `{"ctrl": True}`) |
+| `press(key, target=None, modifiers=None, text=None, repeat=1)` | `tab.press("ArrowDown", repeat=20)` sends 1–100 presses in one request. Each press resolves the target or current focus again. On partial failure, check `error.result["pressed"]` and the page before continuing; do not replay the sequence. |
 | `select_option(target, value, by_text=False)` | Select an `<option>` |
 | `check(target, checked=True)`, `uncheck(target)` | Toggle checkbox/radio, including ARIA `checkbox`/`switch`/`radio` ([details](api-reference.md#post-apicheck)) |
 | `scroll(direction="down", amount=500, target=None)` | Scroll page or element |

@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .errors import ConfirmationRequired, ConnectionFailed, KitsuneError, TimedOut, raise_for
+from .errors import ConfirmationRequired, ConnectionFailed, KitsuneError, TimedOut, keypress_result, raise_for
 from .waits import (
     ACTION_REQUEST_SECONDS, NAVIGATE_REQUEST_SECONDS, RESUME_DEADLINE_SECONDS, WORKFLOW_DEADLINE_SECONDS,
     action_request_seconds, batch_deadline_seconds, command_wait_seconds, container_request_seconds,
@@ -52,6 +52,8 @@ _QUERY_BUILTIN_FIELDS = "text, html, href, value, src, alt, id, name, bounds, at
 # #780: scripts read a query row's bounds as the dict tab.bounds(target) returns.
 _QUERY_BOUNDS_SHAPE = ("a query row's bounds is [x, y, width, height]: x, y, width, height = row['bounds']. "
                        "tab.bounds(target) returns the dict")
+# The extension presses a repeated key a task apart, within one request (#311, #826).
+KEYPRESS_MAX_REPEAT = 100
 
 
 class _QueryBounds(list):
@@ -241,7 +243,8 @@ class Browser:
     def _send(self, route: str, body: dict | None, timeout: float) -> dict:
         if body is None:
             return self.client.request("GET", route, timeout=timeout)
-        return self.client.request("POST", route, json=body, timeout=timeout)
+        result = self.client.request("POST", route, json=body, timeout=timeout)
+        return keypress_result(result, body["repeat"]) if route == "/api/keypress" and "repeat" in body else result
 
     def status(self, *, diagnostics: bool = False) -> dict:
         """Connection state; diagnostics adds read-only browser build comparison (macOS)."""
@@ -1175,19 +1178,25 @@ class Tab:
         return self._action("/api/form-fill", {"fields": fields}, expect=expect, first=first, confirm=confirm)
 
     def press(self, key: str, target: str | None = None, *, modifiers: dict | None = None, text: str | None = None,
-              wait: bool = False, timeout: int = 10000, expect: dict | None = None, first: bool = False,
-              confirm: str | None = None) -> dict:
+              repeat: int = 1, wait: bool = False, timeout: int = 10000, expect: dict | None = None,
+              first: bool = False, confirm: str | None = None) -> dict:
         """Press a key ("Enter", "ArrowDown", "a") on target, else on the focused element.
 
         Targeting a non-editable control does not promise to focus it. Omitted target uses
         current focus, not the last target; rerendering may replace a focused node.
         modifiers is {"ctrl"|"shift"|"alt"|"meta": True}; text also inserts it into an editable target.
+        repeat (1-100) presses the key that many times in one call, a task apart; a partial failure
+        reports pressed with retryable=False (do not replay the sequence).
         """
+        if type(repeat) is not int or not 1 <= repeat <= KEYPRESS_MAX_REPEAT:
+            raise ValueError(f"repeat must be an integer from 1 to {KEYPRESS_MAX_REPEAT}")
         body = {"key": key, **_scope(target)}
         if modifiers:
             body["modifiers"] = modifiers
         if text is not None:
             body["text"] = text
+        if repeat != 1:
+            body["repeat"] = repeat
         return self._action("/api/keypress", body, wait=wait, timeout=timeout, expect=expect, first=first,
                             confirm=confirm)
 
