@@ -827,7 +827,11 @@ class Tab:
                 ["use html for the inner markup or tab.html(target) for one element's outerHTML"] if markup else []) + (
                 ["a query row has no ref: tab.snapshot(target) and tab.find(text) list refs, and actions take the "
                  "CSS selector too"] if refs else [])
-            if len(markup) + len(uses) + len(refs) < len(unknown):
+            rects = [name for name in unknown if name.lower() == "rect"]
+            if rects:
+                advice.append("for geometry use fields=['bounds']: [x, y, width, height] or None; "
+                              "tab.bounds(target) returns a dict")
+            if len(markup) + len(uses) + len(refs) + len(rects) < len(unknown):
                 advice.append(f"the fields are {_QUERY_BUILTIN_FIELDS}, and any other name is read as an attribute")
             warnings.warn(f"Query fields {', '.join(unknown)}: no such field or attribute on any row; "
                           + "; ".join(advice), stacklevel=2)

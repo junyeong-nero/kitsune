@@ -327,6 +327,19 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([entry["status"] for entry in result["operations"]], ["ok"])
                 self.assertIn("do not replay", result["hint"])
 
+    async def test_script_geometry_help_keeps_full_docs_available(self):
+        client = Client()
+        for method, guide, detail in [('drag', 'from_offset=(100, 100)', 'Synthetic drags'),
+                                      ('query', '[x, y, width, height]', 'shadow/frame'),
+                                      ('screenshot', 'preview=True', 'unchanged')]:
+            short = await script_runner.run_python(f'help(tab.{method})', client, tab_id=7)
+            full = await script_runner.run_python(f'help(tab.{method}, full=True)', client, tab_id=7)
+            self.assertIn(f'help(tab.{method}, full=True)', short['output'])
+            self.assertIn(guide, short['output'])
+            self.assertIn(detail, full['output'])
+            self.assertLess(len(short['output']), len(full['output']))
+        self.assertEqual(client.calls, [])
+
     async def test_canvas_help_and_unsupported_click_position_stay_local(self):
         client = Client()
         result = await script_runner.run_python(

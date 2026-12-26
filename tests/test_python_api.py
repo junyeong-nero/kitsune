@@ -434,6 +434,16 @@ class TabRequestTests(BridgeTestCase):
                          ["Query fields ref: no such field or attribute on any row; a query row has no ref: "
                           "tab.snapshot(target) and tab.find(text) list refs, and actions take the CSS selector too"])
 
+    def test_rect_guidance_does_not_alias_an_actual_attribute(self):
+        self.reply('/api/query', {'items': [{'tag': 'div'}], 'unknownFields': ['rect']})
+        with self.assertWarnsRegex(UserWarning, r"fields=\['bounds'\].*\[x, y, width, height\].*dict"):
+            self.assertEqual(self.tab.query('div', fields=['rect']), [{'tag': 'div'}])
+        self.reply('/api/query', {'items': [{'tag': 'div', 'rect': 'original'}]})
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            self.assertEqual(self.tab.query('div', fields=['rect'])[0]['rect'], 'original')
+        self.assertEqual(self.bridge.last.body['fields'], ['rect'])
+
     def test_a_query_rows_bounds_read_as_a_dict_says_its_shape(self):
         # #780: bounds is [x, y, width, height] in a query row and a dict from tab.bounds(target).
         self.reply("/api/query", {"items": [{"tag": "a", "bounds": [8, 73, 57, 20]}, {"tag": "a", "bounds": None}],

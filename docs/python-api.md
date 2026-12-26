@@ -59,7 +59,7 @@ result = tab.snapshot()
 - **Pre-bound objects:** `browser` is wired into the current MCP session (**do not** call `kitsune.connect()`), and `tab` points to the MCP-selected tab (or your active tab if none is selected). `time`, `re`, and `json` are preloaded; import any other module normally.
 - **Tab management:** Scripts handle tab operations directly—`browser.tabs()` returns tab dicts (wrap with `browser.tab(t["id"])`), `browser.new_tab(url)` opens a background tab, `browser.tab(id)` works on any tab without switching your view, and `tab.close()` closes it. Scripts do not change the MCP tab selection.
 - **Fresh state per run:** Every call runs with fresh local variables and a temporary working directory (browser tabs persist). Top-level `await` is not supported.
-- **Introspection:** Use `help(tab.query)` to print any method signature; invalid arguments raise `TypeError` with the signature included. A `NameError` hints to re-fetch tabs via `browser.tab(id)`.
+- **Introspection:** In `browser_run_python`, `help(tab.query)`, `help(tab.drag)` and `help(tab.screenshot)` show a signature and short examples. Use `help(tab.query, full=True)` for the complete method documentation. Other objects retain normal Python help. Invalid arguments raise `TypeError` with the signature included. A `NameError` hints to re-fetch tabs via `browser.tab(id)`.
 
 ### Returning values and screenshots
 

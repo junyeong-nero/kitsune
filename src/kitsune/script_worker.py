@@ -12,6 +12,8 @@ import threading
 import time
 import traceback
 
+from types import MethodType
+
 from .browser import Browser, Tab
 from .errors import KitsuneError, TimedOut, failed
 from .site_helpers import HelperNotApproved, SiteHelpers
@@ -246,6 +248,33 @@ class _Output:
         pass
 
 
+# Keep the complete Python docs available. Only the common geometry lookups get a
+# short first view in scripts; generate signatures from the actual bound methods.
+_QUICK_HELP = {
+    Tab.query: "Native CSS only, not refs. Returns rows (default 50, max 500). "
+               "tab.query('button', fields=['text', 'bounds']): bounds is [x, y, width, height] or None, "
+               "not rect. tab.bounds(target) returns a dict. Other field names read attributes.",
+    Tab.drag: "Offsets are CSS pixels from each element's top left; default center. "
+              "tab.drag('#board', '#board', from_offset=(100, 100), to_offset=(300, 300)). "
+              "For text use tab.select_text(target). Check resize.handle on an unchanged textarea.",
+    Tab.screenshot: "Returns bytes. For a model image use result = tab.screenshot(preview=True). "
+                    "Choose target or full_page, not both. A supplied path writes a file.",
+}
+
+
+def _script_help(*args, full=False, **kwargs):
+    if not full and len(args) == 1 and not kwargs and isinstance(args[0], MethodType):
+        method = args[0]
+        tip = _QUICK_HELP.get(method.__func__)
+        if tip:
+            import inspect
+            name = method.__name__
+            print(f"Help on method {name}: tab.{name}{inspect.signature(method)}\n{tip}\n"
+                  f"Full details: help(tab.{name}, full=True)")
+            return
+    return help(*args, **kwargs)
+
+
 def _unbound_call(error):
     """The public Browser or Tab method whose call raised this TypeError before the method ran.
 
@@ -273,6 +302,7 @@ def main():
     browser._rendering.update(request.get("rendering_tabs") or ())  # #682
     # #574: scripts used time, re and json without importing them, after earlier operations had run.
     namespace = {"__name__": "__main__", "browser": browser, "time": time, "re": re, "json": json_module,
+                 "help": _script_help,
                  "tab": browser.tab(request["tab_id"]) if request.get("tab_id") is not None else None,
                  # #568: the exceptions a failed read or wait raises, for except clauses.
                  "KitsuneError": KitsuneError, "TimedOut": TimedOut, "ScriptLimit": ScriptLimit,
