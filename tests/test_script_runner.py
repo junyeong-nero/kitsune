@@ -15,6 +15,14 @@ from unittest.mock import patch
 from kitsune import playwright_tools, script_runner, script_worker, tools
 
 
+def _wait_until_expired(seconds):
+    # Python 3.12 on Windows can wake from sleep before its coarser monotonic
+    # clock reaches the deadline. The simulated bridge must time out after it.
+    deadline = time.monotonic() + seconds
+    while (remaining := deadline - time.monotonic()) > 0:
+        time.sleep(remaining)
+
+
 def _exited(pid):
     """Whether no process runs with pid. On Windows os.kill(pid, 0) would terminate it."""
     if os.name == "nt":
@@ -326,6 +334,19 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([route for _, route, _ in client.calls], ["/api/fill"])
                 self.assertEqual([entry["status"] for entry in result["operations"]], ["ok"])
                 self.assertIn("do not replay", result["hint"])
+
+    async def test_script_geometry_help_keeps_full_docs_available(self):
+        client = Client()
+        for method, guide, detail in [('drag', 'from_offset=(100, 100)', 'Synthetic drags'),
+                                      ('query', '[x, y, width, height]', 'shadow/frame'),
+                                      ('screenshot', 'preview=True', 'unchanged')]:
+            short = await script_runner.run_python(f'help(tab.{method})', client, tab_id=7)
+            full = await script_runner.run_python(f'help(tab.{method}, full=True)', client, tab_id=7)
+            self.assertIn(f'help(tab.{method}, full=True)', short['output'])
+            self.assertIn(guide, short['output'])
+            self.assertIn(detail, full['output'])
+            self.assertLess(len(short['output']), len(full['output']))
+        self.assertEqual(client.calls, [])
 
     async def test_canvas_help_and_unsupported_click_position_stay_local(self):
         client = Client()
@@ -842,7 +863,7 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
             """As BridgeClient: gives up at the request's timeout, which the script's deadline cut."""
             def request(self, method, route, **kwargs):
                 self.calls.append((method, route, kwargs))
-                time.sleep(kwargs["timeout"])
+                _wait_until_expired(kwargs["timeout"])
                 return {"error": "timed out", "code": "timeout", "retryable": False}
         client = SlowClient()
         # #618: the script still gets to print what it had.
@@ -855,6 +876,8 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["operations"][0]["status"], "unknown")
         self.assertNotIn("failed_operation", result)
         self.assertEqual(result["output"], "kept\n")
+        self.assertEqual(result['progress'], {'last_ok': None,
+                                               'unknown': {'index': 0, 'route': '/api/click', 'tab_id': 7}})
         self.assertIn("do not replay the whole script", result["hint"], "the click may have happened")
 
     async def test_a_call_whose_own_timeout_ends_before_the_deadline_is_a_failed_call(self):
@@ -1025,6 +1048,10 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
              {**page, "submitted": "button", "navigated": {"url": "https://shop.example/cart", "title": "Cart"}},
              {"snapshot": page["snapshot"], "navigated": {"url": "https://shop.example/cart", "title": "Cart"}}),
             ("tab.navigate('https://shop.example/cart')", "/api/navigate", page, {"snapshot": page["snapshot"]}),
+            ("tab.fill('e2', 'Ada')", "/api/fill",
+             {**DELTA, "fill_focus": "detached", "hint": "Check the current field."},
+             {"snapshot": DELTA["snapshot"], "snapshot_delta": True,
+              "fill_focus": "detached", "hint": "Check the current field."}),
             ("tab.drag('textarea', 'textarea', from_offset=(96, 56), to_offset=(65, 56))", "/api/drag",
              {**DELTA, "resize": {"changed": False}, "hint": "Unchanged at release."},
              {"snapshot": DELTA["snapshot"], "snapshot_delta": True,
@@ -1555,6 +1582,35 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((failed["code"], failed["output"]), ("script_operation_failed", "0\n1\n"), failed)
         self.assertNotIn("result", failed)
 
+    async def test_write_limit_distinguishes_acknowledgement_from_unknown_without_replaying(self):
+        class Delayed(Client):
+            def request(self, method, route, **kwargs):
+                reply = super().request(method, route, **kwargs)
+                if route == '/api/click':
+                    _wait_until_expired(kwargs['timeout'])
+                    return {'error': 'timed out', 'code': 'timeout'}
+                return reply
+
+        client = Delayed()
+        code = "tab.fill('#note', 'private text')\nprint('checkpoint')\ntab.click('#move')\ntab.click('#again')"
+        result = await script_runner.run_python(code, client, tab_id=7, timeout=0.6)
+        self.assertEqual(result['code'], 'script_timeout', result)
+        self.assertEqual(result['progress'], {'last_ok': {'index': 0, 'route': '/api/fill', 'tab_id': 7},
+                                              'unknown': {'index': 1, 'route': '/api/click', 'tab_id': 7}})
+        self.assertEqual(result['output'], 'checkpoint\n')
+        self.assertNotIn('private text', json.dumps(result))
+        self.assertEqual([route for _, route, _ in client.calls], ['/api/fill', '/api/click'])
+
+    async def test_documented_write_loop_reserves_the_verification_call(self):
+        replies = iter([{'items': [{'tag': 'li'}]}, {'items': []}])
+        client = Client({'/api/query': lambda: next(replies)})
+        with patch.object(script_runner, 'OPERATION_LIMIT', 5):
+            result = await script_runner.run_python(docs_block('**Checkpoint writes.'), client, tab_id=7)
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['output'], 'removed from view: 17\n')
+        self.assertEqual([route for _, route, _ in client.calls], ['/api/query', '/api/click', '/api/query'])
+        self.assertNotIn('progress', result)
+
     async def test_a_limit_after_a_write_keeps_the_replay_warning(self):
         for write in ("tab.click('#a')", "browser.request('/api/find', {'load_more': True})"):
             with self.subTest(write=write), patch.object(script_runner, "OPERATION_LIMIT", 2):
@@ -1562,6 +1618,9 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 result = await script_runner.run_python(f"{write}\ntab.text()\ntab.click('#b')", client, tab_id=7)
                 self.assertEqual(result["code"], "script_operation_limit")
                 self.assertEqual(len(client.calls), 2)
+                self.assertEqual(result['progress'], {'last_ok': {'index': 1, 'route': '/api/page-text', 'tab_id': 7},
+                                                      'unknown': None})
+                self.assertIn('browser.seconds_left', result['hint'])
                 self.assertIn("do not replay the whole script", result["hint"])
                 self.assertNotIn("browser.parallel", result["hint"])
 

@@ -856,7 +856,7 @@
       'getBounds':             () => getBounds(msg.selector),
       'getComputedStyle':      () => getComputedStyleFor(msg.selector, msg.properties),
       'getReadability':        () => getReadability(),
-      'getMarkdown':           () => getMarkdown(msg.selector, msg.lines === true),
+      'getMarkdown':           () => getMarkdown(msg.selector, msg.lines === true, msg.selection === true),
       'selectOption':          () => selectOption(msg.selector, msg.value, msg.byText, msg.first, msg.values),
       'checkBox':              () => checkBox(msg.selector, msg.checked, msg.first),
       'selectText':            () => selectText(msg.selector, msg.first),
@@ -1556,7 +1556,16 @@
     const full = mode === 'full' || (mode === 'delta' && !baseline);
     let target = null;
     let changedDuringWatch = false;
+    let fillFocus;
     if (mode === 'full' || mode === 'delta') {
+      // An untargeted Enter would go to the current focus, not necessarily the field
+      // that received input. Observe after settling; never refocus or repeat the write.
+      const field = lastActedElement;
+      if (mode === 'delta' && focusLastAction && settleWatch?.action === 'fill' &&
+          (field?.tagName === 'TEXTAREA' || (field?.tagName === 'INPUT' && READONLY_INPUT_TYPES.has(field.type)))) {
+        if (field.isConnected === false) fillFocus = 'detached';
+        else if (activeElement() !== field) fillFocus = 'not_focused';
+      }
       actionBaseline = null;
       changedDuringWatch = mode === 'delta' && settleWatchChanged(settleWatch);
       stopSettleWatch();
@@ -2281,6 +2290,7 @@
     return {
       snapshot,
       ...(truncated ? { truncated: true } : {}),
+      ...(fillFocus ? { fill_focus: fillFocus } : {}),
       ...(targetIndex >= 0 ? { target_ref: entries[targetIndex].ref } : {}),
       // For boundPublicSnapshot, which can cut again after aliases and URL redaction.
       ...(cuts ? { cuts: cuts.filter(cut => cut <= selected.length) } : {}),
@@ -6038,15 +6048,60 @@
   // stand-in is an element inside the editor that is not editable: its text is not the file's
   // (a placeholder, an inline suggestion) and is left out, and unless it is aria-hidden, as a
   // placeholder is, it is counted in replaced.
-  function editorLines(root) {
+  // Only map endpoints in the focused host. The line walker below skips gaps and widgets,
+  // so DOM textContent offsets alone cannot identify logical lines (#827).
+  function editorEndpoints(host) {
+    if (activeElement() !== host || !isRendered(host)) return null;
+    const s = docOf(host).getSelection();
+    if (s?.rangeCount !== 1 || !host.contains(s.anchorNode) || !host.contains(s.focusNode)) return null;
+    return [{ node: s.anchorNode, offset: s.anchorOffset }, { node: s.focusNode, offset: s.focusOffset }];
+  }
+
+  function editorPosition(points, read) {
+    if (!points || read.replaced || (read.partial && !read.runs)) return null;
+    const [anchor, focus] = points.map(({ row, column }) => {
+      if (row == null || column > (read.lines[row]?.length ?? -1)) return null;
+      if (!read.runs) return { line: row + 1, column };
+      for (const [first, count] of read.runs) {
+        if (row < count) return { line: first + row, column };
+        row -= count;
+      }
+      return null;
+    });
+    if (!anchor || !focus) return null;
+    const collapsed = points[0].node === points[1].node && points[0].offset === points[1].offset;
+    return { anchor, focus, collapsed, estimated: !!(read.estimated || read.partial) };
+  }
+
+  function editorLines(root, points = null) {
     if (holdsSensitiveText(root) || redactedText(root) !== root.textContent) return null;
     const lines = [], heights = [], gaps = [];
     let current = null, replaced = 0;
     const close = () => { if (current !== null) { lines.push(current); current = null; } };
     const heightOf = el => el.getBoundingClientRect?.().height || 0;
+    const mark = (node, offset) => {
+      for (const p of points) {
+        if (p.node !== node) continue;
+        if (node.nodeType === 3) {
+          if (p.offset > 80000) continue;
+          const prefix = node.data.slice(0, p.offset).split('\n');
+          p.row = lines.length + prefix.length - 1;
+          p.column = prefix.at(-1).length + (prefix.length === 1 ? current?.length || 0 : 0);
+        } else if (p.offset === offset && (current !== null || offset === 0)) {
+          // A boundary before an unmounted block has no known document position.
+          const next = node.childNodes[offset];
+          if (next?.nodeType === 1 && next.tagName !== 'BR' && separatesText(next)) continue;
+          p.row = lines.length;
+          p.column = current?.length || 0;
+        }
+      }
+    };
     const walk = node => {
+      let index = 0;
       for (const child of node.childNodes) {
+        if (points) mark(node, index++);
         if (child.nodeType === 3) {
+          if (points) mark(child);
           child.textContent.split('\n').forEach((part, i) => {
             if (i) close();
             current = (current ?? '') + part;
@@ -6070,6 +6125,7 @@
           if (lines.length === before + 1 && heightOf(child) > 0) heights.push(heightOf(child));
         }
       }
+      if (points) mark(node, index);
     };
     walk(root);
     close();
@@ -6097,7 +6153,7 @@
   }
 
   // ── Markdown export (in-house, DOM walker) ──
-  function getMarkdown(selector, asLines = false) {
+  function getMarkdown(selector, asLines = false, selection = false) {
     const root = selector ? resolveElement(selector) : document.body;
     if (!root) return notFound();
     // A field reads as its exact value, line breaks included, so a value query clipped can be read in full (#629).
@@ -6109,10 +6165,12 @@
     // how many, and what of the file the page does not hold. A root that is no such editor reads
     // as Markdown, without editor.
     const host = asLines && selector ? editorFor(root) : null;
-    const read = host ? editorLines(host) : null;
+    const points = host && selection ? editorEndpoints(host) : null;
+    const read = host ? editorLines(host, points) : null;
     if (read) {
       const { lines, ...coverage } = read;
       const value = lines.join('\n');
+      if (selection) coverage.selection = value.length > 80000 ? null : editorPosition(points, read);
       return { markdown: value.slice(0, 80000), length: value.length, ...(value.length > 80000 && { truncated: true }),
         editor: { lines: lines.length, ...coverage } };
     }
@@ -6444,8 +6502,21 @@
   function blurEl(selector, first) {
     const el = selector ? resolveTarget(selector, null, { first }) : activeElement();
     if (!el) return notFound();
-    if (typeof el.blur === 'function') el.blur();
-    return { ok: true };
+    if (typeof el.blur !== 'function') return { ok: true };
+    // A background document can change activeElement without delivering blur (#830).
+    // Observe the page event; never synthesize a second commit or show the user's tab.
+    if (el !== activeElement() || !FILL_TAGS.includes(el.tagName)) {
+      el.blur();
+      return { ok: true };
+    }
+    let observed = false;
+    const note = () => { observed = true; };
+    el.addEventListener('blur', note);
+    try { el.blur(); }
+    finally { el.removeEventListener('blur', note); }
+    return { ok: true, blur_observed: observed, ...(!observed && {
+      hint: 'No blur event was observed on the field. Check the page for a save confirmation before continuing.'
+    }) };
   }
 
   const KEY_ALIASES = { Space: ' ', Spacebar: ' ', Esc: 'Escape', Return: 'Enter',

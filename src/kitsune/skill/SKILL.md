@@ -20,13 +20,13 @@ Without `browser_run_python` (`KITSUNE_SCRIPTING=0`), use the listed tools inste
 `browser`, not `kitsune.connect()`. `tab` is the current tab, else the tab the user is viewing
 (`None` with several windows). `time`, `re` and `json` are preloaded. Try `help(tab.query)`.
 
-Each call starts with fresh variables; tabs persist. Keep tab ids and get a tab again with
-`browser.tab(tab_id)`. Return data with `print(...)` or a JSON-compatible `result`: 16,000 bytes
-in all. Filter in Python and return only what the next step needs. Output over the limit is cut
-(`truncated: true`); a match missing from cut output is not missing from the page.
+Each call starts fresh; tabs persist. Reuse ids with `browser.tab(tab_id)`. Filter in Python:
+`print(...)` and JSON-compatible `result` share 16,000 bytes. When `truncated: true`, a match
+missing from cut output may still be on the page.
 
-100 browser calls, 30 s by default (120 s max). Reserve the next page's cost (here 2 calls and 5 s).
-Print small rows or update `result` as you go; other locals are lost. In your own tab:
+100 browser calls, 30 s by default (120 s max). Reserve time and calls for verification. Print
+verified progress or update `result` as you go; other locals are lost. After an interruption,
+check the page and `progress.unknown` before continuing. Never replay writes. In your own tab:
 
 ```python
 for i in range(start, len(urls)):  # start = 0; resume at the last printed index in the same list
@@ -45,7 +45,7 @@ result = tab.snapshot("main")          # tree with refs such as e12; text=True a
 
 `tab.find("login button")` ranks elements by a description. `tab.query(css, fields=[...], limit=...)`
 reads rows of fields. `tab.text()` and `tab.forms()` read text and form fields. On a long page,
-read a known region or a bounded list first, then snapshot the section you found.
+read a known region or a bounded list first. For stable forms, query one active panel and group duplicate names in Python.
 
 **Act.** Targets are refs (`e12`), CSS, or `text=` and `role=` selectors. A write needs exactly
 one match, else `ambiguous_target`; `first=True` takes the first. `fill` replaces a value,

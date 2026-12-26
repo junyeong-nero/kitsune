@@ -33,6 +33,11 @@ for (const type of ['beforeinput', 'input', 'change', 'keydown']) {
   view.contentDOM.addEventListener(type, () => events.push(type), true);
 }
 // Only the fixture knows the model. Wait for DOM observation and layout before sampling it.
+window.selectMiddle = () => {
+  view.focus();
+  view.dispatch({selection: {anchor: view.state.doc.line(115).from + 6,
+                             head: view.state.doc.line(113).from + 4}, scrollIntoView: true});
+};
 window.report = async position => {
   const scroller = view.scrollDOM;
   if (position != null) scroller.scrollTop = position * (scroller.scrollHeight - scroller.clientHeight);
@@ -124,6 +129,18 @@ class RealBrowserCodeMirrorFillTests(harness.RealBrowserTestCase):
         self.assertTrue(scan["complete"], (scan["stop"], scan["gaps"]))
         self.assertEqual(scan["lines"], {str(i): line for i, line in enumerate(ORIGINAL.split("\n"), 1)})
         self.assertEqual(self.report()["doc"], ORIGINAL)
+
+    def test_editor_selection_matches_the_model_without_probe_edits(self):
+        self.call('/api/js', {'tabId': self.tab, 'code': 'window.wrappedJSObject.selectMiddle()'})
+        before = self.report()
+        self.assertTrue(before['focused'])
+        self.assertLess(before['mounted'], 227)
+        result = asyncio.run(script_runner.run_python(
+            "result = tab.editor('.cm-content', selection=True)['selection']", _SuiteBridge(self.call), tab_id=self.tab))
+        self.assertEqual(result.get('result'), {'anchor': {'line': 115, 'column': 6},
+                                                'focus': {'line': 113, 'column': 4},
+                                                'estimated': True, 'collapsed': False}, result)
+        self.assert_unchanged(before)
 
     def test_typing_at_the_caret_still_works(self):
         body = {"tabId": self.tab, "selector": ".cm-content"}

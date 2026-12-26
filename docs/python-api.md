@@ -59,7 +59,7 @@ result = tab.snapshot()
 - **Pre-bound objects:** `browser` is wired into the current MCP session (**do not** call `kitsune.connect()`), and `tab` points to the MCP-selected tab (or your active tab if none is selected). `time`, `re`, and `json` are preloaded; import any other module normally.
 - **Tab management:** Scripts handle tab operations directly—`browser.tabs()` returns tab dicts (wrap with `browser.tab(t["id"])`), `browser.new_tab(url)` opens a background tab, `browser.tab(id)` works on any tab without switching your view, and `tab.close()` closes it. Scripts do not change the MCP tab selection.
 - **Fresh state per run:** Every call runs with fresh local variables and a temporary working directory (browser tabs persist). Top-level `await` is not supported.
-- **Introspection:** Use `help(tab.query)` to print any method signature; invalid arguments raise `TypeError` with the signature included. A `NameError` hints to re-fetch tabs via `browser.tab(id)`.
+- **Introspection:** In `browser_run_python`, `help(tab.query)`, `help(tab.drag)` and `help(tab.screenshot)` show a signature and short examples. Use `help(tab.query, full=True)` for the complete method documentation. Other objects retain normal Python help. Invalid arguments raise `TypeError` with the signature included. A `NameError` hints to re-fetch tabs via `browser.tab(id)`.
 
 ### Returning values and screenshots
 
@@ -96,6 +96,28 @@ result = tab.snapshot()
 | Timeout | 30 s default, 120 s max (worker killed 2 s past deadline) |
 
 - Check remaining budget with `browser.calls_left` and `browser.seconds_left`.
+- **Checkpoint writes.** `timeout` above 120 s is rejected before execution. In a long script, budget
+  for both the write and a state check. Print a short checkpoint **after** each verified change. For
+  example, on a list that removes an item after archiving it, with stable item IDs:
+
+    ```python
+    for item in (17, 23, 35):
+        if browser.calls_left < 3 or browser.seconds_left < 6:
+            break
+        selector = f'#item-{item}'
+        if not tab.query(selector):
+            break  # already absent or no longer on this page; inspect before continuing
+        tab.click(selector + ' button.archive')
+        if tab.query(selector):
+            break  # effect not yet verified
+        print('removed from view:', item)
+    ```
+
+    After a write or batch hits the operation limit or deadline, `progress.last_ok` identifies the last
+    successful browser reply and `progress.unknown` an in-flight call, each by zero-based operation
+    index, route and tab ID when known (`null` if absent). A reply can be a read and does not prove
+    the site saved a change. Re-read authoritative state before continuing; never replay the whole loop.
+
 - **What a limit keeps:** everything the script printed, and its `result` variable as it is when the script stops. A `result` that is not JSON, such as a set, is dropped without a word. Other variables are not returned: a list that is only printed after the loop is lost with the loop. So in a loop, print as you go, or set `result` to the collection before the loop and fill it in place. Three stops keep what was printed and not `result`:
     - a browser call made after the limit, in `finally` or after catching `ScriptLimit`: that call stops the script;
     - a script still sleeping or computing 2 s after its deadline, which reaches no browser call and is stopped there;
@@ -241,7 +263,7 @@ Also available: `browser.windows` (`list()`, `create(url=None, incognito=False)`
 | `text()` | Visible page text (up to 500,000 chars) |
 | `snapshot(target=None, *, max_depth=None, text=False)` | Accessibility-style tree with refs ([Snapshots](api-reference.md#browser_snapshottab_idnone-selectornone-refnone-max_depthnone-textfalse)) |
 | `markdown(target=None)` | Page or subtree as Markdown (input/textarea targets return their exact value, a code editor its exact lines) |
-| `editor(target)` | A [code editor](#code-editors)'s lines as they are, with their numbers in the file and what the editor has not mounted |
+| `editor(target, selection=False)` | A [code editor](#code-editors)'s lines as they are, with their numbers in the file and what the editor has not mounted. Optionally include the caret or selection. |
 | `html(target)` | Element's `outerHTML` (pass `"html"` for the full page) |
 | `query(selector, fields=None, *, limit=None)` | Extracted fields from matching elements (default 50 rows, max 500) |
 | `find(query)` | Elements matching a plain-English description (e.g., `"login button"`), best first |
@@ -259,6 +281,26 @@ Also available: `browser.windows` (`list()`, `create(url=None, incognito=False)`
 - **Higher script caps:** Because script reads aren't sent directly to the model, `text()` allows up to 500,000 characters (vs. 20,000 for the direct tool), and `query(..., fields=["value"])` / `forms()` return full values up to 100,000 characters so scripts can read-modify-write fields cleanly. Values still clipped end in `…`, set `valueClipped: True`, and warn.
 - **`snapshot()` live regions:** Even with `text=False`, `<output>` and `role="status"` / `"alert"` / `"log"` elements include their text (`status "…"`).
 - **`query()` fields & warnings:** Built-in fields are `text` (400 chars), `html` (inner markup), `href` and `src` (always resolved to absolute URLs), `value`, `alt`, `id`, `name`, `bounds` (a list, `[x, y, width, height]`; `tab.bounds(target)` returns a dict), and `attrs`. A row has no `ref`: `tab.snapshot(target)` and `tab.find(text)` list refs. Any other field name is read as an HTML attribute; unknown fields with no matches emit a warning suggesting the right built-in field (e.g., `innerHTML` → `html`, `innerText`/`textContent` → `text`, `className` → `class`). `query()` also warns when results exceed the default 50 or hard 500 cap (not when an explicit `limit` truncates), or when a selector mistakes an ARIA role or snapshot annotation for a tag/attribute.
+
+### Reading many form fields
+
+For a stable section, query the fields together rather than making one call per name. Scope to the
+active panel: CSS can also match hidden controls. Preserve duplicate names and distinguish missing,
+redacted and empty values. Return only what the next decision needs, not the whole form.
+
+```python
+wanted = {'quantity': [], 'price': []}
+rows = tab.query('#invoice .active input[name]', fields=['name', 'value'], limit=500)
+for row in rows:
+    if row.get('name') in wanted:
+        wanted[row['name']].append(row)
+result = wanted
+```
+
+If the read hits the 500-row cap or a field is clipped, narrow the scope before assuming coverage.
+Re-read after a change; never combine observations from opposite sides of a write. The isolated
+`test_real_browser_query_warnings.py` dense form case compares grouped and individual results and
+reports selector-only and end-to-end timing. It does not measure model tokens.
 
 ### Selector contract by method
 
@@ -314,6 +356,16 @@ space the editor leaves.
 **Check `part.get("truncated")` too.** If the bridge cuts a read at 80,000 UTF-16 code units,
 `tab.editor` warns and adds `truncated: True`. Even with `partial: False`, the last returned line
 may be cut and `numbers` may describe more lines than came back. Discard that read.
+
+**Finding the caret without editing.** `tab.editor('.cm-content', selection=True)['selection']`
+reads the focused editor's DOM selection during the same line scan. The result is `None` when the
+selection is outside the host, folded, not measurable, truncated or unsupported by the extension.
+Masked editors remain unreadable. No focus change, keystroke or clipboard access is needed.
+
+For example, `{'anchor': {'line': 2, 'column': 4}, 'focus': {'line': 1, 'column': 2},
+'collapsed': False, 'estimated': False}` is a backwards selection. Lines start at 1; columns count
+UTF-16 units from 0, not screen columns (an emoji may take two units). A caret has `collapsed=True`.
+Positions in a partially mounted file are marked `estimated=True`; do not use estimates to edit blindly.
 
 **Collecting a numbered file.** For a single window, use `tab.editor` alone. To try to read a
 whole file in `browser_run_python`, scroll the editor's own container by less than its height so
@@ -451,7 +503,8 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 
 - `fill` replaces the entire value; `type` appends (or inserts at the caret in contenteditable). For caret-sensitive edits in native inputs, use `press` with a character.
 - **CodeMirror 6:** The `.cm-content` editing host may hold only part of the document. `fill` (including `fill(target, "")`), `type` or `insert` with `clear=True`, and synthetic Select All [fail before editing](api-reference.md#post-apifill) with `not_editable` (`state.reason: codemirror_document`). Use a whole-document control the page provides instead of clearing and retyping.
-- `press(target=...)` dispatches to that element without focusing it; omit `target` to send to the currently focused element. Inspect `effect` and `prevented`—and read the page—rather than relying on `ok` alone.
+- For a focused input, textarea or select, `blur()` reports `blur_observed` when it calls the field's blur method. In a background tab, focus can move without a blur event. Neither an observed event nor a changed field value proves the application saved it.
+- A same-page `fill` delta can report `fill_focus: 'detached'` or `'not_focused'`. Re-check the intended control and its value before pressing Enter. `press(target=...)` resolves the target again and can focus its editable field; omitting it uses current focus. `effect` and `prevented` describe input handling, not a durable save. Verify the application's own confirmation or persisted state.
 
 ### Settling: read the result, wait for a condition, sleep last
 
@@ -483,6 +536,23 @@ if "Order placed" not in r.get("snapshot", ""):       # the first reaction is he
 `r.get`, since a result has no `snapshot` when the page could not be read (`snapshot_error`) or
 the bridge runs with `KITSUNE_POST_ACTION_SNAPSHOT=0`, which also turns the settle wait off.
 
+For pagination with a predictable marker **not already present**, verify it with the click instead of
+sleeping after each page. For example, if `#current-page` identifies only the active page:
+
+```python
+for number in range(2, 6):
+    tab.click('#next', expect={'selector': f'#current-page[data-page="{number}"]'})
+    print(number, tab.text()[:100])
+```
+
+A missed expectation does not mean the click failed to dispatch. Inspect the current state before
+continuing; a second Next may skip a page. Do not use text that also appears in a navigation link.
+To measure this trade-off locally, run `KITSUNE_E2E_BROWSER=/path/to/firefox uv run python scripts/action_timing.py --pages 30`.
+The fixture alternates a one-second post-click pause with `expect` on a unique marker, checks the page
+sequence independently and reports median/p95 times. The first reaction and network request can overlap
+settling. Quiet time is the age of the last mutation when settling ends, not an extra delay. Do not add
+these values together.
+
 - **Delayed rendering:** A confirmation after a slow request, a debounced search, a job the server
   finishes seconds later or a page that polls can change the page after the settle wait has ended.
   Wait for what you expect: `wait_for(text=...)`, `text_gone="Loading"`, `target=`, `url=` for a
@@ -499,21 +569,24 @@ the bridge runs with `KITSUNE_POST_ACTION_SNAPSHOT=0`, which also turns the sett
     result = seen = []                     # set first: a limit keeps result
     rows = None
     while True:
-        for _ in range(6):                 # up to 3 s for the list to show the rows it scrolled to
+        deadline = time.monotonic() + 8    # hidden tabs can delay a scroll event for several seconds
+        while True:
             now = [row["text"] for row in tab.query("#list li", ["text"])]
-            if now != rows:
+            if now != rows or time.monotonic() >= deadline:
                 break
             time.sleep(0.5)
+        if now == rows:
+            print('Rows did not change; coverage incomplete. Inspect before scrolling further.')
+            break
         rows = now
         seen += [row for row in rows if row not in seen]
         if not tab.scroll("down", 300, target="#list")["scrolled_by"]:
             break                          # the container did not move: the end of the list
     ```
 
-    Scroll by about the container's height. A step costs three or four of a script's 100 calls, so
-    a list of more than some twenty-five steps ends at that limit with the rows so far in `result`
-    ([Execution limits](#execution-limits)); the list stays where it is, and the next script goes on
-    from there. Rows with the same text are kept once.
+    Scroll by about the container's height. Each poll costs a call. A slow or long list may reach the
+    [execution limits](#execution-limits); keep the rows so far in `result` and verify the current
+    window before continuing. Rows with the same text are kept once.
 
 - **When a sleep is right:** When nothing on the page says that the work is done (an animation that
   has to finish, a debounce with no visible state, a site's rate limit), `time.sleep` is the tool.
