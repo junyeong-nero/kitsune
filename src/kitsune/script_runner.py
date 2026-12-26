@@ -19,7 +19,7 @@ import time
 import anyio
 
 from . import site_helpers
-from .errors import failed
+from .errors import failed, keypress_result
 from .script_worker import image_format
 from .tool_approvals import ROUTE_TOOLS
 
@@ -258,6 +258,8 @@ def _same_link(body, reply):
     same = state.get("same_element") if isinstance(state, dict) else None
     if not isinstance(same, dict) or same.pop("follow", None) is not True:
         return None
+    if reply.get("pressed"):
+        return None  # Never replay a partially dispatched key sequence.
     if (reply.get("code") != "stale_ref" or state.get("reason") != "other_document" or not isinstance(body, dict)
             or body.get("ref") != state.get("ref") or not isinstance(same.get("ref"), str)):
         return None
@@ -544,6 +546,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         # The script's deadline, not the call's own timeout, ended the wait for it.
                         expired = (left < seconds and isinstance(reply, dict) and reply.get("code") == "timeout"
                                    and time.monotonic() >= deadline)
+                        if route == "/api/keypress" and body and "repeat" in body:
+                            reply = keypress_result(reply, body["repeat"])
                         same = _same_link(body, reply)
                         if same and remapped is None:
                             remapped = entry["remapped"] = {"from": body["ref"], "to": same["ref"],
@@ -601,7 +605,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                     if (isinstance(reply, dict) and isinstance(reply.get("warning"), dict)
                             and reply["warning"].get("code") == "domain_not_allowed"):
                         blocked.append({"operation": len(operations) - 1, **reply["warning"]})
-                    if failed(reply) and (hint := _script_hint(reply)) is not None:
+                    if failed(reply) and not reply.get("pressed") and (hint := _script_hint(reply)) is not None:
                         reply["hint"] = hint
                     if failed(reply) and reply.get("code") == "stale_ref" and isinstance(reply.get("error"), str):
                         # #783: the extension's error names the direct tool beside a hint in the script's terms.
@@ -614,7 +618,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                             reply["hint"] = ('Use browser_recover(action="tool", name=recovery_tool) to inspect the '
                                              "direct tool, then execute only the held operation with arguments for "
                                              "approval/help. Earlier script operations remain done; never replay them.")
-                        target_miss = reply.get("code") in TARGET_MISS_CODES
+                        target_miss = reply.get("code") in TARGET_MISS_CODES and not reply.get("pressed")
                         raise operation_failed(reply)
                     await send({"reply": reply, "seconds_left": max(0, deadline - time.monotonic())})
                 elif event == "helper":

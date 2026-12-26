@@ -22,6 +22,22 @@ def failed(result) -> bool:
     return isinstance(result, dict) and (bool(result.get("error")) or result.get("ok") is False)
 
 
+def keypress_result(result, repeat):
+    """Normalize older extension replies before the client or script considers a retry."""
+    if repeat == 1 or not isinstance(result, dict):
+        return result
+    if not failed(result) and "repeat" not in result:
+        return {"error": "The extension pressed the key once and ignored repeat.",
+                "code": "extension_version_mismatch", "retryable": False,
+                "hint": "Update and reload the extension. Check the page before pressing again.",
+                "state": {"reason": "repeat_unsupported", "pressed": 1}}
+    pressed = result.get("pressed")
+    if failed(result) and type(pressed) is int and pressed > 0 and result.get("retryable") is not False:
+        return {**result, "retryable": False,
+                "hint": f"{pressed} of {repeat} presses completed. Check the page; do not replay the sequence."}
+    return result
+
+
 class KitsuneError(Exception):
     """A failed bridge result. code, retryable, hint and state are its action error fields, and
     result is the whole reply, such as the outcome of an unmet expect.

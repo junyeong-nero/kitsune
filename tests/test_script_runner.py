@@ -684,6 +684,15 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["operations"], [{"route": "/api/click", "status": "ok", "tab_id": 7,
                                                 "remapped": remapped}])
 
+    async def test_partial_key_repeat_never_follows_a_stale_ref(self):
+        partial = {**_stale("e334", "e373", follow=True), "pressed": 2, "retryable": True}
+        client = RefClient({"e334": partial, "e373": {"ok": True, "repeat": 5}})
+        result = await script_runner.run_python("browser.tab(7).press('ArrowDown', 'e334', repeat=5)", client)
+        self.assertEqual(len(client.calls), 1)
+        failure = result["failed_operation"]
+        self.assertEqual((failure["pressed"], failure["retryable"]), (2, False))
+        self.assertIn("do not replay", failure["hint"])
+
     async def test_stale_ref_without_the_follow_marker_fails_as_before(self):
         for same in ("e373", None):
             with self.subTest(same=same):

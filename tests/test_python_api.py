@@ -812,6 +812,99 @@ class ErrorTests(BridgeTestCase):
             self.tab.close()
         self.assertIs(type(raised.exception), kitsune.KitsuneError)
 
+    def test_press_repeat_transport_modifiers_snapshot_and_no_coalescing(self):
+        self.reply("/api/keypress", [
+            {"ok": True, "key": "ArrowDown", "repeat": 20, "snapshot_delta": True, "snapshot": '- textbox "Notes"'},
+            {"ok": True, "key": "ArrowRight", "repeat": 100},
+            {"ok": True, "key": "ArrowDown"},
+            {"ok": True, "key": "ArrowDown"},
+            {"ok": True, "key": "ArrowDown"},
+        ])
+        repeated = self.tab.press("ArrowDown", repeat=20)
+        self.assertEqual(repeated["repeat"], 20)
+        self.assertEqual(repeated["snapshot"], '- textbox "Notes"')
+        self.tab.press("ArrowRight", "e1", modifiers={"shift": True}, text=None, repeat=100)
+        self.tab.press("ArrowDown", repeat=1)
+        # Independent calls are never automatically coalesced.
+        self.tab.press("ArrowDown")
+        self.tab.press("ArrowDown")
+        self.assertEqual([request.body for request in self.bridge.requests], [
+            {"key": "ArrowDown", "repeat": 20, "tabId": 7},
+            {"key": "ArrowRight", "ref": "e1", "modifiers": {"shift": True}, "repeat": 100, "tabId": 7},
+            {"key": "ArrowDown", "tabId": 7},
+            {"key": "ArrowDown", "tabId": 7},
+            {"key": "ArrowDown", "tabId": 7},
+        ])
+
+    def test_press_rejects_invalid_repeat_before_sending(self):
+        for repeat in (0, -1, 101, True, False, 2.5, "3", None):
+            with self.subTest(repeat=repeat), self.assertRaisesRegex(ValueError, "repeat must be an integer from 1 to 100"):
+                self.tab.press("ArrowDown", repeat=repeat)
+        self.assertEqual(self.bridge.requests, [])
+
+    def test_press_repeat_on_an_older_extension_raises_version_mismatch(self):
+        self.reply("/api/keypress", {"ok": True, "key": "ArrowLeft", "effect": None})
+        with self.assertRaises(kitsune.KitsuneError) as raised:
+            self.tab.press("ArrowLeft", repeat=7)
+        self.assertIsInstance(raised.exception, kitsune.ConnectionFailed)
+        self.assertEqual((raised.exception.code, raised.exception.retryable, raised.exception.state),
+                         ("extension_version_mismatch", False, {"reason": "repeat_unsupported", "pressed": 1}))
+        # Single press on an older extension still succeeds.
+        self.assertEqual(self.tab.press("ArrowLeft"), {"ok": True, "key": "ArrowLeft", "effect": None})
+        # A real first-press error keeps its own code and retryable flag.
+        self.reply("/api/keypress", {"error": "No target", "code": "not_found", "retryable": True})
+        with self.assertRaises(kitsune.KitsuneError) as raised:
+            self.tab.press("ArrowLeft", "#missing", repeat=7)
+        self.assertEqual((raised.exception.code, raised.exception.retryable), ("not_found", True))
+
+    def test_press_repeat_partial_failure_is_never_retryable(self):
+        partial = {"error": "Element not found", "code": "not_found", "pressed": 2, "retryable": False,
+                   "hint": "2 of 5 presses completed. Check the page before continuing; do not replay the sequence."}
+        self.reply("/api/keypress", partial)
+        with self.assertRaises(kitsune.KitsuneError) as raised:
+            self.tab.press("ArrowRight", "#a", repeat=5)
+        self.assertEqual((raised.exception.code, raised.exception.retryable, raised.exception.result["pressed"]),
+                         ("not_found", False, 2))
+        self.assertEqual(raised.exception.hint, partial["hint"])
+        # Older extensions kept the failing press's retryable=True (or omitted it) on partial repeat errors.
+        for retryable in (True, None):
+            with self.subTest(retryable=retryable):
+                reply = {"error": "Element not found", "code": "not_found", "pressed": 2}
+                if retryable is not None:
+                    reply["retryable"] = retryable
+                self.reply("/api/keypress", reply)
+                with self.assertRaises(kitsune.KitsuneError) as raised:
+                    self.tab.press("ArrowRight", "#a", repeat=5)
+                self.assertEqual((raised.exception.code, raised.exception.retryable, raised.exception.result["pressed"]),
+                                 ("not_found", False, 2))
+                self.assertIn("2 of 5 presses completed", raised.exception.hint)
+                self.assertIn("do not replay", raised.exception.hint)
+
+    def test_press_repeat_preserves_approval_semantics(self):
+        held = {"error": "Confirmation required: press Enter", "code": "needs_user", "retryable": False,
+                "state": {"reason": "approval", "detail": "confirmation_required", "confirmToken": "tok",
+                          "expiresInSeconds": 120, "action": "keypress"}}
+        self.reply("/api/keypress", [held, {"ok": True, "key": "Enter", "repeat": 3}])
+        asked = []
+        self.browser.confirm = lambda error: asked.append(error) or True
+        self.assertEqual(self.tab.press("Enter", "#q", repeat=3), {"ok": True, "key": "Enter", "repeat": 3})
+        self.assertEqual([request.body for request in self.bridge.requests], [
+            {"key": "Enter", "selector": "#q", "repeat": 3, "tabId": 7},
+            {"key": "Enter", "selector": "#q", "repeat": 3, "tabId": 7, "confirmToken": "tok"},
+        ])
+        self.assertEqual([error.token for error in asked], ["tok"])
+        # Declined callback does not resend; explicit confirm sends confirmToken with repeat.
+        self.browser.confirm = lambda error: False
+        self.reply("/api/keypress", [held])
+        with self.assertRaises(kitsune.ConfirmationRequired):
+            self.tab.press("Enter", "#q", repeat=3)
+        self.assertEqual(len(self.bridge.requests), 3)
+        self.reply("/api/keypress", {"ok": True, "key": "Enter", "repeat": 3})
+        self.assertEqual(self.tab.press("Enter", "#q", repeat=3, confirm="tok2"),
+                         {"ok": True, "key": "Enter", "repeat": 3})
+        self.assertEqual(self.bridge.last.body,
+                         {"key": "Enter", "selector": "#q", "repeat": 3, "tabId": 7, "confirmToken": "tok2"})
+
 
 class PackageTests(unittest.TestCase):
     def test_the_package_loads_no_mcp_code(self):

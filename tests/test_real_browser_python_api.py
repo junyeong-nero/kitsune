@@ -169,6 +169,25 @@ class RealBrowserPythonApiTests(harness.RealBrowserTestCase):
         batch = self.browser.batch([{"action": "pageText"}], tab=self.tab)
         self.assertIn("Saved Ada", batch["results"][0]["text"])
 
+    def test_press_repeat_matches_individual_caret_moves(self):
+        tab = self.tab
+        value = 'abcdefghijklmnopqrstuvwxyz'
+        tab.fill('#name', value)
+        for calls in (20, 1):
+            tab.evaluate('el => { el.focus(); el.setSelectionRange(0, 0); }', '#name')
+            start = perf_counter()
+            if calls == 1:
+                result = tab.press('ArrowRight', repeat=20)
+                self.assertEqual(result['repeat'], 20)
+            else:
+                for _ in range(calls):
+                    tab.press('ArrowRight')
+            elapsed = perf_counter() - start
+            state = tab.evaluate('el => [el.selectionStart, el.selectionEnd, el.value]', '#name')
+            self.assertEqual(state, [20, 20, value])
+            self.assertIn(value, tab.snapshot())
+            print(f'ArrowRight x20: {calls} press calls in {elapsed:.3f}s, selection={state[:2]}')
+
     def test_preview_payloads_for_repeats_changes_returns_and_forced_images(self):
         # #802: count only the base64 image or UTF-8 marker, not envelopes or model tokens.
         tab = self.tab

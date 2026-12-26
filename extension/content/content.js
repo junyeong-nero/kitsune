@@ -6809,7 +6809,9 @@
     for (let pressed = 0; pressed < repeat; pressed++) {
       if (pressed) await nextTask();
       result = keypress(selector, key, modifiers, text, first);
-      if (result.error) return pressed ? { ...result, pressed } : result;
+      if (result.error) return pressed ? { ...result, pressed, retryable: false,
+        hint: `${pressed} of ${repeat} presses completed. Check the page before continuing; do not replay the sequence.`
+      } : result;
     }
     return { ...result, repeat };
   }
