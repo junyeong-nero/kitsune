@@ -1884,7 +1884,7 @@ async def browser_run_python(
     Actions -> dict; r['snapshot'] holds what changed, with refs (the new page after navigating):
     click(target); double_click; hover; drag(source, destination); fill(target, value) replaces;
     type(target, text) appends; check(target, True); select_option(target, value, by_text=False);
-    press(key, target=None: the focused element); navigate(url). No snapshot: fill_form({target: value});
+    press(key, target=None: use focus, repeat=1); navigate(url). No snapshot: fill_form({target: value});
     select_text(target); scroll('down', 500, target=None); back(); close();
     handle_dialogs(accept=True) before a confirm to accept (else dismissed).
     wait_for(text= | text_gone= | target= | url=, timeout=10000) -> dict; raises TimedOut.

@@ -181,7 +181,7 @@ class ScriptMcpTests(unittest.TestCase):
                           "forms() -> list[dict]", "info() -> dict", "find(query: a description) -> list[dict]",
                           "query(selector: CSS, fields=None, limit=None: 50) -> list[dict]", "fill(target, value) replaces",
                           "type(target, text) appends", "select_option(target, value, by_text=False)",
-                          "press(key, target=None: the focused element)", "scroll('down', 500, target=None)",
+                          "press(key, target=None: use focus, repeat=1)", "scroll('down', 500, target=None)",
                           "drag(source, destination)", "wait_for(text= | text_gone= | target= | url=, timeout=10000)",
                           "raises TimedOut", "NOT a sandbox", "time/re/json are preloaded", "16 KB",
                           "filter in Python", "coverage", "help(tab.query)", "Max 100 calls", "KitsuneError",
@@ -246,7 +246,7 @@ class ScriptMcpTests(unittest.TestCase):
             keyword, equals, value = part.partition("=")
             if equals and keyword.isidentifier():
                 self.assertIn(keyword, parameters)
-                value = value.split(":")[0].strip()  # press(key, target=None: the focused element)
+                value = value.split(":")[0].strip()  # press(key, target=None: use focus, repeat=1)
                 if value:
                     self.assertEqual(ast.literal_eval(value), parameters[keyword].default, part)
                 continue
