@@ -241,7 +241,7 @@ Also available: `browser.windows` (`list()`, `create(url=None, incognito=False)`
 | `text()` | Visible page text (up to 500,000 chars) |
 | `snapshot(target=None, *, max_depth=None, text=False)` | Accessibility-style tree with refs ([Snapshots](api-reference.md#browser_snapshottab_idnone-selectornone-refnone-max_depthnone-textfalse)) |
 | `markdown(target=None)` | Page or subtree as Markdown (input/textarea targets return their exact value, a code editor its exact lines) |
-| `editor(target)` | A [code editor](#code-editors)'s lines as they are, with their numbers in the file and what the editor has not mounted |
+| `editor(target, selection=False)` | A [code editor](#code-editors)'s lines as they are, with their numbers in the file and what the editor has not mounted. Optionally include the caret or selection. |
 | `html(target)` | Element's `outerHTML` (pass `"html"` for the full page) |
 | `query(selector, fields=None, *, limit=None)` | Extracted fields from matching elements (default 50 rows, max 500) |
 | `find(query)` | Elements matching a plain-English description (e.g., `"login button"`), best first |
@@ -314,6 +314,16 @@ space the editor leaves.
 **Check `part.get("truncated")` too.** If the bridge cuts a read at 80,000 UTF-16 code units,
 `tab.editor` warns and adds `truncated: True`. Even with `partial: False`, the last returned line
 may be cut and `numbers` may describe more lines than came back. Discard that read.
+
+**Finding the caret without editing.** `tab.editor('.cm-content', selection=True)['selection']`
+reads the focused editor's DOM selection during the same line scan. The result is `None` when the
+selection is outside the host, folded, not measurable, truncated or unsupported by the extension.
+Masked editors remain unreadable. No focus change, keystroke or clipboard access is needed.
+
+For example, `{'anchor': {'line': 2, 'column': 4}, 'focus': {'line': 1, 'column': 2},
+'collapsed': False, 'estimated': False}` is a backwards selection. Lines start at 1; columns count
+UTF-16 units from 0, not screen columns (an emoji may take two units). A caret has `collapsed=True`.
+Positions in a partially mounted file are marked `estimated=True`; do not use estimates to edit blindly.
 
 **Collecting a numbered file.** For a single window, use `tab.editor` alone. To try to read a
 whole file in `browser_run_python`, scroll the editor's own container by less than its height so

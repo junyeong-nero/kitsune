@@ -845,12 +845,16 @@ class Tab:
         Markdown collapses spaces: for a code editor's indentation and blank lines, see editor."""
         return _cut(self._read("/api/markdown", _scope(target)), "Markdown")["markdown"]
 
-    def editor(self, target: str) -> dict:
+    def editor(self, target: str, *, selection: bool = False) -> dict:
         """A code editor's text as the lines the page holds, each as it is: indentation and blank lines kept.
 
         target is an editable element with preformatted text, such as CodeMirror's .cm-content, a
         part of one, or an element that holds one (.cm-editor). Returns {"lines": [...],
         "numbers": [...], "partial": bool, "above": int, "below": int, "estimated": bool}.
+
+        With selection=True, selection is the focused editor's anchor and focus (1-based line,
+        0-based UTF-16 column), collapsed and estimated, or None if unavailable. Partial files
+        have estimated positions. Never type a marker to find the caret.
 
         numbers[i] is the number of lines[i] in the file, from 1. An editor of a long file mounts
         only the lines in view, and often the line with the cursor as well: partial is then True,
@@ -869,7 +873,12 @@ class Tab:
         tab.query(".cm-line", ["text"]) trims each line, and the page's Markdown collapses spaces.
         Raises ValueError for a target that is no such editor and holds none.
         """
-        result = _cut(self._read("/api/markdown", {**_action_target(target), "lines": True}), "Editor text")
+        if not isinstance(selection, bool):
+            raise TypeError("selection must be a bool")
+        body = {**_action_target(target), "lines": True}
+        if selection:
+            body["selection"] = True
+        result = _cut(self._read("/api/markdown", body), "Editor text")
         read = result.get("editor")
         if not read:
             raise ValueError(f"{target!r} is no editor with preformatted text (such as CodeMirror's .cm-content) and "
@@ -883,6 +892,7 @@ class Tab:
         return {"lines": result["markdown"].split("\n") if count else [], "numbers": numbers,
                 "partial": read.get("partial", False), "above": read.get("above", 0), "below": read.get("below", 0),
                 "estimated": read.get("estimated", False),
+                **({"selection": None if result.get("truncated") else read.get("selection")} if selection else {}),
                 **({"replaced": read["replaced"]} if read.get("replaced") else {}),
                 **({"truncated": True} if result.get("truncated") else {})}
 

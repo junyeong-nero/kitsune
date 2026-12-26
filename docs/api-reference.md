@@ -4437,6 +4437,11 @@ line, and a block that holds only a `<br>` is an empty line. The reply adds `edi
   "editor": { "lines": 3, "partial": true, "above": 0, "below": 77, "runs": [[1, 1], [41, 2]] } }
 ```
 
+With `"lines": true, "selection": true`, `editor.selection` also reports the focused editor's
+`anchor` and `focus` (1-based `line`, 0-based UTF-16 `column`), `collapsed` and `estimated`.
+A partial file gives estimated positions. An unavailable, folded or truncated selection is `null`.
+The read does not move focus or change the selection. See [code editors](python-api.md#code-editors).
+
 Without `lines`, and for a target that is no such editor, the reply is Markdown as for any
 other element and has no `editor`: rich-text editors are preformatted too, so the style alone
 does not make a read one of lines.
