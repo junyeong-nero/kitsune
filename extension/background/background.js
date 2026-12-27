@@ -2271,6 +2271,11 @@ async function runCommandSettled(params, { withSnapshot, deltaSnapshot, textSnap
         if (snapshot.visibilityState) result.visibilityState = snapshot.visibilityState;
         else delete result.visibilityState;
         if (snapshot.target_ref) result.target_ref = snapshot.target_ref;
+        if (params.action === 'fill' && !navigation && snapshot.fill_focus) {
+          result.fill_focus = snapshot.fill_focus;
+          result.hint ??= 'The filled field no longer has focus or was replaced. Check the current field and ' +
+            'value before pressing Enter; an untargeted key goes to current focus. A fill does not confirm a save.';
+        }
         if (snapshot.needs_user) result.needs_user = snapshot.needs_user;
         if (!snapshot.delta && !snapshot.truncated && !result.navigation_pending && snapshot.snapshot) {
           await recordActionPage(params.tabId, POST_SNAPSHOT_ACTIONS.get(params.action), snapshot.snapshot, actionCaller(params));

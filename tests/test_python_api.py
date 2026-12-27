@@ -367,6 +367,25 @@ class TabRequestTests(BridgeTestCase):
                              [f"These rows are lines of an editor: {lost}. tab.editor(target) reads its lines as they "
                               "are, with the number of each in the file"])
 
+    def test_editor_selection_is_optional_and_requires_an_uncut_reply(self):
+        point = {"line": 1, "column": 1}
+        selection = {"anchor": point, "focus": point, "collapsed": True, "estimated": False}
+        old = {"markdown": "a", "length": 1, "editor": {"lines": 1}}
+        self.reply("/api/markdown", old)
+        self.assertIsNone(self.tab.editor("e5", selection=True)["selection"])
+        self.assertEqual(self.bridge.last.body, {"tabId": 7, "ref": "e5", "selector": "", "lines": True,
+                                                 "selection": True})
+        reply = {**old, "editor": {"lines": 1, "selection": selection}}
+        self.reply("/api/markdown", reply)
+        self.assertEqual(self.tab.editor("e5", selection=True)["selection"], selection)
+        self.assertNotIn("selection", self.tab.editor("e5"))
+        self.reply("/api/markdown", {**reply, "truncated": True, "length": 2})
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            self.assertIsNone(self.tab.editor("e5", selection=True)["selection"])
+        with self.assertRaises(TypeError):
+            self.tab.editor("e5", selection=1)
+
     def test_editor_reports_a_cut_even_when_the_whole_file_is_mounted(self):
         # #799: the cut may be inside the last line, with no missing line number to give it away.
         text = "x" * 80000
@@ -414,6 +433,16 @@ class TabRequestTests(BridgeTestCase):
         self.assertEqual([str(w.message) for w in caught],
                          ["Query fields ref: no such field or attribute on any row; a query row has no ref: "
                           "tab.snapshot(target) and tab.find(text) list refs, and actions take the CSS selector too"])
+
+    def test_rect_guidance_does_not_alias_an_actual_attribute(self):
+        self.reply('/api/query', {'items': [{'tag': 'div'}], 'unknownFields': ['rect']})
+        with self.assertWarnsRegex(UserWarning, r"fields=\['bounds'\].*\[x, y, width, height\].*dict"):
+            self.assertEqual(self.tab.query('div', fields=['rect']), [{'tag': 'div'}])
+        self.reply('/api/query', {'items': [{'tag': 'div', 'rect': 'original'}]})
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            self.assertEqual(self.tab.query('div', fields=['rect'])[0]['rect'], 'original')
+        self.assertEqual(self.bridge.last.body['fields'], ['rect'])
 
     def test_a_query_rows_bounds_read_as_a_dict_says_its_shape(self):
         # #780: bounds is [x, y, width, height] in a query row and a dict from tab.bounds(target).

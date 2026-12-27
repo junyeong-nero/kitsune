@@ -40,6 +40,8 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Editor</title>
 <h1>notes.py</h1>
 <div class="cm-editor"><div class="cm-scroller"><div class="cm-content" contenteditable="true"></div></div></div>
 <div id="plain" contenteditable="true"><div>for item in items:</div><div>    print(item)</div><div><br></div><div>done = True  </div></div>
+<div class="code" id="caret" contenteditable="true"><div>a<b>😀bc</b></div><div>xy</div><div><br></div></div>
+<div class="code" id="windowed" contenteditable="true"><div contenteditable="false" style="height: 60px"></div><div>xy</div></div>
 <div id="rich" contenteditable="true"><p>A <b>bold</b>   claim</p></div>
 <div id="pm" contenteditable="true"><h2>Release notes</h2><p>See <a href="https://example.com/changelog">the changelog</a> first.</p><ul><li>one</li><li>two</li></ul><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="chart" style="display: block; height: 300px"></div>
 <div id="masked" contenteditable="true"><div>    %s</div></div>
@@ -131,6 +133,54 @@ class RealBrowserCodeEditorTests(harness.RealBrowserTestCase):
         self.assertNotIn("editor", self.call("/api/markdown", {"tabId": tab, "selector": ".cm-content"}))
         self.assertEqual(self.call("/api/query", {"tabId": tab, "selector": ".cm-line"})["editor"],
                          {**direct["editor"], "trimmed": True})
+
+    def test_selection_is_opt_in_directional_and_does_not_edit(self):
+        tab = self.open_tab(self.site.origin + '/')
+        def js(code):
+            return self.call('/api/js', {'tabId': tab, 'code': code})['result']
+
+        js("""(() => {
+          const host = document.querySelector('#caret');
+          host.focus();
+          getSelection().setBaseAndExtent(host.children[1].firstChild, 1, host.querySelector('b').firstChild, 2);
+          host.addEventListener('input', () => host.dataset.edited = 'yes');
+          host.addEventListener('blur', () => host.dataset.blurred = 'yes');
+        })()""")
+        before = js('document.activeElement.outerHTML')
+        result = self.script(tab, "result = tab.editor('#caret', selection=True)")['result']
+        self.assertEqual(result['selection'], {'anchor': {'line': 2, 'column': 1},
+                                               'focus': {'line': 1, 'column': 3},
+                                               'collapsed': False, 'estimated': False})
+        self.assertEqual(result['lines'], ['a😀bc', 'xy', ''])
+        self.assertNotIn('selection', self.script(tab, "result = tab.editor('#caret')")['result'])
+        self.assertIsNone(self.script(tab, "result = tab.editor('#plain', selection=True)")['result']['selection'])
+        self.assertEqual(js('document.activeElement.outerHTML'), before)
+        self.assertEqual(js('getSelection().anchorOffset'), '1')
+        js("getSelection().collapse(document.querySelector('#caret').lastChild, 0)")
+        caret = self.script(tab, "result = tab.editor('#caret', selection=True)['selection']")['result']
+        self.assertTrue(caret['collapsed'])
+        self.assertEqual(caret['focus'], {'line': 3, 'column': 0})
+        js("getSelection().setBaseAndExtent(document.querySelector('#caret b').firstChild, 0, "
+           "document.querySelector('h1').firstChild, 1)")
+        self.assertIsNone(self.script(tab, "result = tab.editor('#caret', selection=True)")['result']['selection'])
+
+    def test_selection_in_virtualized_folded_and_masked_editors(self):
+        tab = self.open_tab(self.site.origin + '/')
+        for target in ('#windowed', '#wrap', '#folded', '#masked'):
+            with self.subTest(target=target):
+                code = (f"(() => {{const h = document.querySelector('{target}'); h.focus(); "
+                        "getSelection().collapse(h.querySelector('div:not([contenteditable])').firstChild, 1)})()")
+                self.call('/api/js', {'tabId': tab, 'code': code})
+                r = self.call('/api/markdown', {'tabId': tab, 'selector': target, 'lines': True, 'selection': True})
+                if target == '#masked':
+                    self.assertNotIn('editor', r)
+                    self.assertNotIn(SECRET, str(r))
+                elif target == '#folded':
+                    self.assertIsNone(r['editor']['selection'])
+                else:
+                    pos = r['editor']['selection']
+                    self.assertTrue(pos['estimated'])
+                    self.assertEqual(pos['anchor'], {'line': 4 if target == '#windowed' else 1, 'column': 1})
 
     def test_a_background_editor_that_stops_rendering_reports_the_unread_tail(self):
         tab = self.open_tab(self.site.origin + "/")

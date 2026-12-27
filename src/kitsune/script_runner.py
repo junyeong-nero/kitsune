@@ -186,6 +186,18 @@ REPEATED_READ_HINT = (
     "For independent reads only, see help(browser.parallel); keep writes and state-dependent steps serial.")
 
 
+def _write_progress(operations):
+    """Expose only operation receipts, never arguments or the script's private variables."""
+    progress = {"last_ok": None, "unknown": None}
+    for index, entry in enumerate(operations):
+        if entry["status"] in ("ok", "unknown"):
+            key = "last_ok" if entry["status"] == "ok" else "unknown"
+            progress[key] = {"index": index, "route": entry["route"]}
+            if "tab_id" in entry:
+                progress[key]["tab_id"] = entry["tab_id"]
+    return progress
+
+
 def _compact_operations(operations):
     """operations as the reply shows them (#617): a list up to OPERATIONS_LISTED, else a summary.
 
@@ -722,6 +734,13 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
         elif result.get("code") == "script_error" and not (wrote or batched):
             # #680: reads and navigations only, so nothing on the page is left to inspect either.
             result["hint"] = NOTHING_WRITTEN_HINT
+    if result.get("code") in ("script_operation_limit", "script_timeout") and (wrote or batched):
+        result["progress"] = _write_progress(operations)
+        if wrote:
+            result["hint"] = ("Earlier operations may have taken effect; do not replay the whole script. "
+                              "Check the page for the last change and any unknown operation before continuing. "
+                              "An OK reply is not proof of a save. For each step reserve browser.calls_left and "
+                              "browser.seconds_left for both the write and verification; print progress after verifying.")
     if blocked:
         result["navigation_warnings"] = blocked[-NAVIGATION_WARNINGS_LISTED:]
     if dialogs:

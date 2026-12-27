@@ -827,7 +827,11 @@ class Tab:
                 ["use html for the inner markup or tab.html(target) for one element's outerHTML"] if markup else []) + (
                 ["a query row has no ref: tab.snapshot(target) and tab.find(text) list refs, and actions take the "
                  "CSS selector too"] if refs else [])
-            if len(markup) + len(uses) + len(refs) < len(unknown):
+            rects = [name for name in unknown if name.lower() == "rect"]
+            if rects:
+                advice.append("for geometry use fields=['bounds']: [x, y, width, height] or None; "
+                              "tab.bounds(target) returns a dict")
+            if len(markup) + len(uses) + len(refs) + len(rects) < len(unknown):
                 advice.append(f"the fields are {_QUERY_BUILTIN_FIELDS}, and any other name is read as an attribute")
             warnings.warn(f"Query fields {', '.join(unknown)}: no such field or attribute on any row; "
                           + "; ".join(advice), stacklevel=2)
@@ -845,12 +849,16 @@ class Tab:
         Markdown collapses spaces: for a code editor's indentation and blank lines, see editor."""
         return _cut(self._read("/api/markdown", _scope(target)), "Markdown")["markdown"]
 
-    def editor(self, target: str) -> dict:
+    def editor(self, target: str, *, selection: bool = False) -> dict:
         """A code editor's text as the lines the page holds, each as it is: indentation and blank lines kept.
 
         target is an editable element with preformatted text, such as CodeMirror's .cm-content, a
         part of one, or an element that holds one (.cm-editor). Returns {"lines": [...],
         "numbers": [...], "partial": bool, "above": int, "below": int, "estimated": bool}.
+
+        With selection=True, selection is the focused editor's anchor and focus (1-based line,
+        0-based UTF-16 column), collapsed and estimated, or None if unavailable. Partial files
+        have estimated positions. Never type a marker to find the caret.
 
         numbers[i] is the number of lines[i] in the file, from 1. An editor of a long file mounts
         only the lines in view, and often the line with the cursor as well: partial is then True,
@@ -869,7 +877,12 @@ class Tab:
         tab.query(".cm-line", ["text"]) trims each line, and the page's Markdown collapses spaces.
         Raises ValueError for a target that is no such editor and holds none.
         """
-        result = _cut(self._read("/api/markdown", {**_action_target(target), "lines": True}), "Editor text")
+        if not isinstance(selection, bool):
+            raise TypeError("selection must be a bool")
+        body = {**_action_target(target), "lines": True}
+        if selection:
+            body["selection"] = True
+        result = _cut(self._read("/api/markdown", body), "Editor text")
         read = result.get("editor")
         if not read:
             raise ValueError(f"{target!r} is no editor with preformatted text (such as CodeMirror's .cm-content) and "
@@ -883,6 +896,7 @@ class Tab:
         return {"lines": result["markdown"].split("\n") if count else [], "numbers": numbers,
                 "partial": read.get("partial", False), "above": read.get("above", 0), "below": read.get("below", 0),
                 "estimated": read.get("estimated", False),
+                **({"selection": None if result.get("truncated") else read.get("selection")} if selection else {}),
                 **({"replaced": read["replaced"]} if read.get("replaced") else {}),
                 **({"truncated": True} if result.get("truncated") else {})}
 
@@ -1109,7 +1123,9 @@ class Tab:
         hidden one, at most 1.5 s, or 4 s while requests it started are pending), with what changed in
         the result's snapshot: no sleep is needed to read that. A click that loads another page also
         waits for it, up to 10 s, and returns that page's snapshot with navigated. For what comes
-        later, wait for it: tab.wait_for(text=..., timeout=10000).
+        later, wait for it: tab.wait_for(text=..., timeout=10000). For pagination, prefer a new
+        page marker such as tab.click('#next', expect={'text': 'Page 2.'}) over a fixed pause.
+        Inspect the page on a missed expectation; the click may already have happened.
         For a timed sequence, set due = time.monotonic() + interval_s before the first click,
         then time.sleep(max(0, due - time.monotonic())) before the next. This is best effort:
         if the first click took longer than the interval, the next action is already late.
@@ -1167,7 +1183,11 @@ class Tab:
 
     def fill(self, target: str, value: str, *, wait: bool = False, timeout: int = 10000,
              expect: dict | None = None, first: bool = False, confirm: str | None = None) -> dict:
-        """Replace a field's or editor's value, as a framework-aware setter with input and change events."""
+        """Replace a field's or editor's value with input and change events, not a save guarantee.
+
+        A delta reply may report fill_focus ('detached' or 'not_focused'). Check the field and value
+        before sending Enter: an untargeted press goes to the current focus.
+        """
         return self._action("/api/fill", {**_action_target(target), "value": value}, wait=wait, timeout=timeout,
                             expect=expect, first=first, confirm=confirm)
 

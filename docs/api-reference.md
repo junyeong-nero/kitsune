@@ -4236,7 +4236,13 @@ A drag that does not finish within 35 s returns a `timeout` [action error](#acti
 `{ "selector": "input#email", "value": "user@example.com" }`
 
 A text field's value is set through the native setter and followed by `input` and `change`
-events, so React and Vue state follows it. A web-component host is filled through the
+events. This reports dispatch, not application persistence. With a same-page delta snapshot,
+`fill_focus: "detached"` means the filled input or textarea was removed; `"not_focused"` means
+it lacks focus at observation. Absence of a warning is not proof of a commit. Before pressing
+Enter, check that the intended field still holds the value. An untargeted key uses the current
+focus. Some widgets commit only on blur or explicit save; verify the application's own state.
+
+A web-component host is filled through the
 first input, textarea or select in its open or closed shadow root, else in the shadow
 roots of hosts nested inside it, up to 8 roots deep (closed roots through Firefox's
 `openOrClosedShadowRoot`). `/api/type`, `/api/set-editable-content` and
@@ -4436,6 +4442,11 @@ line, and a block that holds only a `<br>` is an empty line. The reply adds `edi
 { "markdown": "import os\n    if value:\n        return value", "length": 44,
   "editor": { "lines": 3, "partial": true, "above": 0, "below": 77, "runs": [[1, 1], [41, 2]] } }
 ```
+
+With `"lines": true, "selection": true`, `editor.selection` also reports the focused editor's
+`anchor` and `focus` (1-based `line`, 0-based UTF-16 `column`), `collapsed` and `estimated`.
+A partial file gives estimated positions. An unavailable, folded or truncated selection is `null`.
+The read does not move focus or change the selection. See [code editors](python-api.md#code-editors).
 
 Without `lines`, and for a target that is no such editor, the reply is Markdown as for any
 other element and has no `editor`: rich-text editors are preformatted too, so the style alone
