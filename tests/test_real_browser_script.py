@@ -961,7 +961,7 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertTrue(failed, stopped)
             self.assertEqual(stopped["failed_operation"]["code"], "ambiguous_target", stopped)
             self.assertEqual(stopped["output"], "")
-            self.assertEqual(stopped["hint"], script_runner.TARGET_MISS_HINT)
+            self.assertEqual(stopped["hint"], script_runner.AMBIGUOUS_TARGET_HINT)
             self.assertEqual(url(), self.nav.origin + "/rows-twice")
             # The script picks one of the wait's candidates by its ref.
             failed, result = await script(

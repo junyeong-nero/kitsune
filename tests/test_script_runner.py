@@ -568,7 +568,8 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("result", result)
 
     async def test_an_action_whose_target_is_missing_or_ambiguous_stops_with_the_preflight_hint(self):
-        # #776: the stop is kept, and its hint names the read a script can catch before the action.
+        # #776, #841: the stop is kept; missing targets get the wait recipe, while ambiguous actions
+        # get the uniqueness hint rather than a missing-target wait recipe.
         missing = {"error": "Element not found", "code": "not_found", "retryable": True}
         several = {"error": "2 elements match the selector; nothing was dispatched", "code": "ambiguous_target",
                    "retryable": False, "state": {"matches": 2}}
@@ -576,7 +577,8 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 "try:\n    tab.click('role=link[name=\"Next\"]')\n"
                 "except Exception:\n    tab.fill('#other', 'must not run')\n"
                 "print(rows)\n")
-        for failure in (missing, several):
+        for failure, expected_hint in ((missing, script_runner.TARGET_MISS_HINT),
+                                       (several, script_runner.AMBIGUOUS_TARGET_HINT)):
             with self.subTest(code=failure["code"]):
                 client = Client({"/api/click": failure})
                 result = await script_runner.run_python(code, client, tab_id=7)
@@ -584,28 +586,158 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["failed_operation"]["code"], failure["code"])
                 self.assertEqual([route for _, route, _ in client.calls], ["/api/click"])
                 self.assertEqual(result["output"], "")
-                self.assertEqual(result["hint"], script_runner.TARGET_MISS_HINT)
+                self.assertEqual(result["hint"], expected_hint)
         self.assertIn("try/except", script_runner.TARGET_MISS_HINT)
         self.assertIn("tab.wait_for(target=..., timeout=500)", script_runner.TARGET_MISS_HINT)
         self.assertIn("except KitsuneError", script_runner.TARGET_MISS_HINT)
         self.assertIn("For a text= or role= target it also raises when several match", script_runner.TARGET_MISS_HINT)
         self.assertIn("do not replay the whole script", script_runner.TARGET_MISS_HINT)
-        # Other failed actions, and a read the script did not catch, keep the hint they had.
+        # Other failed actions keep the conservative hint; uncaught read-only misses get READ_FAILURE_HINT (#839).
         usual = ("Earlier operations may have taken effect. Inspect the page; do not replay the whole script. "
                  "Run the remaining work in a new script.")
-        others = [("tab.click('e4')", "/api/click", {"error": "stale ref", "code": "stale_ref"}),
-                  ("tab.click('#send')", "/api/click", {"error": "Not actionable", "code": "not_actionable"}),
-                  ("tab.snapshot(target='#gone')", "/api/snapshot", missing),
-                  ("tab.wait_for(target='role=link[name=\"Next\"]', timeout=500)", "/api/wait-for-element", several)]
-        for call, route, failure in others:
+        for call, route, failure in (
+                ("tab.click('e4')", "/api/click", {"error": "stale ref", "code": "stale_ref"}),
+                ("tab.click('#send')", "/api/click", {"error": "Not actionable", "code": "not_actionable"})):
             with self.subTest(call=call):
                 result = await script_runner.run_python(call, Client({route: failure}), tab_id=7)
                 self.assertEqual(result["failed_operation"]["code"], failure["code"], result)
                 self.assertEqual(result["hint"], usual)
+        for call, route, failure in (
+                ("tab.snapshot(target='#gone')", "/api/snapshot", missing),
+                ("tab.wait_for(target='role=link[name=\"Next\"]', timeout=500)", "/api/wait-for-element", several)):
+            with self.subTest(call=call):
+                result = await script_runner.run_python(call, Client({route: failure}), tab_id=7)
+                self.assertEqual(result["failed_operation"]["code"], failure["code"], result)
+                self.assertEqual(result["hint"], script_runner.READ_FAILURE_HINT)
         # The user's Pause keeps its own hint.
         paused = {"error": "Paused", "code": "paused_by_user", "retryable": False}
         result = await script_runner.run_python("tab.click('#send')", Client({"/api/click": paused}), tab_id=7)
         self.assertEqual(result["hint"], script_runner.PAUSED_HINT)
+
+    async def test_read_only_snapshot_miss_avoids_prior_side_effect_warning_and_keeps_conservative_guards(self):
+        # #839: a single read-only snapshot miss must not falsely warn about earlier operations.
+        inner_hint = ('No <missing-tag> element is on the page, but 1 element has role="missing-tag" '
+                      '(snapshots list roles, not tags): use [role=missing-tag] in CSS, or role=missing-tag.')
+        missing = {"error": "Element not found", "code": "not_found", "retryable": True, "hint": inner_hint}
+        client = Client({"/api/snapshot": missing})
+        result = await script_runner.run_python('print(tab.snapshot(target="missing-tag"))', client, tab_id=7)
+        self.assertEqual(result["code"], "script_operation_failed", result)
+        self.assertEqual(result["failed_operation"]["code"], "not_found")
+        self.assertEqual(result["failed_operation"]["hint"], inner_hint)
+        self.assertEqual(result["operations"], [{"route": "/api/snapshot", "status": "failed", "tab_id": 7}])
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(result["hint"], script_runner.READ_FAILURE_HINT)
+        self.assertIn("Nothing was written", result["hint"])
+        self.assertNotIn("Earlier operations may have taken effect", result["hint"])
+        self.assertNotIn("do not replay", result["hint"])
+
+        # Same failure after a write, batch, or unknown dispatch keeps the conservative warning.
+        usual = ("Earlier operations may have taken effect. Inspect the page; do not replay the whole script. "
+                 "Run the remaining work in a new script.")
+        conservative_cases = [
+            ("write", "tab.click('#save')\nprint(tab.snapshot(target='missing-tag'))", {"/api/snapshot": missing}),
+            ("batch", "browser.request('/api/batch', {'commands': [{'action': 'getPageText', 'tabId': 7}]})\n"
+                      "print(tab.snapshot(target='missing-tag'))", {"/api/snapshot": missing}),
+            ("unknown_post", "browser.request('/api/custom-op', {'tabId': 7})\n"
+                             "print(tab.snapshot(target='missing-tag'))", {"/api/snapshot": missing}),
+            ("unknown_get", "browser.request('/api/custom-get')\n"
+                            "print(tab.snapshot(target='missing-tag'))", {"/api/snapshot": missing}),
+            ("unknown_timeout_read", "try:\n    tab.wait_for(text='x', timeout=100)\nexcept KitsuneError:\n    pass\n"
+                                     "print(tab.snapshot(target='missing-tag'))",
+             {"/api/wait-for-text": {"error": "Command timed out after 15s", "code": "timeout", "retryable": False},
+              "/api/snapshot": missing}),
+            ("single_unknown_timeout", "print(tab.snapshot(target='missing-tag'))",
+             {"/api/snapshot": {"error": "Command timed out after 15s", "code": "timeout", "retryable": False,
+                                "hint": "No reply arrived in time, so the command's effect is unknown."}}),
+        ]
+        for label, code, replies in conservative_cases:
+            with self.subTest(case=label):
+                client = Client(replies)
+                result = await script_runner.run_python(code, client, tab_id=7)
+                self.assertEqual(result["code"], "script_operation_failed", result)
+                self.assertEqual(result["hint"], usual)
+                self.assertIn("Earlier operations may have taken effect", result["hint"])
+                self.assertIn("do not replay the whole script", result["hint"])
+
+        # Approval holds and user pause on /api/snapshot are never relaxed and remain uncatchable.
+        held = {"error": "Approval required", "code": "needs_user", "retryable": False,
+                "state": {"reason": "approval", "detail": "tool_approval", "tool": "browser_snapshot"}}
+        paused = {"error": "Paused", "code": "paused_by_user", "retryable": False}
+        for failure, expected_sub in ((held, "browser_recover"), (paused, script_runner.PAUSED_HINT)):
+            with self.subTest(stop=failure["code"]):
+                client = Client({"/api/snapshot": failure})
+                code = "try:\n    tab.snapshot(target='missing-tag')\nexcept BaseException:\n    print('must not run')"
+                result = await script_runner.run_python(code, client, tab_id=7)
+                self.assertEqual(result["code"], "script_operation_failed", result)
+                self.assertEqual(result["output"], "")
+                self.assertIn(expected_sub, result["hint"])
+                self.assertNotIn("Nothing was written", result["hint"])
+
+    async def test_ambiguous_actions_get_uniqueness_hint_while_missing_targets_keep_wait_recipe(self):
+        # #841: CSS duplicates, text/role duplicates, absent optional target, and ambiguous type after a prior write.
+        css_dup = {
+            "error": "2 elements match the selector; nothing was dispatched",
+            "code": "ambiguous_target",
+            "retryable": False,
+            "hint": "Act on one element: pass its ref from state.candidates or a new browser_snapshot, or a more "
+                    "specific selector. first: true acts on the first match.",
+            "state": {"selector": "nav button", "matches": 2, "candidates": [
+                {"ref": "e1", "role": "button", "name": "One"},
+                {"ref": "e2", "role": "button", "name": "Two"}]},
+        }
+        role_dup = {**css_dup, "state": {"selector": 'role=button[name="Save"]', "matches": 2, "candidates": [
+            {"ref": "e4", "role": "button", "name": "Save"},
+            {"ref": "e5", "role": "button", "name": "Save"}]}}
+        missing = {"error": "Element not found", "code": "not_found", "retryable": True,
+                   "hint": "No element matches; take a new browser_snapshot, or browser_wait_for the element if the "
+                           "page is still updating."}
+
+        for label, selector, failure in (
+                ("css_duplicates", "nav button", css_dup),
+                ("role_duplicates", 'role=button[name="Save"]', role_dup),
+                ("text_duplicates", "text=Save", role_dup)):
+            with self.subTest(case=label):
+                client = Client({"/api/click": failure})
+                code = f"try:\n    tab.click({selector!r})\nexcept Exception:\n    tab.click('#never')"
+                result = await script_runner.run_python(code, client, tab_id=7)
+                self.assertEqual(result["code"], "script_operation_failed", result)
+                self.assertEqual(result["failed_operation"]["code"], "ambiguous_target")
+                self.assertEqual(result["failed_operation"]["state"]["candidates"], failure["state"]["candidates"])
+                self.assertEqual([route for _, route, _ in client.calls], ["/api/click"])
+                self.assertEqual(result["hint"], script_runner.AMBIGUOUS_TARGET_HINT)
+                self.assertIn("try/except cannot catch this failure", result["hint"])
+                self.assertIn("candidate ref", result["hint"])
+                self.assertIn("narrower selector", result["hint"])
+                self.assertIn("checks existence, not uniqueness", result["hint"])
+                self.assertIn("Earlier operations may have taken effect", result["hint"])
+                self.assertIn("do not replay the whole script", result["hint"])
+                self.assertNotIn("first=True", result["hint"])
+                self.assertNotIn("timeout=500", result["hint"])
+
+        # Genuinely absent optional target keeps TARGET_MISS_HINT (wait recipe).
+        client = Client({"/api/click": missing})
+        result = await script_runner.run_python("try:\n    tab.click('.next-page')\nexcept Exception:\n    pass",
+                                                client, tab_id=7)
+        self.assertEqual(result["code"], "script_operation_failed", result)
+        self.assertEqual(result["failed_operation"]["code"], "not_found")
+        self.assertEqual(result["hint"], script_runner.TARGET_MISS_HINT)
+        self.assertEqual(len(client.calls), 1)
+
+        # Ambiguous type after a prior write (drag or click) keeps prior-operations warning and never retries.
+        for prior, prior_route in (("tab.drag('#a', '#b')", "/api/drag"), ("tab.click('#open')", "/api/click")):
+            with self.subTest(prior=prior_route):
+                client = Client({"/api/type": css_dup})
+                code = (f"{prior}\n"
+                        "try:\n    tab.type('form input', 'hello')\n"
+                        "except Exception:\n    tab.click('#never')")
+                result = await script_runner.run_python(code, client, tab_id=7)
+                self.assertEqual(result["code"], "script_operation_failed", result)
+                self.assertEqual(result["failed_operation"]["code"], "ambiguous_target")
+                self.assertEqual([route for _, route, _ in client.calls], [prior_route, "/api/type"])
+                self.assertEqual([entry["status"] for entry in result["operations"]], ["ok", "failed"])
+                self.assertEqual(result["hint"], script_runner.AMBIGUOUS_TARGET_HINT)
+                self.assertIn("Earlier operations may have taken effect", result["hint"])
+                self.assertIn("do not replay the whole script", result["hint"])
 
     async def test_a_script_checks_a_target_that_may_be_missing_with_a_wait_it_can_catch(self):
         # #776: the pattern the hint names. A last page has no Next link: the loop ends, the rows
