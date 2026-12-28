@@ -8,7 +8,8 @@ class MouseEvent extends Event {
   constructor(type, init = {}) {
     super(type, init);
     Object.assign(this, { clientX: init.clientX, clientY: init.clientY, detail: init.detail || 0,
-      button: init.button || 0, buttons: init.buttons || 0, pointerType: init.pointerType || '' });
+      button: init.button || 0, buttons: init.buttons || 0, pointerType: init.pointerType || '',
+      altKey: !!init.altKey, ctrlKey: !!init.ctrlKey, metaKey: !!init.metaKey, shiftKey: !!init.shiftKey });
   }
 }
 
@@ -211,8 +212,106 @@ async function testClickEvents(pointerEvents) {
   assert.equal(modified.newTabLink, undefined);
 }
 
+// #843: validate the whole mouse modifier list before dispatching any event in all modifierFlags callers.
+async function testMouseModifiersValidation(platform) {
+  const button = new Element('BUTTON', 'go', 'button');
+  const elements = { '#go': button };
+  let listener;
+  const context = vm.createContext({
+    console, crypto: webcrypto, Event, MouseEvent, PointerEvent: MouseEvent,
+    CSS: { escape: x => x }, navigator: { platform },
+    window: { PointerEvent: MouseEvent, getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) },
+    document: {
+      body: {},
+      querySelector: selector => elements[selector] || null,
+      querySelectorAll: selector => elements[selector] ? [elements[selector]] : [],
+      elementFromPoint: () => button,
+    },
+    browser: { runtime: {
+      onMessage: { addListener: fn => { listener = fn; } },
+      sendMessage: () => Promise.resolve(null),
+    } },
+  });
+  vm.runInContext(fs.readFileSync('extension/content/content.js', 'utf8'), context);
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const send = msg => new Promise(resolve => listener(msg, {}, resolve)).then(plain);
+  const isMac = /Mac/.test(platform);
+
+  // Unmodified and valid single/combined/platform-specific clicks and doubleClicks.
+  const validCases = [
+    [undefined, { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }],
+    [null, { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }],
+    [[], { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }],
+    [['Shift'], { altKey: false, ctrlKey: false, metaKey: false, shiftKey: true }],
+    [['Shift', 'Control'], { altKey: false, ctrlKey: true, metaKey: false, shiftKey: true }],
+    [['Alt', 'Meta'], { altKey: true, ctrlKey: false, metaKey: true, shiftKey: false }],
+    [['ControlOrMeta'], { altKey: false, ctrlKey: !isMac, metaKey: isMac, shiftKey: false }],
+    [['Shift', 'ControlOrMeta'], { altKey: false, ctrlKey: !isMac, metaKey: isMac, shiftKey: true }],
+    [['Meta', 'ControlOrMeta'], { altKey: false, ctrlKey: !isMac, metaKey: true, shiftKey: false }],
+  ];
+  for (const action of ['click', 'doubleClick']) {
+    for (const [modifiers, expected] of validCases) {
+      button.events = [];
+      button.dispatched = [];
+      const msg = { action, selector: '#go' };
+      if (modifiers !== undefined) msg.modifiers = modifiers;
+      const result = await send(msg);
+      assert.equal(result.ok, true, `${platform} ${action} ${JSON.stringify(modifiers)}`);
+      const targetEvent = button.dispatched.find(event => event.type === (action === 'click' ? 'click' : 'dblclick'));
+      assert.ok(targetEvent, `${action} dispatched`);
+      assert.deepEqual(
+        { altKey: targetEvent.altKey, ctrlKey: targetEvent.ctrlKey,
+          metaKey: targetEvent.metaKey, shiftKey: targetEvent.shiftKey },
+        expected,
+        `${platform} ${action} ${JSON.stringify(modifiers)}`,
+      );
+    }
+  }
+
+  // Invalid lists: lowercase, misspellings, mixed valid/invalid, wrong element types, wrong container types, sparse.
+  const sparse = [];
+  sparse[1] = 'Shift';
+  const invalidCases = [
+    ['shift'],
+    ['Shfit'],
+    ['Shift', 'ctrl'],
+    ['Shfit', 'ctrl'],
+    ['Cmd'],
+    ['Control+Shift'],
+    [''],
+    [123],
+    [null],
+    ['Shift', 123],
+    sparse,
+    'Shift',
+    '',
+    { shift: true },
+    123,
+    false,
+  ];
+  for (const action of ['click', 'doubleClick']) {
+    for (const modifiers of invalidCases) {
+      button.events = [];
+      button.dispatched = [];
+      const nativeBefore = button.nativeClicks;
+      const result = await send({ action, selector: '#go', modifiers });
+      assert.equal(result.ok, undefined, `${platform} ${action} ${JSON.stringify(modifiers)}`);
+      assert.equal(result.code, 'invalid_argument', `${platform} ${action} ${JSON.stringify(modifiers)}`);
+      assert.equal(result.retryable, false, `${platform} ${action} ${JSON.stringify(modifiers)}`);
+      assert.ok(result.error, 'error text present');
+      for (const canonical of ['Alt', 'Control', 'ControlOrMeta', 'Meta', 'Shift']) {
+        assert.ok(result.hint.includes(canonical), `hint names ${canonical}: ${result.hint}`);
+      }
+      assert.deepEqual(button.events, [], `no events dispatched for ${action} ${JSON.stringify(modifiers)}`);
+      assert.equal(button.nativeClicks, nativeBefore, `no native click for ${action}`);
+    }
+  }
+}
+
 (async () => {
   await testClickEvents(true);
   await testClickEvents(false);
+  await testMouseModifiersValidation('MacIntel');
+  await testMouseModifiersValidation('Linux x86_64');
   console.log('Click event counts and native activation checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
