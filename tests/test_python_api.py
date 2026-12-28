@@ -545,6 +545,23 @@ class TabRequestTests(BridgeTestCase):
                 self.assertEqual(playwright_tools._current_tab, 7)
             self.assertEqual(self.bridge.requests, [], "invalid selection must not touch any tab")
 
+    def test_compact_snapshot_moves_only_structural_refs(self):
+        source = ('- main "" [ref=e0]\n'
+                  '  - button "Save \\"[ref=e99]\\"" [ref=e12] [disabled]\n'
+                  '  - link "Next" [ref=e13]\n    - /url: "/a[ref=e8]"\n'
+                  '  - text "[ref=e14]"\n  - textbox "Name" [ref=e15] [value="[ref=e16]"]')
+        self.reply("/api/snapshot", {"snapshot": source})
+        self.assertEqual(self.tab.snapshot(), source)
+        self.assertEqual(self.tab.snapshot(compact=True, text=True),
+                         'e0 main ""\n'
+                         '  e12 button "Save \\"[ref=e99]\\"" [disabled]\n'
+                         '  e13 link "Next"\n    - /url: "/a[ref=e8]"\n'
+                         '  - text "[ref=e14]"\n  e15 textbox "Name" [value="[ref=e16]"]')
+        self.assertEqual(self.bridge.last.body, {"tabId": 7, "text": True})
+        with self.assertRaisesRegex(ValueError, "compact"):
+            self.tab.snapshot(compact="false")
+        self.assertEqual(len(self.bridge.requests), 2)
+
     def test_snapshot_rejects_a_bad_depth_before_sending(self):
         for depth in (-1, 1.5, True):
             with self.subTest(depth=depth), self.assertRaises(ValueError):

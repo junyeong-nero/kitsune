@@ -169,6 +169,23 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertFalse(query.isError, query)
         self.run_scenario(run)
 
+    def test_compact_snapshot_refs_still_act_and_trace_keeps_order(self):
+        async def run(session, tab_id):
+            reply = await session.call_tool('browser_run_python', {'code': (
+                f't = browser.tab({tab_id})\n'
+                'page = t.snapshot(compact=True)\n'
+                'name = re.search(r\'(e\\d+) textbox "Name"\', page).group(1)\n'
+                'save = re.search(r\'(e\\d+) button "Save"\', page).group(1)\n'
+                't.fill(name, "Ada")\n'
+                'result = t.click(save)["snapshot"]')})
+            self.assertFalse(reply.isError, reply)
+            payload = json.loads(reply.content[0].text)
+            self.assertIn('text "Saved Ada"', payload['result'])
+            self.assertIn('[ref=', payload['result'])
+            self.assertEqual(payload['operations'], {'tab_id': tab_id, 'status': 'ok',
+                                                     'routes': ['/api/snapshot', '/api/fill', '/api/click']})
+        self.run_scenario(run, KITSUNE_COMPACT_OPERATIONS='1')
+
     def test_a_script_opens_a_tab_returns_its_screenshot_as_an_image_and_closes_it(self):
         # #698: browser_take_screenshot is not listed and browser_tabs lists the handoff request only.
         async def run(session, tab_id):

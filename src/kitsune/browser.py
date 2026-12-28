@@ -36,6 +36,8 @@ if TYPE_CHECKING:
 # resolver reads as CSS, a Playwright-style selector such as text= or role=, or an s1e0/r0 ref
 # (docs/api-reference.md#target-selectors). The core MCP tools send targets the same way.
 _REF = re.compile(r"e\d+")
+# Only the ref immediately after the JSON-quoted accessible name is structural.
+_SNAPSHOT_ROW = re.compile(r'^( *)- ([\w-]+ "(?:[^"\\\n]|\\.)*") \[ref=(e[0-9]+)\]', re.MULTILINE)
 # The target forms a TypeError names when a target is not a string (#722).
 _TARGET_FORMS = "a CSS selector, a text= or role= selector, or a snapshot ref such as e12"
 # What drag's TypeError adds: an agent passed {"x": 400, "y": 150} points (#722), which offsets express (#721).
@@ -750,7 +752,8 @@ class Tab:
                           "browser.cache(\"ttl\", seconds=0) turns the cache off", stacklevel=2)
         return result["text"]
 
-    def snapshot(self, target: str | None = None, *, max_depth: int | None = None, text: bool = False) -> str:
+    def snapshot(self, target: str | None = None, *, max_depth: int | None = None, text: bool = False,
+                 compact: bool = False) -> str:
         """The accessibility-style tree of the page, or of target's subtree, with refs for actions.
 
         max_depth limits it below the root; text=True adds visible text lines (capped at
@@ -758,14 +761,18 @@ class Tab:
         (status "...") and role=status/alert/log elements. Refs survive later snapshots until
         the node is replaced or the tab navigates. Unlike the direct MCP snapshot tool, Python
         uses max_depth, not depth, and has no boxes/filename arguments. Use tab.bounds(target)
-        for one element's box.
+        for one element's box. compact=True prints refs first (e12 button "Save") instead of
+        - button "Save" [ref=e12], preserving nesting, state, links and text.
         """
+        if not isinstance(compact, bool):
+            raise ValueError("compact must be True or False")
         if max_depth is not None and (type(max_depth) is not int or max_depth < 0):
             raise ValueError("max_depth must be a non-negative integer")
         body = {**_scope(target), "text": text}
         if max_depth is not None:
             body["maxDepth"] = max_depth
-        return _cut(self._read("/api/snapshot", body), "Snapshot")["snapshot"]
+        snapshot = _cut(self._read("/api/snapshot", body), "Snapshot")["snapshot"]
+        return _SNAPSHOT_ROW.sub(r"\1\3 \2", snapshot) if compact else snapshot
 
     def forms(self) -> list[dict]:
         """Every form field with its label and value; sensitive values read redacted/hasValue instead.
