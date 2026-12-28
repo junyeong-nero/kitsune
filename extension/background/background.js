@@ -4508,10 +4508,15 @@ async function forwardToContent(action, params) {
     }
     // Waits and drags echo their targets; keep their public spelling too.
     for (const key of REF_PARAMS) {
-      if (!leadingShortRef(params[key])) continue;
+      const short = leadingShortRef(params[key]);
+      if (!short) continue;
       if (result[key] === expanded.params[key]) result[key] = params[key];
       if (result.state?.selector === expanded.params[key]) result.state.selector = params[key];
       if (typeof result.error === 'string') result.error = result.error.replaceAll(expanded.params[key], params[key]);
+      const internalRef = shortRefs.get(short.ref)?.ref;
+      if (internalRef && typeof result.hint === 'string') {
+        result.hint = result.hint.replaceAll(internalRef, short.ref);
+      }
     }
     return ['screenPoint', 'agentInput', 'focusState'].includes(action) ? tabAdmissionError(params) || result : result;
   }

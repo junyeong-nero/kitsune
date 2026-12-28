@@ -410,25 +410,324 @@
       'No element matches; take a new browser_snapshot, or browser_wait_for the element if the page is still updating.');
   }
 
-  // Snapshots print ARIA roles, which agents reuse as CSS type selectors (#628): `article` matches
-  // <article> only, not role="article". For a selector naming a tag no element on the page has but
-  // elements carry as their role, a hint naming the role selector; null otherwise. roleEngine:
-  // whether the Playwright role= form works too (actions), or only CSS (query).
-  function roleSelectorHint(selector, roleEngine = true) {
-    if (typeof selector !== 'string') return null;
-    const bare = selector.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '""').replace(/\[[^\]]*\]|\([^)]*\)/g, '');
-    for (const [, tag] of bare.matchAll(/(?:^|[\s>+~,])([a-z][a-z0-9-]*)(?=$|[\s>+~,.#:])/gi)) {
-      let count = 0;
-      try {
-        if (document.querySelector(tag)) continue;
-        count = document.querySelectorAll(`[role~="${tag}"]`).length;
-      } catch { continue; }
-      if (!count) continue;
-      return `No <${tag}> element is on the page, but ${count} element${count > 1 ? 's have' : ' has'} ` +
-        `role="${tag}" (snapshots list roles, not tags): use [role=${tag}]` +
-        (roleEngine ? ` in CSS, or role=${tag}.` : '.');
+  // Bounded work caps for miss-only selector diagnostics (#840, #842).
+  const HINT_ELEMENT_CAP = 500;
+  const HINT_CANDIDATE_CAP = 12;
+  // Implicit HTML tag selectors for snapshot ARIA roles (#840).
+  const ROLE_IMPLICIT_TAGS = {
+    article: ['article'],
+    banner: ['header'],
+    button: ['button', 'summary', 'input[type="button"]', 'input[type="submit"]', 'input[type="reset"]',
+      'input[type="image"]'],
+    cell: ['td'],
+    checkbox: ['input[type="checkbox"]'],
+    columnheader: ['th'],
+    combobox: ['select'],
+    complementary: ['aside'],
+    contentinfo: ['footer'],
+    dialog: ['dialog'],
+    form: ['form'],
+    group: ['fieldset', 'details'],
+    heading: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+    img: ['img'],
+    link: ['a', 'a[href]'],
+    list: ['ul', 'ol', 'menu'],
+    listbox: ['select[multiple]'],
+    listitem: ['li'],
+    main: ['main'],
+    navigation: ['nav'],
+    option: ['option'],
+    progressbar: ['progress'],
+    radio: ['input[type="radio"]'],
+    row: ['tr'],
+    searchbox: ['input[type="search"]'],
+    separator: ['hr'],
+    slider: ['input[type="range"]'],
+    spinbutton: ['input[type="number"]'],
+    status: ['output'],
+    table: ['table'],
+    textbox: ['input', 'textarea'],
+  };
+  const ONLY_ARIA_LABEL =
+    /^\[\s*aria-label\s*=\s*(?:(["'])((?:\\[\s\S]|(?!\1)[^\\])*)\1|([^\]\s"']+))\s*([is])?\s*\]$/i;
+  const BUTTON_CANDIDATE_SELECTOR =
+    'button, [role~="button"], summary, input[type="button"], input[type="submit"], input[type="reset"], input[type="image"]';
+  const BUTTON_CANDIDATE_SELECTOR_EXACT =
+    'button, [role="button"], summary, input[type="button"], input[type="submit"], input[type="reset"], input[type="image"]';
+
+  function isVisibleDiagnosticCandidate(el) {
+    return !!el && isRendered(el) && !hiddenByAttribute(el) && !el.closest?.('[aria-hidden="true"]');
+  }
+
+  function queryDiagnosticSelector(css, scopes, roleEngine) {
+    if (!css || valueSelectorBlocked(css)) return [];
+    const run = expr => {
+      if (!roleEngine) return Array.from(document.querySelectorAll(expr));
+      if (!scopes) return deepQuerySelectorAll(expr);
+      const out = new Set();
+      for (const scope of scopes) {
+        for (const el of queryTreeSelectorAll(expr, scope)) out.add(el);
+      }
+      return [...out];
+    };
+    try { return run(css); } catch { return null; }
+  }
+
+  // Split a single CSS selector into compounds with exact offsets, skipping quotes, [...] and (...).
+  function cssCompounds(css) {
+    const compounds = [];
+    let start = 0;
+    const push = end => {
+      const slice = css.slice(start, end).trim();
+      if (!slice) return;
+      const offset = start + css.slice(start, end).indexOf(slice);
+      const tagMatch = /^([a-z][a-z0-9-]*)(?=$|[.#:\[])/i.exec(slice);
+      compounds.push({
+        start: offset,
+        end: offset + slice.length,
+        tag: tagMatch ? tagMatch[1] : null,
+        tagEnd: tagMatch ? offset + tagMatch[1].length : offset,
+        rest: tagMatch ? slice.slice(tagMatch[1].length) : slice,
+      });
+    };
+    for (let i = 0; i < css.length; i++) {
+      const c = css[i];
+      if (c === '\\') i++;
+      else if ('"\'(['.includes(c)) i = groupEnd(css, i) - 1;
+      else if (/[\s>+~]/.test(c)) {
+        push(i);
+        while (i + 1 < css.length && /[\s>+~]/.test(css[i + 1])) i++;
+        start = i + 1;
+      }
+    }
+    push(css.length);
+    return compounds;
+  }
+
+  function verifyRoleAlternative(roleSel, expectedEl) {
+    try {
+      const parsed = parseTargetSelector(roleSel);
+      if (!parsed) return false;
+      const found = withRedactionCache(() => matchSelectorParts(parsed, roleSel));
+      return found.length === 1 && found[0] === expectedEl;
+    } catch { return false; }
+  }
+
+  // Build a verified role= alternative when roleEngine is available and all constraints are preserved.
+  function verifiedRoleSelector(role, compound, before, scopePrefix, el) {
+    const trimmedBefore = before.trim();
+    if (/[>+~]$/.test(trimmedBefore)) return null;
+    const prefix = [scopePrefix, trimmedBefore].filter(Boolean).join(' >> ');
+    let suffix = '';
+    if (compound.rest) {
+      const labelMatch = ONLY_ARIA_LABEL.exec(compound.rest.trim());
+      if (!labelMatch) return null;
+      const raw = labelMatch[2] != null ? unescapeSelector(labelMatch[2]) : labelMatch[3];
+      const label = normalizeSelectorText(raw);
+      if (!label) return null;
+      const flag = labelMatch[4]?.toLowerCase() === 's' ? 's' : '';
+      suffix = `[name=${JSON.stringify(label)}${flag}]`;
+    }
+    const candidate = `${prefix ? `${prefix} >> ` : ''}role=${role}${suffix}`;
+    if (verifyRoleAlternative(candidate, el)) return candidate;
+    if (suffix && !suffix.endsWith('s]')) {
+      const strictCandidate = `${prefix ? `${prefix} >> ` : ''}role=${role}${suffix.slice(0, -1)}s]`;
+      if (verifyRoleAlternative(strictCandidate, el)) return strictCandidate;
     }
     return null;
+  }
+
+  function resolveDiagnosticScopes(scopePrefix) {
+    if (!scopePrefix) return null;
+    try {
+      if (REF_SELECTOR.test(scopePrefix)) return [refElement(scopePrefix)];
+      const parsed = parseTargetSelector(scopePrefix);
+      if (parsed) return withRedactionCache(() => matchSelectorParts(parsed, scopePrefix));
+      return deepQuerySelectorAll(scopePrefix);
+    } catch { return []; }
+  }
+
+  // Snapshots print ARIA roles, which agents reuse as CSS type selectors (#628, #840): `article`
+  // matches <article> only, `complementary` matches no tag (<aside> is implicit), and `link` or
+  // `button` may collide with native tags elsewhere. On an actual miss, offer a bounded, verified
+  // alternative preserving scope and constraints; CSS only for query (roleEngine = false).
+  function roleSelectorHint(selector, roleEngine = true) {
+    if (typeof selector !== 'string' || !selector.trim() || selector.length > 500) return null;
+    const trimmed = selector.trim();
+    let css = trimmed, scopePrefix = '', scopes = null, trailingNth = false;
+    if (roleEngine) {
+      const parts = splitTopLevel(trimmed, '>>').map(p => p.trim());
+      if (parts.length > 1) {
+        if (parts.length === 2 && /^nth\s*=/i.test(parts[1])) {
+          css = parts[0];
+          trailingNth = true;
+        } else {
+          css = parts.at(-1);
+          scopePrefix = parts.slice(0, -1).join(' >> ');
+        }
+      }
+      if (SELECTOR_ENGINE.test(css) || /^(?:\.\.|\/\/|["'])/.test(css) || PLAYWRIGHT_PSEUDO.test(withoutStrings(css))) {
+        return null;
+      }
+      if (scopePrefix) {
+        scopes = resolveDiagnosticScopes(scopePrefix);
+        if (!scopes || !scopes.length || scopes.length > HINT_CANDIDATE_CAP) return null;
+      }
+    }
+    if (splitTopLevel(css, ',').length > 1) return null;
+    const compounds = cssCompounds(css);
+    if (!compounds.length) return null;
+
+    let checked = 0;
+    for (let idx = compounds.length - 1; idx >= 0 && checked < HINT_CANDIDATE_CAP; idx--) {
+      const compound = compounds[idx];
+      if (!compound.tag) continue;
+      const tag = compound.tag;
+      const role = tag.toLowerCase();
+      const before = css.slice(0, compound.start);
+      const after = css.slice(compound.tagEnd);
+      const isTarget = idx === compounds.length - 1;
+      const hasConstraints = Boolean(compound.rest);
+      const hasNativeTag = !hasConstraints && !scopePrefix && !!document.querySelector(role);
+
+      // Explicit [role=...] candidate, preserving scope and constraints.
+      const explicitCss = `${before}[role=${role}]${after}`;
+      const explicitQuery = queryDiagnosticSelector(explicitCss, scopes, roleEngine) ?? [];
+      if (explicitQuery.length > HINT_ELEMENT_CAP) return null;
+      checked++;
+      const visibleExplicit = explicitQuery.filter(el =>
+        isVisibleDiagnosticCandidate(el) && !isSensitiveField(el) && !holdsSensitiveText(el));
+
+      // #628 compatibility: bare role tag with no matching native tag anywhere and explicit role attrs.
+      if (!hasNativeTag && !hasConstraints && visibleExplicit.length > 0 && !scopePrefix) {
+        return `No <${tag}> element is on the page, but ${visibleExplicit.length} element` +
+          `${visibleExplicit.length > 1 ? 's have' : ' has'} role="${role}" ` +
+          `(snapshots list roles, not tags): use [role=${role}]` +
+          (roleEngine ? ` in CSS, or role=${role}.` : '.');
+      }
+      if (trailingNth) continue;
+
+      let ambiguous = false;
+      const alternatives = [];
+      const seenElements = new Set();
+      if (explicitQuery.length > 1) {
+        ambiguous = true;
+      } else if (explicitQuery.length === 1 && visibleExplicit.length === 1) {
+        const el = visibleExplicit[0];
+        seenElements.add(el);
+        const roleSel = roleEngine && isTarget
+          ? verifiedRoleSelector(role, compound, before, scopePrefix, el) : null;
+        alternatives.push({ css: explicitCss, roleSel, el, kind: 'explicit', matchedTag: null });
+      }
+
+      const implicitTags = Object.hasOwn(ROLE_IMPLICIT_TAGS, role) ? ROLE_IMPLICIT_TAGS[role] : [];
+      for (const nativeTag of implicitTags) {
+        if (checked >= HINT_CANDIDATE_CAP) return null;
+        if (nativeTag === role) continue;
+        if (nativeTag === 'a[href]' && /\[\s*href\b/i.test(compound.rest)) continue;
+        const rewrittenCss = `${before}${nativeTag}${after}`;
+        const matches = queryDiagnosticSelector(rewrittenCss, scopes, roleEngine);
+        checked++;
+        if (!matches || !matches.length) continue;
+        if (matches.length > HINT_ELEMENT_CAP) return null;
+        if (isTarget) {
+          const matchingRole = matches.filter(el => targetRole(el) === role);
+          if (matchingRole.length > 1) { ambiguous = true; break; }
+          if (matches.length > 1) continue; // e.g., <a> matched non-link anchor too; let a[href] try
+          const el = matches[0];
+          if (targetRole(el) !== role || !isVisibleDiagnosticCandidate(el) ||
+              isSensitiveField(el) || holdsSensitiveText(el)) continue;
+          if (seenElements.has(el)) continue;
+          seenElements.add(el);
+          const roleSel = roleEngine
+            ? verifiedRoleSelector(role, compound, before, scopePrefix, el) : null;
+          alternatives.push({ css: rewrittenCss, roleSel, el, kind: 'implicit', matchedTag: el.tagName.toLowerCase() });
+        } else {
+          if (matches.length > 1) { ambiguous = true; break; }
+          const el = matches[0];
+          if (!isVisibleDiagnosticCandidate(el) || isSensitiveField(el) || holdsSensitiveText(el)) continue;
+          if (seenElements.has(el)) continue;
+          seenElements.add(el);
+          alternatives.push({ css: rewrittenCss, roleSel: null, el, kind: 'implicit',
+            matchedTag: nativeTag.replace(/\[.*$/, '') });
+        }
+      }
+
+      if (ambiguous || alternatives.length > 1) return null;
+      if (alternatives.length === 1) {
+        const { css: altCss, roleSel, kind, matchedTag } = alternatives[0];
+        const fullCss = scopePrefix ? `${scopePrefix} >> ${altCss}` : altCss;
+        if (kind === 'implicit') {
+          return `Snapshots list "${role}" as a role, not an HTML tag (matching <${matchedTag}>): ` +
+            `use ${fullCss}${roleEngine && roleSel ? ` in CSS, or ${roleSel}` : ''}.`;
+        }
+        return `No matching <${tag}> element found, but 1 element has role="${role}" ` +
+          `(snapshots list roles, not tags): use ${fullCss}${roleEngine && roleSel ? ` in CSS, or ${roleSel}` : ''}.`;
+      }
+    }
+    return null;
+  }
+
+  // On a simple text= miss, check if the same literal is a unique visible accessible button name
+  // in the intended scope (#842). Bounded, verified, redaction-safe, no fallback or dispatch.
+  function textButtonNameHint(selector) {
+    if (typeof selector !== 'string' || !selector.trim() || selector.length > 500) return null;
+    const trimmed = selector.trim();
+    const parts = splitTopLevel(trimmed, '>>').map(p => p.trim());
+    const last = parts.at(-1);
+    const match = /^text\s*=\s*([\s\S]+)$/i.exec(last);
+    if (!match) return null;
+    const body = match[1].trim();
+    if (!body || REGEX_VALUE.test(body)) return null;
+    let literal = '', strict = false;
+    const quoted = /^(["'])((?:\\[\s\S]|(?!\1)[^\\])*)\1([is])?$/.exec(body);
+    if (quoted) {
+      literal = normalizeSelectorText(unescapeSelector(quoted[2]));
+      strict = quoted[3] !== 'i';
+    } else if (body[0] === '"' || body[0] === "'") {
+      return null;
+    } else {
+      literal = normalizeSelectorText(body);
+    }
+    if (!literal || literal.length > 120) return null;
+
+    const scopePrefix = parts.length > 1 ? parts.slice(0, -1).join(' >> ') : '';
+    const scopes = scopePrefix ? resolveDiagnosticScopes(scopePrefix) : null;
+    if (scopePrefix && (!scopes || !scopes.length || scopes.length > HINT_CANDIDATE_CAP)) return null;
+
+    const candidates = queryDiagnosticSelector(BUTTON_CANDIDATE_SELECTOR, scopes, true)
+      ?? queryDiagnosticSelector(BUTTON_CANDIDATE_SELECTOR_EXACT, scopes, true) ?? [];
+    if (!candidates.length || candidates.length > HINT_ELEMENT_CAP) return null;
+
+    const wantedLower = literal.toLowerCase();
+    const found = withRedactionCache(() => {
+      let matched = null;
+      for (const el of candidates) {
+        if (targetRole(el) !== 'button') continue;
+        if (!isVisibleDiagnosticCandidate(el)) continue;
+        if (isSensitiveField(el) || holdsSensitiveText(el)) continue;
+        const name = normalizeSelectorText(accessibleName(el));
+        if (!name) continue;
+        const same = strict ? name === literal : name.toLowerCase() === wantedLower;
+        if (!same) continue;
+        if (matched && matched !== el) return null;
+        matched = el;
+      }
+      return matched;
+    });
+    if (!found) return null;
+
+    const name = normalizeSelectorText(withRedactionCache(() => accessibleName(found)));
+    if (!name) return null;
+    const build = flag => `${scopePrefix ? `${scopePrefix} >> ` : ''}role=button[name=${JSON.stringify(name)}${flag}]`;
+    let suggested = build('');
+    if (!verifyRoleAlternative(suggested, found)) {
+      if (!strict) return null;
+      suggested = build('s');
+      if (!verifyRoleAlternative(suggested, found)) return null;
+    }
+    return `text= matches visible DOM text, not an element's accessible name. ` +
+      `One button matches ${JSON.stringify(name)} by accessible name: use its snapshot ref or ${suggested}.`;
   }
 
   // An unnamed control's snapshot states read like its attributes (#653): agents write
@@ -530,7 +829,7 @@
 
   function withRoleHint(msg, result) {
     if (result?.code !== 'not_found' || typeof msg.selector !== 'string') return result;
-    const hint = roleSelectorHint(msg.selector) || snapshotStateSelectorHint(msg.selector);
+    const hint = textButtonNameHint(msg.selector) || roleSelectorHint(msg.selector) || snapshotStateSelectorHint(msg.selector);
     return hint ? { ...result, hint } : result;
   }
 
@@ -7033,7 +7332,7 @@
     const text = redactedText(control, false, true).replace(/\s+/g, ' ').trim();
     const icon = !text && control.querySelector?.('[aria-label], img[alt], svg title');
     const iconLabel = icon ? String(icon.getAttribute('aria-label') || icon.getAttribute('alt') ||
-      icon.textContent || '').trim() : '';
+      redactedText(icon) || '').trim() : '';
     return labelledBy || attr('aria-label') || text ||
       (buttonInput ? (isSensitiveField(control) ? '' : String(control.value || '').trim()) || attr('alt') : '') ||
       iconLabel || attr('title');
