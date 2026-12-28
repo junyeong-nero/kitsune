@@ -173,8 +173,16 @@ TARGET_MISS_HINT = (
     "timeout=500), then except KitsuneError: to go on without it. For a text= or role= target it also raises "
     "when several match. Earlier operations may have taken effect. Inspect the page; do not replay the whole "
     "script.")
+# #841: ambiguous actions refused dispatch because several elements matched; a CSS wait checks existence, not uniqueness.
+AMBIGUOUS_TARGET_HINT = (
+    "try/except cannot catch this failure: it stops the script. Verify a candidate ref or use a narrower "
+    "selector; a CSS tab.wait_for(target=...) checks existence, not uniqueness. Earlier operations may have "
+    "taken effect. Inspect the page; do not replay the whole script.")
 
 NOTHING_WRITTEN_HINT = "Nothing was written: every operation was a read or a navigation. Fix the script and run it again."
+# #839: an uncaught catchable read failure with no prior write, batch, or unknown dispatch.
+READ_FAILURE_HINT = (
+    "Nothing was written. See failed_operation for details before correcting the script.")
 READ_BUDGET_HINT = (
     "Check browser.calls_left and browser.seconds_left before each page (navigate + text costs 2 calls); "
     "print or set result as you go with short rows and the next index to resume.")
@@ -417,6 +425,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
     operations = []
     captures = {}  # operation index -> host-observed screenshot metadata (#802)
     wrote = batched = False  # a batch may contain writes even when the script only intended reads (#669)
+    unknown_dispatch = False  # an unknown GET route or unknown-outcome reply keeps conservative warnings (#839)
     blocked_write = False  # an unsent write rules out a read loop, but never counts as sent
     pages_read = set()  # hashes only: count distinct URLs without retaining or reporting them (#800)
     deadline = time.monotonic() + timeout
@@ -439,7 +448,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                 isinstance(reply, dict) and reply.get("code") == "timeout"):
             entry["status"] = "failed" if failed(reply) else "ok"
         return reply
-    target_miss = False  # a call the script cannot catch stopped it for want of one target (#776)
+    target_miss = None  # "not_found" or "ambiguous_target" when an uncatchable call stopped (#776, #841)
+    uncaught_read = False  # an uncaught catchable read/wait failure ended the script (#839)
 
     def operation_failed(reply):
         if len(json.dumps(reply, ensure_ascii=False).encode("utf-8")) > OUTPUT_LIMIT:
@@ -479,8 +489,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                 append_output(chunk.decode("utf-8", "replace"))
 
         async def events():
-            nonlocal deadline, delivered, dropped, limited, name_error, refused, target_miss
-            nonlocal wrote, batched, blocked_write
+            nonlocal deadline, delivered, dropped, limited, name_error, refused, target_miss, uncaught_read
+            nonlocal wrote, batched, blocked_write, unknown_dispatch
             navigated = {}
             await send({"code": code, "tab_id": tab_id, "calls_left": OPERATION_LIMIT,
                         "seconds_left": deadline - time.monotonic(), "rendering_tabs": sorted(rendering_tabs or ()),
@@ -505,6 +515,7 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                         raise _Stop(limited, _limit_error(limited), **kept)
                     if "error" in message:
                         if message.get("uncaught_reply") and delivered is not None:
+                            uncaught_read = True
                             raise operation_failed(delivered)
                         refused = refusals.get(message.get("helper_refused"))
                         if refused is not None:
@@ -546,6 +557,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                     if body is not None and type(body.get("tabId")) is int:
                         entry["tab_id"] = body["tabId"]
                     operations.append(entry)
+                    if method == "GET" and route not in READ_ROUTES:
+                        unknown_dispatch = True
                     if method != "GET" and route != "/api/navigate" and not _read(route, body):
                         if route == "/api/batch":
                             batched = True
@@ -622,6 +635,10 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                     if failed(reply) and reply.get("code") == "stale_ref" and isinstance(reply.get("error"), str):
                         # #783: the extension's error names the direct tool beside a hint in the script's terms.
                         reply["error"] = reply["error"].replace("browser_snapshot", "tab.snapshot()")
+                    if failed(reply) and (
+                            reply.get("code") in ("unknown_outcome", "outcome_not_observed")
+                            or (reply.get("code") == "timeout" and reply.get("retryable") is False)):
+                        unknown_dispatch = True
                     delivered = reply if failed(reply) and _catchable(route, body, reply) else None
                     if failed(reply) and delivered is None:
                         if reply.get("code") == "needs_user":
@@ -630,7 +647,8 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                             reply["hint"] = ('Use browser_recover(action="tool", name=recovery_tool) to inspect the '
                                              "direct tool, then execute only the held operation with arguments for "
                                              "approval/help. Earlier script operations remain done; never replay them.")
-                        target_miss = reply.get("code") in TARGET_MISS_CODES and not reply.get("pressed")
+                        reply_code = reply.get("code")
+                        target_miss = reply_code if reply_code in TARGET_MISS_CODES and not reply.get("pressed") else None
                         raise operation_failed(reply)
                     await send({"reply": reply, "seconds_left": max(0, deadline - time.monotonic())})
                 elif event == "helper":
@@ -702,8 +720,13 @@ async def run_python(code, client, *, timeout=30, tab_id=None, approve=None, ren
                               "remaining work." if held else "Run the remaining work in a new script."))
         if "paused_by_user" in (stop, result.get("code")):
             result["hint"] = PAUSED_HINT
-        elif target_miss:
+        elif target_miss == "ambiguous_target":
+            result["hint"] = AMBIGUOUS_TARGET_HINT
+        elif target_miss == "not_found":
             result["hint"] = TARGET_MISS_HINT
+        elif (uncaught_read and not (wrote or batched or unknown_dispatch or dialogs or downloads)
+              and not any(entry["status"] == "unknown" for entry in operations)):
+            result["hint"] = READ_FAILURE_HINT
         elif result.get("code") in ("script_operation_limit", "script_timeout") and not wrote:
             prefix = ("Earlier batch steps may have taken effect; do not replay the whole script. " if batched else
                       "Nothing was written: every operation was a read or a navigation. ")

@@ -154,8 +154,8 @@ result = tab.snapshot()
 - **Fatal stops:** Any other failed API call—and any policy/approval refusal (`needs_user`, read-only tab, `paused_by_user`), reads included—terminates the script immediately (uncatchable). Printed output up to the failure is returned; earlier writes remain applied, so inspect the page and run only the remaining steps.
     - Tools requiring [extension approval](your-tabs.md#tools-that-need-your-approval) pause the script mid-run without consuming timeout budget.
     - Other approval holds stop with `failed_operation.recovery_tool` for `browser_recover(action="tool")`.
-    - Errors before any write note that nothing was written so a fixed script can safely rerun; hints automatically reference Python methods (`tab.snapshot()`, `tab.wait_for(...)`), and so does a `stale_ref` error's text (`stale ref, call tab.snapshot() again`).
-- **Targets that may be missing:** A click whose target matches nothing (`not_found`) or several elements (`ambiguous_target`) sends nothing, but it is an action, so it stops the script even inside `try`/`except`; the stop's `hint` says so. Check such a target first with a wait, which is catchable:
+    - Script errors and uncaught read/wait failures before any write, batch, or unknown dispatch note that nothing was written so a fixed script can safely rerun; hints automatically reference Python methods (`tab.snapshot()`, `tab.wait_for(...)`), and so does a `stale_ref` error's text (`stale ref, call tab.snapshot() again`).
+- **Missing or ambiguous action targets:** An action whose target matches nothing (`not_found`) or several elements (`ambiguous_target`) sends nothing, but it is an action, so it stops the script even inside `try`/`except`; the stop's `hint` says so. For a target that may be missing, check it first with a catchable wait; for `ambiguous_target`, verify a candidate ref or narrow the selector (a CSS `wait_for(target=...)` checks existence only, not uniqueness):
 
     ```python
     rows = []
