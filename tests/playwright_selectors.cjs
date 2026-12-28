@@ -92,6 +92,7 @@ class Element extends EventTarget {
   get name() { return this.attrs.name || ''; }
   get type() { return this.attrs.type || (this.tagName === 'BUTTON' ? 'submit' : 'text'); }
   get placeholder() { return this.attrs.placeholder || ''; }
+  get contentEditable() { return this.attrs.contenteditable || 'inherit'; }
   get hidden() { return 'hidden' in this.attrs; }
   get href() { return this.attrs.href; }
   get labels() {
@@ -101,7 +102,7 @@ class Element extends EventTarget {
     return [...root.descendants().filter(el => el.tagName === 'LABEL' && this.id && el.attrs.for === this.id),
       ...(wrapping ? [wrapping] : [])];
   }
-  get protocol() { return new URL(this.attrs.href).protocol; }
+  get protocol() { return new URL(this.attrs.href, 'https://example.test/').protocol; }
   getAttribute(key) { return this.attrs[key] ?? null; }
   hasAttribute(key) { return key in this.attrs; }
   getAttributeNames() { return Object.keys(this.attrs); }
@@ -318,8 +319,13 @@ function framePage(...fields) {
   return { html: h('html', {}, body), body, xpaths };
 }
 
-const fakeWindow = () => ({ getComputedStyle: el => ({ display: 'block', visibility: 'visible',
-  webkitTextSecurity: 'data-mask' in el.attrs ? 'disc' : 'none', getPropertyValue: () => '' }) });
+const fakeWindow = () => ({ getComputedStyle: el => ({
+  display: /\bdisplay\s*:\s*none\b/.test(el.attrs.style || '') ? 'none' : 'block',
+  visibility: /\bvisibility\s*:\s*hidden\b/.test(el.attrs.style || '') ? 'hidden' : 'visible',
+  webkitTextSecurity: 'data-mask' in el.attrs || /-webkit-text-security\s*:\s*disc/.test(el.attrs.style || '')
+    ? 'disc' : 'none',
+  getPropertyValue: () => '',
+}) });
 
 // A document over dom.html; XPath evaluations are recorded in dom.xpaths.
 function fakeDocument(dom) {
@@ -1279,6 +1285,241 @@ async function testEquivalentMatchesAreOneTarget() {
   assert.deepEqual([schedule.tag, schedule.text], ['a', 'View Student Schedule'], JSON.stringify(schedule));
 }
 
+// #840: implicit snapshot roles and role/tag collisions on CSS misses, even when the tag exists elsewhere.
+async function testImplicitRolesAndRoleTagCollisionHints() {
+  const head = h('head', {}, h('link', { rel: 'stylesheet', href: '/app.css' }));
+  const aside = h('aside', { id: 'side' }, h('a', { href: '#inside' }, 'Inside'));
+  const demoLink = h('a', { id: 'test-link', href: '#test' }, 'Test');
+  const nativeBtn = h('button', { id: 'native-btn' }, 'Other');
+  const roleBtn = h('div', { id: 'role-btn', role: 'button', 'aria-label': 'Item: Demo' }, 'Demo');
+  const hiddenAside = h('aside', { hidden: '' }, 'Hidden side');
+  const hiddenLink = h('a', { href: '#hidden', style: 'display: none' }, 'Hidden link');
+  const hiddenRoleBtn = h('div', { role: 'button', 'aria-label': 'Hidden btn', 'aria-hidden': 'true' }, 'H');
+  const maskedRoleBtn = h('div', { role: 'button', 'aria-label': 'Secret btn',
+    style: '-webkit-text-security: disc' }, 'Secret');
+  const body = h('body', {},
+    h('main', { id: 'main' },
+      aside,
+      demoLink,
+      nativeBtn,
+      h('section', { id: 'panel' }, roleBtn),
+      h('section', { id: 'other' }, h('p', {}, 'Nothing here')),
+      h('nav', { id: 'nav' }, h('a', { href: '#nav' }, 'Nav')),
+      hiddenLink, hiddenRoleBtn, maskedRoleBtn,
+    ));
+  const dom = { html: h('html', {}, head, body), body };
+  const send = load(dom);
+
+  // 1. Implicit landmark: <aside> -> complementary gives aside (and role=complementary for actions),
+  // NEVER nonexistent [role=complementary], and CSS only for query.
+  const snapMiss = await send({ action: 'getSnapshot', selector: 'complementary' });
+  assert.equal(snapMiss.code, 'not_found', JSON.stringify(snapMiss));
+  assert.match(snapMiss.hint, /use aside in CSS, or role=complementary\./);
+  assert.doesNotMatch(snapMiss.hint, /\[role=complementary\]/);
+  const queryComp = await send({ action: 'query', selector: 'complementary', fields: ['id'] });
+  assert.deepEqual(queryComp.items, []);
+  assert.match(queryComp.hint, /use aside\./);
+  assert.doesNotMatch(queryComp.hint, /role=/);
+  assert.doesNotMatch(queryComp.hint, /\[role=complementary\]/);
+  // Verified alternatives actually succeed.
+  assert.deepEqual((await send({ action: 'query', selector: 'aside', fields: ['id'] })).items,
+    [{ tag: 'aside', id: 'side' }]);
+  assert.equal('hint' in (await send({ action: 'query', selector: 'aside', fields: ['id'] })), false);
+  assert.ok((await send({ action: 'getSnapshot', selector: 'role=complementary' })).snapshot);
+
+  // Ancestor implicit role preserves descendant tag and reports the replaced ancestor tag.
+  const queryNested = await send({ action: 'query', selector: 'complementary a', fields: ['href'] });
+  assert.deepEqual(queryNested.items, []);
+  assert.match(queryNested.hint, /matching <aside>.*use aside a\./);
+  assert.doesNotMatch(queryNested.hint, /role=/);
+
+  // 2. Role/tag collision with head <link>: link[href="#test"] -> a[href="#test"], preserving [href].
+  const linkMiss = await send({ action: 'click', selector: 'link[href="#test"]' });
+  assert.equal(linkMiss.code, 'not_found', JSON.stringify(linkMiss));
+  assert.match(linkMiss.hint, /use a\[href="#test"\]\./);
+  assert.doesNotMatch(linkMiss.hint, /role=link/);
+  assert.deepEqual(demoLink.events, [], 'no automatic dispatch on miss');
+  const queryLink = await send({ action: 'query', selector: 'link[href="#test"]', fields: ['id'] });
+  assert.deepEqual(queryLink.items, []);
+  assert.match(queryLink.hint, /use a\[href="#test"\]\./);
+  assert.doesNotMatch(queryLink.hint, /role=/);
+  assert.equal((await send({ action: 'click', selector: 'a[href="#test"]' })).ok, true);
+  assert.equal(demoLink.events.filter(e => e === 'click').length, 1);
+
+  // 3. Role/tag collision with native <button> elsewhere: button[aria-label="Item: Demo"] ->
+  // [role=button][aria-label="Item: Demo"] in CSS, or role=button[name="Item: Demo"] for actions; CSS only for query.
+  const btnMiss = await send({ action: 'click', selector: 'button[aria-label="Item: Demo"]' });
+  assert.equal(btnMiss.code, 'not_found', JSON.stringify(btnMiss));
+  assert.match(btnMiss.hint, /use \[role=button\]\[aria-label="Item: Demo"\] in CSS, or role=button\[name="Item: Demo"\]\./);
+  assert.deepEqual(roleBtn.events, [], 'no automatic dispatch on miss');
+  assert.deepEqual(nativeBtn.events, [], 'native button untouched');
+  const queryBtn = await send({ action: 'query', selector: 'button[aria-label="Item: Demo"]', fields: ['id'] });
+  assert.deepEqual(queryBtn.items, []);
+  assert.match(queryBtn.hint, /use \[role=button\]\[aria-label="Item: Demo"\]\./);
+  assert.doesNotMatch(queryBtn.hint, /role=button\[name=/);
+  // Scoped version preserves scope.
+  const scopedBtnMiss = await send({ action: 'click', selector: '#panel button[aria-label="Item: Demo"]' });
+  assert.equal(scopedBtnMiss.code, 'not_found');
+  assert.match(scopedBtnMiss.hint,
+    /use #panel \[role=button\]\[aria-label="Item: Demo"\] in CSS, or #panel >> role=button\[name="Item: Demo"\]\./);
+  assert.equal((await send({ action: 'click', selector: 'role=button[name="Item: Demo"]' })).ok, true);
+  assert.equal(roleBtn.events.filter(e => e === 'click').length, 1);
+
+  // Negative controls: unrelated tag, no matching attribute value, out of scope, hidden, masked, successful CSS.
+  for (const selector of [
+    'foobar',
+    'span[aria-label="Item: Demo"]',
+    'link[href="#nope"]',
+    'button[aria-label="Nope"]',
+    '#other complementary',
+    '#nav link[href="#test"]',
+    '#other button[aria-label="Item: Demo"]',
+    'link[href="#hidden"]',
+    'button[aria-label="Hidden btn"]',
+    'button[aria-label="Secret btn"]',
+  ]) {
+    const res = await send({ action: 'click', selector });
+    assert.equal(res.code, 'not_found', `${selector}: ${JSON.stringify(res)}`);
+    assert.match(res.hint, /No element matches; take a new browser_snapshot/, `${selector}: ${res.hint}`);
+    const q = await send({ action: 'query', selector, fields: ['id'] });
+    assert.equal('hint' in q, false, `query ${selector} should have no hint: ${JSON.stringify(q)}`);
+  }
+  // Hidden-only implicit landmark is never suggested.
+  const hiddenBody = h('body', {}, hiddenAside);
+  const sendHidden = load({ html: h('html', {}, hiddenBody), body: hiddenBody });
+  assert.match((await sendHidden({ action: 'getSnapshot', selector: 'complementary' })).hint,
+    /No element matches; take a new browser_snapshot/);
+  assert.equal('hint' in (await sendHidden({ action: 'query', selector: 'complementary' })), false);
+
+  // Negative control: multiple candidates (implicit duplicates, multiple tags for heading, explicit duplicates).
+  const dupBody = h('body', {},
+    h('aside', {}, 'A'), h('aside', {}, 'B'),
+    h('h1', {}, 'H1'), h('h2', {}, 'H2'),
+    h('a', { href: '#dup' }, 'L1'), h('a', { href: '#dup' }, 'L2'),
+    h('button', {}, 'Native'),
+    h('div', { role: 'button', 'aria-label': 'Dup' }, 'D1'),
+    h('div', { role: 'button', 'aria-label': 'Dup' }, 'D2'));
+  const sendDup = load({ html: h('html', {}, h('head', {}, h('link', { href: '/x.css' })), dupBody), body: dupBody });
+  for (const selector of ['complementary', 'heading', 'link[href="#dup"]', 'button[aria-label="Dup"]']) {
+    const res = await sendDup({ action: 'click', selector });
+    assert.equal(res.code, 'not_found', selector);
+    assert.match(res.hint, /No element matches; take a new browser_snapshot/, `${selector}: ${res.hint}`);
+    assert.equal('hint' in (await sendDup({ action: 'query', selector })), false, `query ${selector}`);
+  }
+
+  // #628 compatibility: bare role tag with no native tag and explicit role attributes still reports count,
+  // while respecting scope.
+  const cardsBody = h('body', {},
+    h('aside', {}, 'Side'),
+    h('main', {},
+      h('div', { role: 'article' }, 'Card 1'),
+      h('div', { role: 'article' }, 'Card 2')));
+  const sendCards = load({ html: h('html', {}, cardsBody), body: cardsBody });
+  for (const selector of ['article', 'main article']) {
+    const q = await sendCards({ action: 'query', selector });
+    assert.match(q.hint, /2 elements have role="article"/, selector);
+    assert.ok(q.hint.endsWith('use [role=article].'), q.hint);
+  }
+  assert.equal('hint' in (await sendCards({ action: 'query', selector: 'aside article' })), false,
+    'out-of-scope #628 tag gives no hint');
+  const nthClick = await sendCards({ action: 'click', selector: 'article >> nth=0' });
+  assert.equal(nthClick.code, 'not_found');
+  assert.ok(nthClick.hint.includes('[role=article] in CSS, or role=article.'), nthClick.hint);
+}
+
+// #842: on simple text= misses, distinguish an icon button's accessible name from visible DOM text.
+async function testTextMissIconButtonNameHint() {
+  const addBtn = h('button', { id: 'add-btn', 'aria-label': 'Add' }, h('svg', {}));
+  const roleClose = h('div', { id: 'close-btn', role: 'button', 'aria-label': 'Close' }, h('svg', {}));
+  const titleBtn = h('button', { id: 'title-btn', title: 'Archive' }, h('svg', {}));
+  const svgTitleBtn = h('button', { id: 'svg-title-btn' }, h('svg', {}, h('title', {}, 'Refresh')));
+  const visibleBtn = h('button', { id: 'save-btn' }, 'Save');
+  const partialBtn = h('button', { id: 'partial-btn', 'aria-label': 'Add item' }, h('svg', {}));
+  const linkOnly = h('a', { id: 'only-link', href: '#go', 'aria-label': 'OnlyLink' }, h('svg', {}));
+  const hiddenBtn = h('button', { id: 'hidden-btn', 'aria-label': 'HiddenAct', hidden: '' }, h('svg', {}));
+  const displayNoneBtn = h('button', { id: 'none-btn', 'aria-label': 'NoneAct', style: 'display: none' }, h('svg', {}));
+  const ariaHiddenBtn = h('button', { id: 'ah-btn', 'aria-label': 'AriaHiddenAct', 'aria-hidden': 'true' }, h('svg', {}));
+  const maskedSvgBtn = h('button', { id: 'masked-svg' },
+    h('svg', {}, h('title', { style: '-webkit-text-security: disc' }, 'hunter2')));
+  const maskedRegionBtn = h('div', { contenteditable: 'true', style: '-webkit-text-security: disc' },
+    h('button', { id: 'masked-region-btn', 'aria-label': 'SecretEdit' }, h('svg', {})));
+  const sidebarDup = h('button', { id: 'side-dup', 'aria-label': 'Filter' }, h('svg', {}));
+  const mainDup = h('button', { id: 'main-dup', 'aria-label': 'Filter' }, h('svg', {}));
+  const body = h('body', {},
+    h('aside', { id: 'sidebar' }, addBtn, sidebarDup),
+    h('main', { id: 'main' }, roleClose, titleBtn, svgTitleBtn, visibleBtn, partialBtn, linkOnly,
+      hiddenBtn, displayNoneBtn, ariaHiddenBtn, maskedSvgBtn, maskedRegionBtn, mainDup),
+    h('div', { id: 'empty' }, h('span', {}, 'Nothing')));
+  const dom = { html: h('html', {}, body), body };
+  const send = load(dom);
+
+  // Positive: unquoted, case-insensitive, quoted, single-quoted, role=button, title, svg title.
+  for (const [selector, expectedRole] of [
+    ['text=Add', 'role=button[name="Add"]'],
+    ['text=add', 'role=button[name="Add"]'],
+    ['text="Add"', 'role=button[name="Add"]'],
+    ["text='Add'", 'role=button[name="Add"]'],
+    ['text="add"i', 'role=button[name="Add"]'],
+    ['text=Close', 'role=button[name="Close"]'],
+    ['text=Archive', 'role=button[name="Archive"]'],
+    ['text=Refresh', 'role=button[name="Refresh"]'],
+  ]) {
+    const res = await send({ action: 'click', selector });
+    assert.equal(res.code, 'not_found', `${selector}: ${JSON.stringify(res)}`);
+    assert.match(res.hint, /visible DOM text.*accessible name/i, `${selector}: ${res.hint}`);
+    assert.ok(res.hint.includes(`use its snapshot ref or ${expectedRole}.`), `${selector}: ${res.hint}`);
+  }
+  assert.ok(body.descendants().every(el => el.events.length === 0), 'zero events dispatched on text= misses');
+
+  // Positive scoped: duplicate on full page, but unique inside #sidebar.
+  const scopedRes = await send({ action: 'click', selector: '#sidebar >> text=Filter' });
+  assert.equal(scopedRes.code, 'not_found', JSON.stringify(scopedRes));
+  assert.ok(scopedRes.hint.includes('use its snapshot ref or #sidebar >> role=button[name="Filter"].'),
+    scopedRes.hint);
+  assert.equal((await send({ action: 'click', selector: '#sidebar >> role=button[name="Filter"]' })).ok, true);
+  assert.deepEqual([sidebarDup.events.filter(e => e === 'click').length,
+    mainDup.events.filter(e => e === 'click').length], [1, 0]);
+
+  // Verified suggested selector works when caller uses it.
+  assert.equal((await send({ action: 'click', selector: 'role=button[name="Add"]' })).ok, true);
+  assert.equal(addBtn.events.filter(e => e === 'click').length, 1);
+
+  // Normal visible text succeeds normally without miss diagnostics.
+  assert.equal((await send({ action: 'click', selector: 'text=Save' })).ok, true);
+  assert.equal(visibleBtn.events.filter(e => e === 'click').length, 1);
+
+  // Negative controls: absent, partial substring, strict wrong case, regex, duplicate, hidden,
+  // out of scope, non-button, redacted.
+  for (const selector of [
+    'text=Missing',
+    'text=Add it',
+    'text="add"',
+    'text=/Add/i',
+    'text=Filter',
+    'text=HiddenAct',
+    'text=NoneAct',
+    'text=AriaHiddenAct',
+    '#empty >> text=Add',
+    '#missing >> text=Add',
+    'text=OnlyLink',
+    'text=hunter2',
+    'text=SecretEdit',
+  ]) {
+    const res = await send({ action: 'click', selector });
+    assert.equal(res.code, 'not_found', `${selector}: ${JSON.stringify(res)}`);
+    assert.match(res.hint, /No element matches; take a new browser_snapshot/, `${selector}: ${res.hint}`);
+  }
+
+  // Bounded cap: pages with more than 500 buttons skip scanning without guessing.
+  const manyButtons = Array.from({ length: 505 }, (_, i) =>
+    h('button', { 'aria-label': i === 0 ? 'UniqueOne' : `Btn ${i}` }, h('svg', {})));
+  const hugeBody = h('body', {}, ...manyButtons);
+  const sendHuge = load({ html: h('html', {}, hugeBody), body: hugeBody });
+  const capped = await sendHuge({ action: 'click', selector: 'text=UniqueOne' });
+  assert.equal(capped.code, 'not_found');
+  assert.match(capped.hint, /No element matches; take a new browser_snapshot/);
+}
+
 (async () => {
   await testReportedSelectorsResolve();
   await testPlaywrightSelectorsStayStrict();
@@ -1301,5 +1542,7 @@ async function testEquivalentMatchesAreOneTarget() {
   await testXPathGuardCoversShadowRootsAndFrames();
   await testScriptTextNeverMatchesAndShadowTextDoes();
   await testEquivalentMatchesAreOneTarget();
+  await testImplicitRolesAndRoleTagCollisionHints();
+  await testTextMissIconButtonNameHint();
   console.log('Playwright selector checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -117,10 +117,19 @@ STATE = """JSON.stringify({clicked: JSON.parse(document.documentElement.dataset.
 RESET = "document.documentElement.dataset.clicked = '[]'"
 
 
+MISS_PAGE = """<!doctype html><title>Miss diagnostics</title><link href="/other" rel="help">
+<aside>Sidebar</aside><a href="#test">Test</a>
+<button aria-label="Add"><svg></svg></button><div role="button" aria-label="Item: Demo">Demo</div>
+<button hidden aria-label="Private"></button>
+<button aria-label="Duplicate"></button><button aria-label="Duplicate"></button>
+<script>document.addEventListener('click', () => document.body.dataset.clicked = 'yes')</script>"""
+
+
 class _Page(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
-        body = {"/gallery": GALLERY, "/shadow": SHADOW, "/equivalent": EQUIVALENT}.get(path, PAGE).encode()
+        body = {"/gallery": GALLERY, "/shadow": SHADOW, "/equivalent": EQUIVALENT,
+                "/miss": MISS_PAGE}.get(path, PAGE).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -149,6 +158,27 @@ class RealBrowserPlaywrightSelectorTests(harness.RealBrowserTestCase):
 
     def state(self, tab):
         return json.loads(self.call("/api/js", {"tabId": tab, "code": STATE})["result"])
+
+    def test_selector_hints_never_activate_the_suggested_target(self):
+        tab = self.open_tab(self.page.origin + "/miss")
+        for selector, alternative in [('complementary', 'aside'), ('link[href="#test"]', 'a[href='),
+                                      ('button[aria-label="Item: Demo"]', 'role=button'),
+                                      ('text=Add', 'role=button')]:
+            with self.subTest(selector=selector):
+                result = self.call('/api/click', {'tabId': tab, 'selector': selector})
+                self.assert_error(result, 'not_found', True)
+                self.assertIn(alternative, result['hint'])
+        for selector in ('text=Private', 'text=Duplicate', 'text=Absent'):
+            with self.subTest(selector=selector):
+                result = self.call('/api/click', {'tabId': tab, 'selector': selector})
+                self.assert_error(result, 'not_found', True)
+                self.assertNotIn('role=button', result['hint'])
+        clicked = self.call('/api/js', {'tabId': tab, 'code': "document.body.dataset.clicked || 'no'"})
+        self.assertEqual(clicked['result'], 'no')
+        stopped = asyncio.run(script_runner.run_python(
+            "tab.click('button[aria-label=Add]')\ntab.click('text=Add')", _SuiteBridge(self.call), tab_id=tab))
+        self.assertIn('role=button', stopped['failed_operation']['hint'])
+        self.assertIn('do not replay', stopped['hint'].lower())
 
     def test_reported_selectors_click_their_one_target(self):
         tab = self.open_tab(self.page.origin + "/")
