@@ -2912,11 +2912,17 @@
   // MouseEvent.button and the held-buttons bit of left, middle and right.
   const MOUSE_BUTTONS = { left: [0, 1], middle: [1, 4], right: [2, 2] };
 
-  // Modifier flags for mouse events; ControlOrMeta is Meta on macOS, else Control.
+  // Valid mouse modifier names (#843); ControlOrMeta is Meta on macOS, else Control.
+  const MOUSE_MODIFIERS = ['Alt', 'Control', 'ControlOrMeta', 'Meta', 'Shift'];
   function modifierFlags(modifiers) {
-    const names = new Set(modifiers || []);
-    const meta = names.has('Meta') || (names.has('ControlOrMeta') && /Mac/.test(navigator.platform));
-    const ctrl = names.has('Control') || (names.has('ControlOrMeta') && !meta);
+    const names = Array.isArray(modifiers) || modifiers == null ? new Set(modifiers) : null;
+    if (!names || [...names].some(name => !MOUSE_MODIFIERS.includes(name))) {
+      return { error: 'Invalid mouse modifiers', code: 'invalid_argument', retryable: false,
+        hint: `Use exact canonical names in a list: ${MOUSE_MODIFIERS.join(', ')}.` };
+    }
+    const isMac = names.has('ControlOrMeta') && /Mac/.test(navigator.platform);
+    const meta = names.has('Meta') || (names.has('ControlOrMeta') && isMac);
+    const ctrl = names.has('Control') || (names.has('ControlOrMeta') && !isMac);
     return { altKey: names.has('Alt'), ctrlKey: ctrl, metaKey: meta, shiftKey: names.has('Shift') };
   }
 
@@ -2931,6 +2937,7 @@
     if (hold.error) return hold;
     const [buttonIndex, buttonBit] = MOUSE_BUTTONS[button];
     const flags = modifierFlags(modifiers);
+    if (flags.error) return flags;
     // A user's middle or Ctrl/Cmd click opens a link in a new tab; a synthetic one never does,
     // so newTabLink asks the background to, unless the page cancelled the click (#223).
     const newTab = button === 'middle' || (button === 'left' && (flags.ctrlKey || flags.metaKey));
@@ -6896,12 +6903,14 @@
   }
 
   function doubleClick(selector, first, modifiers) {
+    const flags = modifierFlags(modifiers);
+    if (flags.error) return flags;
     const el = resolveTarget(selector, null, { first, pointer: true });
     if (!el) return notFound();
     el.scrollIntoView({ behavior: 'instant', block: 'center' });
     const r = el.getBoundingClientRect();
     const init = { bubbles: true, cancelable: true, composed: true, view: el.ownerDocument?.defaultView || window,
-      clientX: r.x + r.width/2, clientY: r.y + r.height/2, button: 0, ...modifierFlags(modifiers) };
+      clientX: r.x + r.width/2, clientY: r.y + r.height/2, button: 0, ...flags };
     lastActedElement = el;
     watchPopups(el);
     for (const type of ['mousedown', 'mouseup', 'click', 'mousedown', 'mouseup', 'click']) {

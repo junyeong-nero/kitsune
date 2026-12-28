@@ -48,6 +48,8 @@ import sys
 from contextvars import ContextVar
 from pathlib import Path
 
+from .browser import _mouse_modifiers
+
 SCHEMAS = {tool["name"]: tool for tool in
            json.loads(Path(__file__).with_name("playwright_tools.json").read_text(encoding="utf-8"))["tools"]}
 
@@ -711,6 +713,10 @@ def browser_click(target: str, element: str | None = None, doubleClick: bool | N
                   confirm_token: str | None = None, hold_ms: int = 0) -> dict:
     if problem := k._pointer_ms_error("hold_ms", hold_ms):
         return problem
+    try:
+        modifiers = _mouse_modifiers(modifiers)
+    except (TypeError, ValueError) as error:
+        return {"error": "Invalid mouse modifiers", "code": "invalid_argument", "retryable": False, "hint": str(error)}
     _clicked[_current_tab] = target
     selector, ref = _selector(target)
     body = {"selector": selector}

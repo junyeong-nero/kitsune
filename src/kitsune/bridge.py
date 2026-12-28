@@ -2279,8 +2279,8 @@ _REPEAT_UNSAFE_ACTIONS = WRITE_ACTIONS | {"uploadCommit", "focusElement", "blurE
 # (not_supported).
 _PERSISTENT_FAILURE_CODES = {"error_page", "ambiguous_target", "unsupported_selector", "needs_user", "user_tab",
                              "user_tab_read_only", "invalid_tab_id", "invalid_window_id", "window_unavailable",
-                             "invalid_coordinates", "permission_required", "unknown_action", "invalid_url",
-                             "wrong_element_type", "no_such_option", "background_tab", "paused_by_user",
+                             "invalid_argument", "invalid_coordinates", "permission_required", "unknown_action",
+                             "invalid_url", "wrong_element_type", "no_such_option", "background_tab", "paused_by_user",
                              "not_supported"}
 
 

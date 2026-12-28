@@ -54,6 +54,9 @@ _QUERY_BOUNDS_SHAPE = ("a query row's bounds is [x, y, width, height]: x, y, wid
                        "tab.bounds(target) returns the dict")
 # The extension presses a repeated key a task apart, within one request (#311, #826).
 KEYPRESS_MAX_REPEAT = 100
+# Valid mouse modifier names for synthetic clicks (#843).
+_MOUSE_MODIFIERS = ("Alt", "Control", "ControlOrMeta", "Meta", "Shift")
+_MOUSE_MODIFIERS_HINT = f"Use exact canonical names in a list: {', '.join(_MOUSE_MODIFIERS)}."
 
 
 class _QueryBounds(list):
@@ -95,6 +98,17 @@ def _drag_offset(offset, name: str) -> dict | None:
         raise TypeError(f"{name} must be (dx, dy), two numbers of pixels from the element's top-left corner, "
                         f"not {offset!r}")
     return {"x": offset[0], "y": offset[1]}
+
+
+def _mouse_modifiers(modifiers) -> list[str] | None:
+    """Validate synthetic click modifiers before anything is sent (#843)."""
+    if modifiers is None:
+        return None
+    if not isinstance(modifiers, list) or not all(isinstance(mod, str) for mod in modifiers):
+        raise TypeError(f"modifiers must be a list of strings. {_MOUSE_MODIFIERS_HINT}")
+    if any(mod not in _MOUSE_MODIFIERS for mod in modifiers):
+        raise ValueError(f"Invalid mouse modifier. {_MOUSE_MODIFIERS_HINT}")
+    return list(modifiers)
 
 
 def _action_target(target: str) -> dict:
@@ -1142,10 +1156,11 @@ class Tab:
         if unsupported:
             raise TypeError(f"Tab.click() got an unexpected keyword argument {next(iter(unsupported))!r}")
         body = _action_target(target)
+        valid_modifiers = _mouse_modifiers(modifiers)
         if button is not None:
             body["button"] = button
-        if modifiers:
-            body["modifiers"] = modifiers
+        if valid_modifiers:
+            body["modifiers"] = valid_modifiers
         if hold_ms:
             body["holdMs"] = hold_ms
         return self._action("/api/click", body, wait=wait, timeout=timeout, expect=expect, first=first,

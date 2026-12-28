@@ -590,6 +590,50 @@ class TabRequestTests(BridgeTestCase):
             self.tab.click("#board", offset=(2, 3))
         self.assertEqual(self.bridge.requests, [])
 
+    def test_click_modifiers_validate_before_sending_and_accept_canonical_names(self):
+        # #843: valid unmodified, single, combined, and platform-specific ControlOrMeta clicks forward cleanly.
+        for modifiers, expected in (
+            (None, {"selector": "#go", "tabId": 7}),
+            ([], {"selector": "#go", "tabId": 7}),
+            (["Shift"], {"selector": "#go", "modifiers": ["Shift"], "tabId": 7}),
+            (["Shift", "Control"], {"selector": "#go", "modifiers": ["Shift", "Control"], "tabId": 7}),
+            (["Alt", "Meta"], {"selector": "#go", "modifiers": ["Alt", "Meta"], "tabId": 7}),
+            (["ControlOrMeta"], {"selector": "#go", "modifiers": ["ControlOrMeta"], "tabId": 7}),
+        ):
+            with self.subTest(valid=modifiers):
+                self.tab.click("#go", modifiers=modifiers)
+                self.assertEqual(self.bridge.last.route, "/api/click")
+                self.assertEqual(self.bridge.last.body, expected)
+
+        self.bridge.requests.clear()
+        for bad in (["shift"], ["Shfit"], ["Shift", "ctrl"], ["Cmd"], ["Control+Shift"], [""]):
+            with self.subTest(invalid_name=bad), self.assertRaises(ValueError) as raised:
+                self.tab.click("#go", modifiers=bad)
+            message = str(raised.exception)
+            for canonical in ("Alt", "Control", "ControlOrMeta", "Meta", "Shift"):
+                self.assertIn(canonical, message)
+        for bad in ("Shift", "", {"shift": True}, {}, 123, False, ("Shift",), [123], [None], ["Shift", 123]):
+            with self.subTest(wrong_type=bad), self.assertRaises(TypeError) as raised:
+                self.tab.click("#go", modifiers=bad)
+            message = str(raised.exception)
+            for canonical in ("Alt", "Control", "ControlOrMeta", "Meta", "Shift"):
+                self.assertIn(canonical, message)
+        self.assertEqual(self.bridge.requests, [], "invalid modifiers must never send a click")
+
+        # Core playwright_tools.browser_click also rejects invalid modifiers for click and doubleClick before posting.
+        with patch.object(tools, "client", self.browser.client), \
+             patch.object(playwright_tools, "_current_tab", 7), \
+             patch.object(playwright_tools, "_clicked", {}):
+            for double_click in (False, True):
+                for bad in (["shift"], ["Shfit"], ["Shift", "ctrl"], "Shift", "", {"shift": True}, {}, False, [123]):
+                    with self.subTest(playwright=bad, double_click=double_click):
+                        result = playwright_tools.browser_click(target="#go", doubleClick=double_click, modifiers=bad)
+                        self.assertEqual(result["code"], "invalid_argument")
+                        self.assertIs(result["retryable"], False)
+                        for canonical in ("Alt", "Control", "ControlOrMeta", "Meta", "Shift"):
+                            self.assertIn(canonical, result["hint"])
+        self.assertEqual(self.bridge.requests, [], "invalid playwright_tools modifiers must never send a click")
+
     def test_a_drag_offset_that_is_not_two_numbers_raises_a_type_error_and_nothing_is_sent(self):
         for offset in ((1,), (1, 2, 3), {"x": 1, "y": 2}, "10,20", (True, 1), (float("nan"), 1), (None, 1)):
             with self.subTest(offset=offset), self.assertRaises(TypeError) as raised:

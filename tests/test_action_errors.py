@@ -118,6 +118,25 @@ class RetryActionTests(unittest.TestCase):
         self.assertEqual(result, {"ok": True, "attempts": 2, "result": {"ok": True}})
         self.assertEqual(send.await_count, 2)
 
+    def test_invalid_click_modifiers_are_never_retried_and_not_marked_unknown(self):
+        # #843: invalid_argument from modifier validation is persistent and never auto-retried.
+        invalid = {
+            "error": 'Invalid mouse modifier: "shift"',
+            "code": "invalid_argument",
+            "retryable": False,
+            "hint": "Use exact canonical names in a list: Alt, Control, ControlOrMeta, Meta, Shift.",
+        }
+        command = {"action": "retry", "command": {"action": "click", "selector": "#go", "modifiers": ["shift"]},
+                   "maxAttempts": 3, "backoffMs": 0}
+        with patch.object(bridge, "_check_policy", return_value=None), \
+             patch.object(bridge, "_invalidate_cache_for_action"), \
+             patch.object(bridge, "send_to_extension", new_callable=AsyncMock,
+                          side_effect=[invalid, {"ok": True}]) as send:
+            result = asyncio.run(bridge.run_command(command))
+        self.assertEqual(result, {"ok": False, "attempts": 1, "result": invalid, "reason": "not retryable"})
+        send.assert_awaited_once_with("click", {"selector": "#go", "modifiers": ["shift"]})
+        self.assertEqual(bridge._result_status(invalid), "failed")
+
     def test_unclassified_errors_keep_previous_retry_behavior(self):
         result, send = self.run_retry([{"error": "boom"}] * 3)
         self.assertEqual(result, {"ok": False, "attempts": 3, "result": {"error": "boom"}})

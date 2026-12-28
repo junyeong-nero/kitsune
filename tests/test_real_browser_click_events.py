@@ -7,11 +7,13 @@ records every link visit and form submission, which proves activation server-sid
 """
 from http.server import BaseHTTPRequestHandler
 import json
+import sys
 import threading
 import time
 import unittest
 from urllib.parse import urlparse
 
+import kitsune
 import real_browser_harness as harness
 
 PAGE = """<!doctype html><title>click events</title>
@@ -25,9 +27,9 @@ PAGE = """<!doctype html><title>click events</title>
 <pre id="log"></pre>
 <script>
   const props = ['type', 'isTrusted', 'clientX', 'clientY', 'button', 'buttons', 'detail',
-                 'pointerId', 'pointerType'];
+                 'pointerId', 'pointerType', 'altKey', 'ctrlKey', 'metaKey', 'shiftKey'];
   for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove',
-                      'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+                      'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick']) {
     document.addEventListener(type, event => {
       const entry = Object.fromEntries(props.map(name => [name, name in event ? event[name] : null]));
       entry.target = event.target.id;
@@ -194,6 +196,91 @@ class RealBrowserClickEventTests(harness.RealBrowserTestCase):
 
         plain = self.assert_ok(self.call("/api/click", {"tabId": tab, "selector": "#ok"}))
         self.assertNotIn("hint", plain)
+
+    def test_mouse_modifiers_reject_invalid_lists_with_zero_events_and_dispatch_valid_flags(self):
+        # #843: valid clicks/double-clicks carry exact modifier flags; invalid lists dispatch zero events.
+        tab_id = self.open_tab(self.site.origin + "/")
+        is_mac = sys.platform == "darwin"
+
+        def clear_log():
+            self.call("/api/js", {"tabId": tab_id, "code": "document.getElementById('log').textContent = ''"})
+
+        # Valid unmodified, single, combined, and platform-specific ControlOrMeta clicks via bridge & extension.
+        valid_cases = [
+            ([], False, False, False, False),
+            (["Shift"], False, False, False, True),
+            (["Shift", "Control"], False, True, False, True),
+            (["Alt", "Meta"], True, False, True, False),
+            (["ControlOrMeta"], False, not is_mac, is_mac, False),
+        ]
+        for modifiers, alt, ctrl, meta, shift in valid_cases:
+            with self.subTest(valid_click=modifiers):
+                clear_log()
+                self.assert_ok(self.call("/api/click", {
+                    "tabId": tab_id, "selector": "#go", "includeSnapshot": False, "modifiers": modifiers,
+                }))
+                events = [e for e in self.state(tab_id)["events"] if e["target"] == "go"]
+                clicks = [e for e in events if e["type"] == "click"]
+                self.assertEqual(len(clicks), 1, events)
+                click = clicks[0]
+                self.assertEqual((click["altKey"], click["ctrlKey"], click["metaKey"], click["shiftKey"]),
+                                 (alt, ctrl, meta, shift))
+
+        # Valid modified double-click.
+        clear_log()
+        self.assert_ok(self.call("/api/double-click", {
+            "tabId": tab_id, "selector": "#go", "includeSnapshot": False, "modifiers": ["Shift", "Control"],
+        }))
+        dbl_events = [e for e in self.state(tab_id)["events"] if e["target"] == "go"]
+        dblclicks = [e for e in dbl_events if e["type"] == "dblclick"]
+        self.assertEqual(len(dblclicks), 1, dbl_events)
+        self.assertEqual((dblclicks[0]["shiftKey"], dblclicks[0]["ctrlKey"]), (True, True))
+
+        # Invalid modifier lists rejected before any pointerdown/mousedown/click/dblclick event.
+        invalid_cases = [
+            ["shift"],
+            ["Shfit"],
+            ["Shift", "ctrl"],
+            ["Shift", 123],
+            "Shift",
+            {"shift": True},
+            123,
+            False,
+        ]
+        for route in ("/api/click", "/api/double-click"):
+            for bad in invalid_cases:
+                with self.subTest(route=route, invalid=bad):
+                    clear_log()
+                    result = self.call(route, {
+                        "tabId": tab_id, "selector": "#go", "includeSnapshot": False, "modifiers": bad,
+                    })
+                    self.assertNotIn("ok", result, result)
+                    self.assertEqual(result.get("code"), "invalid_argument", result)
+                    self.assertIs(result.get("retryable"), False, result)
+                    for canonical in ("Alt", "Control", "ControlOrMeta", "Meta", "Shift"):
+                        self.assertIn(canonical, result.get("hint", ""), result)
+                    events = self.state(tab_id)["events"]
+                    dispatched = [e["type"] for e in events
+                                  if e["type"] in ("pointerdown", "mousedown", "click", "dblclick")]
+                    self.assertEqual(dispatched, [], f"unexpected events for {route} {bad!r}: {events}")
+                    self.assertEqual(events, [], f"expected zero events for {route} {bad!r}: {events}")
+
+        # Python API Tab.click path against the live browser: valid succeeds, invalid raises with zero events.
+        # Use the same bridge client identity that opened the fixture tab.
+        class SuiteClient:
+            def request(_, method, route, *, json, timeout):
+                return self.call(route, json)
+
+        py_tab = kitsune.Browser(SuiteClient()).tab(tab_id)
+        clear_log()
+        with self.assertRaises(ValueError):
+            py_tab.click("#go", modifiers=["shift"])
+        with self.assertRaises(TypeError):
+            py_tab.click("#go", modifiers={"shift": True})
+        self.assertEqual(self.state(tab_id)["events"], [])
+        py_tab.click("#go", modifiers=["Shift", "Control"])
+        clicks = [e for e in self.state(tab_id)["events"] if e["target"] == "go" and e["type"] == "click"]
+        self.assertEqual([(e["shiftKey"], e["ctrlKey"]) for e in clicks], [(True, True)])
 
 
 if __name__ == "__main__":
