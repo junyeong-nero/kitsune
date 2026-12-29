@@ -40,7 +40,7 @@ for i in range(start, len(urls)):  # start = 0; resume at the last printed index
 **Look.** Inspect before choosing a target you don't know yet:
 
 ```python
-result = tab.snapshot("main")          # tree with refs such as e12; text=True adds text lines
+result = tab.snapshot("main")  # text=True adds text; compact=True shows e12 button "Save" instead of [ref=e12]
 ```
 
 `tab.find("login button")` ranks elements by a description. `tab.query(css, fields=[...], limit=...)`

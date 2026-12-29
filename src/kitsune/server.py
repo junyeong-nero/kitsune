@@ -707,6 +707,7 @@ def _omit_unchanged_previews(value: str | None) -> bool:
 
 
 OMIT_UNCHANGED_PREVIEWS = _omit_unchanged_previews(os.environ.get("KITSUNE_OMIT_UNCHANGED_PREVIEWS"))
+COMPACT_OPERATIONS = os.environ.get("KITSUNE_COMPACT_OPERATIONS") == "1"
 
 # Code-first surface: composition, which returns images too, plus the handoff request and direct recovery.
 # See docs/tools.md.
@@ -985,6 +986,19 @@ def _cancelled_scripts(scripts: list[dict]) -> dict | None:
 
 def session_tools(session) -> set[str]:
     return _SESSION_TOOLS.get(session, set()) if session is not None else set()
+
+
+def _compact_success_trace(result):
+    """Factor out repeated fields only on the wire; leave recovery records untouched."""
+    ops = result.get("operations")
+    if not result.get("ok") or not isinstance(ops, list) or len(ops) < 2:
+        return result
+    tab_id = ops[0].get("tab_id")
+    if tab_id is None or any(op.keys() != {"route", "status", "tab_id"} or op["status"] != "ok"
+                             or op["tab_id"] != tab_id for op in ops):
+        return result
+    trace = {"status": "ok", "tab_id": tab_id, "routes": [op["route"] for op in ops]}
+    return {**result, "operations": trace}
 
 
 def _compact_json(result) -> TextContent:
@@ -1948,6 +1962,8 @@ async def browser_run_python(
         named = _SESSION_HELPERS.setdefault(session, set()) if session is not None else set()
         if line := await anyio.to_thread.run_sync(_helpers_hint, used_tabs, named):
             result["helpers"] = line
+    if COMPACT_OPERATIONS:
+        result = _compact_success_trace(result)
     return CallToolResult(content=[*shown, _compact_json(result)], isError=_failed(result))
 
 

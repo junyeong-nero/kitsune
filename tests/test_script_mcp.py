@@ -69,10 +69,11 @@ print(json.dumps(asyncio.run(main())))
 
 
 class ScriptMcpTests(unittest.TestCase):
-    def probe(self, enabled):
+    def probe(self, enabled, *, compact=False):
         """enabled None leaves KITSUNE_SCRIPTING unset."""
         # #743: KITSUNE_HELPERS=0, so results do not depend on the developer's ~/.kitsune/helpers.
         env = {**{key: value for key, value in os.environ.items() if key != "KITSUNE_SCRIPTING"}, "KITSUNE_HELPERS": "0"}
+        env['KITSUNE_COMPACT_OPERATIONS'] = '1' if compact else '0'
         if enabled is not None:
             env["KITSUNE_SCRIPTING"] = "1" if enabled else "0"
         reply = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True, timeout=30)
@@ -303,6 +304,28 @@ class ScriptMcpTests(unittest.TestCase):
         for guidance in ("r['snapshot'] holds what changed, with refs", "the new page after navigating",
                          "prints nothing and sets no result returns its last action's snapshot"):
             self.assertIn(guidance, description)
+
+    def test_compact_trace_is_opt_in_and_keeps_route_order(self):
+        result = self.probe(True, compact=True)
+        self.assertEqual(result['example_result']['operations'], {
+            'status': 'ok', 'tab_id': 7, 'routes': ['/api/fill', '/api/click']})
+        self.assertIsInstance(result['failed']['operations'], list)
+
+    def test_compact_trace_preserves_special_entries_and_recovery(self):
+        from kitsune.server import _compact_success_trace
+        op = {'route': '/api/click', 'tab_id': 7, 'status': 'ok'}
+        for extra in ({'tab_id': 8}, {'method': 'GET'}, {'status': 'failed'}, {'status': 'unknown'},
+                      {'remapped': True}, {'dialog': {}}, {'future_field': 1}):
+            payload = {'ok': True, 'operations': [op, {**op, **extra}]}
+            self.assertIs(_compact_success_trace(payload), payload)
+        for payload in ({'ok': False, 'operations': [op, op]}, {'ok': True, 'operations': [op]},
+                        {'ok': True, 'operations': {'count': 20}}):
+            self.assertIs(_compact_success_trace(payload), payload)
+        payload = {'ok': True, 'operations': [op, op], 'previous_script': {'operations': [op, op]}}
+        reply = _compact_success_trace(payload)
+        self.assertEqual(reply['operations']['routes'], ['/api/click', '/api/click'])
+        self.assertEqual(reply['previous_script']['operations'], [op, op])
+        self.assertEqual(payload['operations'], [op, op])
 
     def test_mcp_reports_results_errors_and_never_checkpoints_the_whole_script(self):
         result = self.probe(True)
