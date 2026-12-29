@@ -181,7 +181,9 @@ class ScriptMcpTests(unittest.TestCase):
                           "browser.new_tab(url) -> Tab", "back(); close();",
                           # #698: scripts return the screenshot browser_take_screenshot returned.
                           "or an image: result = tab.screenshot(preview=True)",
-                          "tab.snapshot(target=None, max_depth=None, text=False) -> str", "text() -> str",
+                          "tab.snapshot(target=None, max_depth=None, text=False, compact=False) -> str",
+                          'use compact=True for display (e12 button "Save"); omit compact to parse [ref=...]',
+                          "text() -> str",
                           "forms() -> list[dict]", "info() -> dict", "find(query: a description) -> list[dict]",
                           "query(selector: CSS, fields=None, limit=None: 50) -> list[dict]", "fill(target, value) replaces",
                           "type(target, text) appends", "select_option(target, value, by_text=False)",

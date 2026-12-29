@@ -1898,27 +1898,23 @@ async def browser_run_python(
                                min_length=1, max_length=64000)],
     timeout: Annotated[float, Field(description="Seconds incl. browser calls (max 120). Checkpoint long writes.", gt=0, le=120)] = 30,
 ) -> CallToolResult:
-    """Browse in Python, many steps per call. Trusted local Python with host file/network
-    access, NOT a sandbox. Variables reset each call; tabs persist; time/re/json are preloaded. Return
-    JSON in result or print it (16 KB in all: filter in Python, state coverage), or an image:
-    result = tab.screenshot(preview=True). tab is the current, else the viewed tab (None if several windows).
-    browser.tabs() -> list[dict] (id, url, title, owned); browser.tab(t["id"]) -> Tab;
-    browser.new_tab(url) -> Tab; tab never changes, so later scripts use browser.tab(tab_id).
-    Targets: refs (e12), CSS, text=, role=.
-    Reads: tab.snapshot(target=None, max_depth=None, text=False) -> str; text() -> str;
-    forms() -> list[dict]; info() -> dict; find(query: a description) -> list[dict];
-    query(selector: CSS, fields=None, limit=None: 50) -> list[dict].
+    """Browse in Python, many steps/call. Host files/network, NOT a sandbox. Vars reset/call; tabs persist;
+    time/re/json are preloaded. Return JSON in result or print (16 KB: filter in Python, state coverage),
+    or an image: result = tab.screenshot(preview=True). tab is the current, else the viewed tab (None if >1 window).
+    browser.tabs() -> list[dict] (id, url, title, owned); browser.tab(t["id"]) -> Tab; browser.new_tab(url) -> Tab;
+    tab never changes, so later scripts use browser.tab(tab_id). Targets: ref e12, CSS, text=, role=.
+    Reads: tab.snapshot(target=None, max_depth=None, text=False, compact=False) -> str; use compact=True for display
+    (e12 button "Save"); omit compact to parse [ref=...]; text() -> str; forms() -> list[dict]; info() -> dict;
+    find(query: a description) -> list[dict]; query(selector: CSS, fields=None, limit=None: 50) -> list[dict].
     Actions -> dict; r['snapshot'] holds what changed, with refs (the new page after navigating):
     click(target, expect=None); double_click; hover; drag(source, destination); fill(target, value) replaces;
     type(target, text) appends; check(target, True); select_option(target, value, by_text=False);
     press(key, target=None: use focus, repeat=1); navigate(url). No snapshot: fill_form({target: value});
-    select_text(target); scroll('down', 500, target=None); back(); close();
-    handle_dialogs(accept=True) before a confirm to accept (else dismissed).
-    wait_for(text= | text_gone= | target= | url=, timeout=10000) -> dict; raises TimedOut.
+    select_text(target); scroll('down', 500, target=None); back(); close(); handle_dialogs(accept=True) before
+    a confirm to accept (else dismissed). wait_for(text= | text_gone= | target= | url=, timeout=10000) -> dict; raises TimedOut.
     Example: tab.fill('e12', 'Ada'); r = tab.click('e15'); result = r['snapshot'].
     A script that prints nothing and sets no result returns its last action's snapshot.
-    See help(tab.query). Max 100 calls. A failed read or wait raises
-    KitsuneError (catchable); other failures stop the script: follow the hint, do not replay.
+    See help(tab.query). Max 100 calls. Read/wait errors raise catchable KitsuneError; others stop: follow hint, do not replay.
     """
     from .script_runner import run_python
     async def approve(tool):

@@ -1546,6 +1546,22 @@ class ScriptRunnerTests(unittest.IsolatedAsyncioTestCase):
         short = await script_runner.run_python("start, urls = 0, ['/p']\n" + loop, Client(), timeout=3, tab_id=7)
         self.assertEqual((short["ok"], short["operations"]), (True, []))
 
+    async def test_skill_look_example_uses_compact_display_and_documents_default_ref_parsing(self):
+        # #854: display-only compact=True example with explicit default-format guidance for [ref=...].
+        skill = ROOT.joinpath("src/kitsune/skill/SKILL.md").read_text(encoding="utf-8")
+        section = skill.split("\n## Look, act, verify\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("omit `compact`", section)
+        self.assertIn("[ref=...]", section)
+        look = section.split("```python\n", 1)[1].split("```", 1)[0]
+        source = '- main "" [ref=e0]\n  - button "Save" [ref=e12]'
+        client = Client({"/api/snapshot": {"snapshot": source}})
+        display = await script_runner.run_python(look, client, tab_id=7)
+        self.assertTrue(display["ok"], display)
+        self.assertEqual(display["result"], 'e0 main ""\n  e12 button "Save"')
+        default = await script_runner.run_python('result = tab.snapshot("main")', client, tab_id=7)
+        self.assertTrue(default["ok"], default)
+        self.assertEqual(default["result"], source)
+
     async def test_the_documented_batch_loop_ends_before_a_limit_and_the_next_script_goes_on_from_it(self):
         # #782: the loop of docs/python-api.md, run as it is written there. It stops itself, so the
         # script ends ok with its rows and where the next script goes on; no call is refused.

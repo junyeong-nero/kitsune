@@ -73,10 +73,9 @@ class RealBrowserSkillTests(harness.RealBrowserTestCase):
             tab_id = json.loads(opened.content[0].text)["result"]
             self.addCleanup(self.call, "/api/close-tab", {"tabId": tab_id})
 
-            look = skill_block("Look, act, verify").replace('result = tab.snapshot("main")',
-                                                             f'tab = browser.tab({tab_id})\nresult = tab.snapshot("main")')
+            look = f"tab = browser.tab({tab_id})\n" + skill_block("Look, act, verify")
             snapshot = json.loads((await self.script(session, look)).content[0].text)["result"]
-            refs = {name: re.search(rf'{role} "{name}".*?\[ref=(e\d+)\]', snapshot)[1]
+            refs = {name: re.search(rf'(e\d+) {role} "{name}"', snapshot)[1]
                     for role, name in (("textbox", "Name"), ("textbox", "Email"), ("button", "Place order"))}
 
             # The skill's grouped script, on the refs the look returned, then its wait.

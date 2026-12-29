@@ -37,10 +37,10 @@ for i in range(start, len(urls)):  # start = 0; resume at the last printed index
 
 ## Look, act, verify
 
-**Look.** Inspect before choosing a target you don't know yet:
+**Look.** Inspect unknown targets; omit `compact` to parse `[ref=...]`:
 
 ```python
-result = tab.snapshot("main")  # text=True adds text; compact=True shows e12 button "Save" instead of [ref=e12]
+result = tab.snapshot("main", compact=True)  # display-only: e12 button "Save"; text=True adds text
 ```
 
 `tab.find("login button")` ranks elements by a description. `tab.query(css, fields=[...], limit=...)`
