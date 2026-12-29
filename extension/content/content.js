@@ -459,18 +459,19 @@
     return !!el && isRendered(el) && !hiddenByAttribute(el) && !el.closest?.('[aria-hidden="true"]');
   }
 
-  function queryDiagnosticSelector(css, scopes, roleEngine) {
-    if (!css || valueSelectorBlocked(css)) return [];
-    const run = expr => {
-      if (!roleEngine) return Array.from(document.querySelectorAll(expr));
-      if (!scopes) return deepQuerySelectorAll(expr);
-      const out = new Set();
-      for (const scope of scopes) {
-        for (const el of queryTreeSelectorAll(expr, scope)) out.add(el);
-      }
-      return [...out];
+  function diagnosticQuery(scopes, roleEngine) {
+    // Cache only the search roots, only for the synchronous lifetime of this hint.
+    let roots;
+    return css => {
+      if (!css || valueSelectorBlocked(css)) return [];
+      try {
+        if (!roleEngine) return Array.from(document.querySelectorAll(css));
+        roots ??= scopes ? scopes.flatMap(scope => [scope, ...shadowRootsIn(scope)])
+          : searchedDocuments({ includeShadow: true });
+        const matches = queryRoots(css, roots);
+        return scopes ? [...new Set(matches)] : matches;
+      } catch { return null; }
     };
-    try { return run(css); } catch { return null; }
   }
 
   // Split a single CSS selector into compounds with exact offsets, skipping quotes, [...] and (...).
@@ -578,6 +579,7 @@
     const compounds = cssCompounds(css);
     if (!compounds.length) return null;
 
+    const queryAlternative = diagnosticQuery(scopes, roleEngine);
     let checked = 0;
     for (let idx = compounds.length - 1; idx >= 0 && checked < HINT_CANDIDATE_CAP; idx--) {
       const compound = compounds[idx];
@@ -592,7 +594,7 @@
 
       // Explicit [role=...] candidate, preserving scope and constraints.
       const explicitCss = `${before}[role=${role}]${after}`;
-      const explicitQuery = queryDiagnosticSelector(explicitCss, scopes, roleEngine) ?? [];
+      const explicitQuery = queryAlternative(explicitCss) ?? [];
       if (explicitQuery.length > HINT_ELEMENT_CAP) return null;
       checked++;
       const visibleExplicit = explicitQuery.filter(el =>
@@ -626,7 +628,7 @@
         if (nativeTag === role) continue;
         if (nativeTag === 'a[href]' && /\[\s*href\b/i.test(compound.rest)) continue;
         const rewrittenCss = `${before}${nativeTag}${after}`;
-        const matches = queryDiagnosticSelector(rewrittenCss, scopes, roleEngine);
+        const matches = queryAlternative(rewrittenCss);
         checked++;
         if (!matches || !matches.length) continue;
         if (matches.length > HINT_ELEMENT_CAP) return null;
@@ -695,8 +697,8 @@
     const scopes = scopePrefix ? resolveDiagnosticScopes(scopePrefix) : null;
     if (scopePrefix && (!scopes || !scopes.length || scopes.length > HINT_CANDIDATE_CAP)) return null;
 
-    const candidates = queryDiagnosticSelector(BUTTON_CANDIDATE_SELECTOR, scopes, true)
-      ?? queryDiagnosticSelector(BUTTON_CANDIDATE_SELECTOR_EXACT, scopes, true) ?? [];
+    const query = diagnosticQuery(scopes, true);
+    const candidates = query(BUTTON_CANDIDATE_SELECTOR) ?? query(BUTTON_CANDIDATE_SELECTOR_EXACT) ?? [];
     if (!candidates.length || candidates.length > HINT_ELEMENT_CAP) return null;
 
     const wantedLower = literal.toLowerCase();
@@ -1791,12 +1793,10 @@
         watch.last = Date.now();
         noteSettleRecords(watch, records);
       });
-      for (const doc of searchedDocuments()) {
-        for (const root of [doc, ...shadowRootsIn(doc)]) {
-          try {
-            watch.observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
-          } catch {}
-        }
+      for (const root of searchedDocuments({ includeShadow: true })) {
+        try {
+          watch.observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
+        } catch {}
       }
     }
     settleWatch = watch;
@@ -4652,15 +4652,23 @@
   }
 
   // The top document, then each same-origin frame document after the document holding it.
-  function searchedDocuments(doc = document, docs = []) {
-    docs.push(doc);
-    let frames = [];
-    try { frames = queryTreeSelectorAll('iframe, frame', doc); } catch {}
-    for (const frame of frames) {
-      const inner = frameDocument(frame);
-      if (inner) searchedDocuments(inner, docs);
+  // Retain each document's shadow roots when the caller also searches them: frame discovery
+  // already walks every element to find them. Preserve document → shadows → child frames order.
+  function searchedDocuments({ includeShadow = false } = {}) {
+    const result = [];
+    function visit(doc) {
+      result.push(doc);
+      const shadows = shadowRootsIn(doc);
+      if (includeShadow) result.push(...shadows);
+      let frames;
+      try { frames = queryRoots('iframe, frame', [doc, ...shadows]); } catch { return; }
+      for (const frame of frames) {
+        const inner = frameDocument(frame);
+        if (inner) visit(inner);
+      }
     }
-    return docs;
+    visit(document);
+    return result;
   }
 
   // Where a frame's viewport starts in its parent's viewport: inside its border and padding.
@@ -4794,12 +4802,16 @@
   }
 
   // CSS matches within one tree; query each document and its shadow roots separately.
+  function queryRoots(selector, roots) {
+    return roots.flatMap(root => Array.from(root.querySelectorAll(selector)));
+  }
+
   function queryTreeSelectorAll(selector, scope) {
-    return [scope, ...shadowRootsIn(scope)].flatMap(root => Array.from(root.querySelectorAll(selector)));
+    return queryRoots(selector, [scope, ...shadowRootsIn(scope)]);
   }
 
   function deepQuerySelectorAll(selector) {
-    return searchedDocuments().flatMap(doc => queryTreeSelectorAll(selector, doc));
+    return queryRoots(selector, searchedDocuments({ includeShadow: true }));
   }
 
   function deepQuerySelector(selector) {
@@ -4807,15 +4819,10 @@
     // the top document already has the first match.
     const match = document.querySelector(selector);
     if (match) return match;
-    for (const doc of searchedDocuments()) {
-      if (doc !== document) {
-        const inner = doc.querySelector(selector);
-        if (inner) return inner;
-      }
-      for (const root of shadowRootsIn(doc)) {
-        const inner = root.querySelector(selector);
-        if (inner) return inner;
-      }
+    for (const root of searchedDocuments({ includeShadow: true })) {
+      if (root === document) continue;
+      const inner = root.querySelector(selector);
+      if (inner) return inner;
     }
     return null;
   }
@@ -7464,7 +7471,7 @@
   function fieldsByLabelText(key) {
     const text = key.toLowerCase();
     const fields = new Set();
-    for (const root of searchedDocuments().flatMap(doc => [doc, ...shadowRootsIn(doc)])) {
+    for (const root of searchedDocuments({ includeShadow: true })) {
       const labeled = [];
       for (const lbl of root.querySelectorAll('label')) {
         if (!(lbl.innerText || '').trim().toLowerCase().includes(text)) continue;

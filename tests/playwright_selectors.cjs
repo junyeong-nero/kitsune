@@ -1285,6 +1285,34 @@ async function testEquivalentMatchesAreOneTarget() {
   assert.deepEqual([schedule.tag, schedule.text], ['a', 'View Student Schedule'], JSON.stringify(schedule));
 }
 
+async function testDiagnosticRootScans() {
+  const host = h('div', {}), nested = h('div', {});
+  const outer = new ShadowRoot(host, [nested]);
+  const body = h('body', {}, host);
+  const send = load({ body, html: h('html', {}, body) });
+  let scans = 0;
+  const query = outer.querySelectorAll.bind(outer);
+  outer.querySelectorAll = selector => {
+    if (selector === '*') scans++;
+    return query(selector);
+  };
+  // One scan for the missing selector and one for all suggested alternatives, not one per tag.
+  const miss = await send({ action: 'getSnapshot', selector: 'button[aria-label="Added"]' });
+  assert.equal(miss.code, 'not_found');
+  assert.equal(scans, 2);
+
+  // Attaching a closed root between messages must invalidate the earlier negative result.
+  const button = h('div', { role: 'button', 'aria-label': 'Added' });
+  new ShadowRoot(nested, [button], 'closed');
+  const next = await send({ action: 'getSnapshot', selector: 'button[aria-label="Added"]' });
+  assert.match(next.hint, /\[role=button\]/);
+  scans = 0;
+  const found = await send({ action: 'waitForElement', selector: '[role=button]', timeout: 0 });
+  assert.equal(found.found, true);
+  assert.equal(scans, 1);
+  assert.deepEqual(clicks([button]), [0]);
+}
+
 // #840: implicit snapshot roles and role/tag collisions on CSS misses, even when the tag exists elsewhere.
 async function testImplicitRolesAndRoleTagCollisionHints() {
   const head = h('head', {}, h('link', { rel: 'stylesheet', href: '/app.css' }));
@@ -1542,6 +1570,7 @@ async function testTextMissIconButtonNameHint() {
   await testXPathGuardCoversShadowRootsAndFrames();
   await testScriptTextNeverMatchesAndShadowTextDoes();
   await testEquivalentMatchesAreOneTarget();
+  await testDiagnosticRootScans();
   await testImplicitRolesAndRoleTagCollisionHints();
   await testTextMissIconButtonNameHint();
   console.log('Playwright selector checks passed');
