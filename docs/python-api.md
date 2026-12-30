@@ -489,7 +489,7 @@ first). `click` and `hover` treat duplicate links pointing to the same URL—or 
 | `handle_dialogs(accept=True, prompt_text=None)` | Set policy for upcoming alert/confirm/prompt dialogs |
 | `select_text(target)` | Select the text inside one small rendered element, e.g. `tab.select_text('article p:nth-of-type(2)')`. Unlike `highlight`, this sets the page selection. No clipboard access, text or snapshot in the reply. [Limits](api-reference.md#post-apiselect-text) |
 | `focus(target)`, `blur(target=None)` | Move or clear focus |
-| `drag(source, destination, from_offset=None, to_offset=None)` | HTML5 drag (or pointer events); `(dx, dy)` offsets support canvas drags ([details](api-reference.md#post-apidrag)) |
+| `drag(source, destination, from_offset=None, to_offset=None)` | HTML5 drag (or pointer events); `(dx, dy)` offsets are relative to each element’s top-left corner ([details](api-reference.md#post-apidrag)). For sortable lists and grids, verify the resulting order: a center drop can insert before or after the destination depending on the layout and handler. Use an explicit `to_offset` only when the intended insertion edge is known. |
 | `insert(target, text, html=False, clear=False)` | Insert text/HTML at an editor caret |
 | `upload_files(paths, target=None)`, `drop(target, paths=None, data=None)` | Upload files to an input, or simulate drag-and-drop |
 | `trusted_click(target=None, …, restore_pointer=True, button="left", click_count=1, modifiers=None, hold_ms=0)` | Real OS-level click; moves your mouse cursor ([details](api-reference.md#browser_trusted_clickselector-x0-y0-coordinate_spaceviewport-focusfalse-tab_idnone-firstfalse-restore_pointertrue-buttonleft-click_count1-modifiersnone-hold_ms0)) |
