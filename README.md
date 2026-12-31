@@ -41,8 +41,9 @@ separate Chrome window open for my agent when I already use a Firefox-based brow
 
 **1. Install the browser extension**
 
-[Install the signed `.xpi`](https://junyeong-nero.github.io/kitsune/docs/installation/#1-install-the-browser-extension)
-in Firefox or another [supported Firefox-based browser](https://junyeong-nero.github.io/kitsune/docs/browsers/).
+Download the signed `.xpi` from the [latest GitHub release](https://github.com/junyeong-nero/kitsune/releases/latest)
+([step-by-step install guide](https://junyeong-nero.github.io/kitsune/docs/installation/#1-install-the-browser-extension))
+for Firefox or another [supported Firefox-based browser](https://junyeong-nero.github.io/kitsune/docs/browsers/).
 
 **2. Register the MCP server**
 

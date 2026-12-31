@@ -46,7 +46,7 @@
       <a href="#benchmark">Benchmark</a>
       <a href="https://github.com/junyeong-nero/kitsune">GitHub</a>
     </nav>
-    <a class="btn btn-ink btn-small" href="docs/installation/">Install</a>
+    <a class="btn btn-ink btn-small" href="#install">Install</a>
   </div>
 </header>
 
@@ -61,7 +61,7 @@
           front of you stays yours.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-ink" href="docs/installation/">Install Kitsune</a>
+          <a class="btn btn-ink" href="#install">Install Kitsune</a>
           <a class="text-link" href="https://github.com/junyeong-nero/kitsune">View source on GitHub</a>
         </div>
       </div>
@@ -134,7 +134,7 @@
         <div class="term-bar"><span>claude</span><span>~/desk</span></div>
         <div class="term-body" aria-live="polite">
           <p class="t-user">Compare these three keyboards in background tabs, then add a comparison table to my notes.</p>
-          <p class="t-call" data-line="tabs"><b>browser_tabs</b> action=new <span>3 tabs, opened in the background</span></p>
+          <p class="t-call" data-line="tabs"><b>browser_run_python</b> <span>browser.new_tab() × 3, opened in the background</span></p>
           <p class="t-call" data-line="read"><b>browser_run_python</b> <span>read specs and prices from the 3 tabs</span></p>
           <p class="t-call" data-line="request"><b>browser_tabs</b> action=request <span>tab "Desk setup notes": add the comparison table</span></p>
           <p class="t-note" data-line="wait">Waiting for your answer in the Kitsune popup…</p>
@@ -210,23 +210,26 @@
     <div class="wrap">
       <h2 id="bench-title">Compared with MCP servers and agentic browsers</h2>
       <p class="sec-lead">
-        Across 18 realistic WebArena-Pro tasks on 16 sites (Pi + <code>claude-opus-5-5</code>, 2026-12-16),
-        Kitsune tied for first on pass rate (10/18, 0 timeouts) with the lowest input per attempt: 23% of
-        Chrome DevTools MCP’s and Playwright MCP’s input tokens, 6.5% of <code>mozilla/firefox-mcp</code>’s,
-        95% of Aside’s, and 68% of EgoLite’s. The same run on <code>antigravity-gemini-4-neon</code> showed the
-        same split. Graded by backend state and exact answers.
+        Across 18 realistic WebArena-Pro tasks on 16 sites (Pi + <code>antigravity-gemini-4-neon:high</code>,
+        2026-12-21), Kitsune <code>main (8f8841e)</code> led on pass rate (10/18, 0 timeouts) with the lowest
+        cache-inclusive input per attempt: 4.7×–6.2× less than the other MCP servers (16% of Chrome DevTools
+        MCP’s, 18% of Playwright MCP’s, 21% of <code>mozilla/firefox-mcp</code>’s [8 timeouts], 62% of
+        Aside’s, and 47% of EgoLite’s), with 0/107 policy-compliance flags. Earlier runs on
+        <code>claude-opus-5-5</code> (2026-12-16) and <code>antigravity-gemini-4-neon</code> <code>medium</code>
+        (2026-12-14–15) showed the same input split. Graded by backend state and exact answers.
       </p>
       <a class="chart" href="docs/benchmark/">
-        <img src="https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-pi-opus.svg"
-             width="1200" height="1096" loading="lazy"
-             alt="WebArena-Pro, 18 tasks on 16 sites, Pi + claude-opus-5-5, 2026-12-16. MCP servers: Kitsune 10/18, 222k input tokens and 14.8 tool calls per attempt; Chrome DevTools MCP 10/18, 975k, 42.7; Playwright MCP 10/18, 952k, 37.1; mozilla/firefox-mcp 9/18, 3,417k, 114.6. Agentic browsers: Aside 8/17, 234k, 12.8; EgoLite 9/18, 325k, 14.2.">
+        <img src="https://raw.githubusercontent.com/junyeong-nero/kitsune/main/assets/benchmark-webarena-pro-pi-neon-high.svg"
+             width="1200" height="1118" loading="lazy"
+             alt="WebArena-Pro, 18 tasks on 16 sites, Pi + antigravity-gemini-4-neon:high, 2026-12-21. MCP servers: Kitsune main (8f8841e) 10/18 (0 TO), 415k mean input and 20.4 calls; Chrome DevTools MCP 9/18 (1 TO), 2,582k, 43.2; Playwright MCP 8/18 (2 TO), 2,358k, 54.5; mozilla/firefox-mcp 6/18 (8 TO), 1,965k, 71.8. Agentic browsers: Aside 8/17 (0 TO), 674k, 20.8; EgoLite 9/18 (1 TO), 891k, 20.1.">
       </a>
       <ul class="bench-notes">
-        <li>MCP servers ran isolated headless browsers (fresh profile per attempt): Kitsune <code>0.9.1</code> (<code>851b0d4</code>), Chrome DevTools MCP <code>1.16.0</code>, Playwright MCP <code>0.0.87</code>, and <code>mozilla/firefox-mcp</code> <code>0.11.2</code>. Aside <code>2.26.1213</code> and EgoLite <code>0.6.4.33</code> ran in their own Chromium apps on existing profiles. Pins match the 2026-12-14–15 Neon run.</li>
-        <li>Code-execution tools averaged 12.8–14.8 calls and 222k–325k input per attempt; single-action MCP servers averaged 37.1–114.6 calls and 952k–3,417k input (Neon: 13.9–17.4 calls and 215k–547k, against 33.6–62.1 calls and 1,428k–1,501k). Kitsune passed the same 10 tasks on both models.</li>
-        <li>Timeout cells (EgoLite, Playwright and mozilla, one each) include Pi partial-stream usage up to the 600 s cutoff (lower bound); excluding them gives mozilla 2,942k, Playwright 955k and EgoLite 314k. Aside is 8/17 because a shared <code>localhost</code> cookie blocked sign-in on <code>wap-227</code>.</li>
-        <li><code>wap-057</code> (firefly) and <code>wap-171</code> (nextcloud) were excluded for all arms due to arm64 Rosetta PHP segfaults on the local site host. Input counts include cache and differ from billed cost; grading uses no LLM judge.</li>
-        <li>Full per-task breakdowns, the Neon run (2026-12-14–15), the Claude Code 20-task run (2026-12-04), and earlier runs are on the <a class="text-link" href="docs/benchmark/">benchmark page</a>.</li>
+        <li>MCP servers ran isolated headless browsers (fresh profile per attempt): Kitsune <code>main (8f8841e)</code>, Chrome DevTools MCP <code>1.16.0</code>, Playwright MCP <code>0.0.87</code>, and <code>mozilla/firefox-mcp</code> <code>0.11.2</code>. Aside <code>2.26.1213</code> and EgoLite <code>0.6.5.39</code> ran in their own Chromium apps on existing profiles.</li>
+        <li>Code-first tools averaged 20.1–20.8 calls and 415k–891k cache-inclusive input per attempt (<code>input + cacheWrite + cacheRead</code>, not billed dollar cost); the other MCP servers acted strictly single-action (Playwright MCP made 0 <code>browser_run_code_unsafe</code> calls) and averaged 43.2–71.8 calls and 1,965k–2,582k input. Tool calls are not equivalent units of work across execution modes.</li>
+        <li>Raising thinking from <code>medium</code> to <code>high</code> pushed total timeouts across the matrix from 5 to 12 under the 600 s budget; only Kitsune (10/18, 0 timeouts, 177.0 s median) and Aside (8/17, 0 timeouts) finished without timing out.</li>
+        <li>Timed-out cells (EgoLite 1, Chrome DevTools 1, Playwright 2, <code>mozilla</code> 8) include Pi partial-stream usage up to the 600 s cutoff as a lower bound; excluding them gives EgoLite 831k (17), Chrome DevTools 2,401k (17), Playwright 2,083k (16), and <code>mozilla</code> 800k (10). Aside ran 17 tasks because a shared <code>localhost</code> cookie blocked sign-in on <code>wap-227</code>.</li>
+        <li><code>wap-057</code> (firefly) and <code>wap-171</code> (nextcloud) were excluded for all arms due to arm64 Rosetta PHP segfaults on the local site host. Grading uses backend state and exact answers (no LLM judge).</li>
+        <li>Full per-task breakdowns, the Opus run (2026-12-16), the Neon <code>medium</code> run (2026-12-14–15), the Claude Code 20-task run (2026-12-04), and earlier runs are on the <a class="text-link" href="docs/benchmark/">benchmark page</a>.</li>
       </ul>
       <a class="text-link" href="docs/benchmark/">Read the results and methodology</a>
     </div>
@@ -237,7 +240,7 @@
       <div>
         <h2 id="install-title">Install Kitsune</h2>
         <ol class="steps">
-          <li><h3>Install the browser extension</h3><p><a class="text-link" href="docs/installation/#1-install-the-browser-extension">Add Kitsune to Firefox</a> or another <a class="text-link" href="docs/browsers/">supported Firefox-based browser</a> and keep the browser open.</p></li>
+          <li><h3>Install the browser extension</h3><p>Download the <a class="text-link" href="https://github.com/junyeong-nero/kitsune/releases/latest">signed <code>.xpi</code> from GitHub Releases</a> (<a class="text-link" href="docs/installation/#1-install-the-browser-extension">install steps</a>) for Firefox or another <a class="text-link" href="docs/browsers/">supported Firefox-based browser</a> and keep the browser open.</p></li>
           <li><h3>Register the MCP server</h3><p>Run the command in a terminal. Restart the clients you select, or type <code>/reload</code> in Pi.</p></li>
         </ol>
       </div>
