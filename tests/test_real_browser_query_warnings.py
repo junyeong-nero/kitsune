@@ -1,10 +1,11 @@
-"""#633: tab.query names a field no row has, and gives truncation advice only for a limit it chose.
+"""#633, #829, #851, #852: query warnings, dense form reads, rerender folder snapshots, and recovery probes.
 
 Opt-in through KITSUNE_E2E_BROWSER; uses only the isolated real_browser_harness profile.
 """
 from http.server import BaseHTTPRequestHandler
 import json
 import os
+import re
 from statistics import median
 from time import perf_counter
 from unittest.mock import patch
@@ -30,9 +31,50 @@ DENSE = ('<!doctype html><meta charset="utf-8"><title>Invoice</title>'
          + '<input name="f69" value=""></section>')
 
 
+# #851: rerendering folder view with surrounding chrome and a redacted share pin.
+FOLDER = (
+    '<!doctype html><meta charset="utf-8"><title>MyDrive</title><nav id="chrome">'
+    + ''.join(f'<a href="/drive/s{i}">Drive section {i}</a><button type="button">Pin {i}</button>' for i in range(24))
+    + '<input type="password" id="share-pin" value="folder-pin-secret"></nav>'
+    '<main><button id="open-inbox" type="button">Inbox</button><button id="open-archive" type="button">Archive</button>'
+    '<section id="folder-panel"><h2 id="folder-heading">Inbox</h2><ul id="folder-list"></ul></section></main>'
+    '<script>const s={inbox:["alpha.pdf","beta.csv","trash.tmp","notes.md"],archive:["keep.txt"],cur:"inbox",writes:[],renders:0};'
+    'function render(){s.renders++;document.getElementById("folder-heading").textContent=s.cur==="inbox"?"Inbox":"Archive";'
+    'document.getElementById("folder-list").replaceChildren(...s[s.cur].map(f=>{const li=document.createElement("li"),'
+    'a=document.createElement("a");a.href="#file-"+f;a.textContent=f;li.append(a);if(s.cur==="inbox"){'
+    'for(const [act,lbl] of [["move","Move"],["delete","Delete"]]){const b=document.createElement("button");'
+    'b.type="button";b.textContent=lbl+" "+f;b.onclick=()=>{s.inbox=s.inbox.filter(x=>x!==f);'
+    'if(act==="move")s.archive.push(f);s.writes.push(act+":"+f);render();};li.append(" ",b);}}return li;}));'
+    'document.body.dataset.state=JSON.stringify({inbox:s.inbox,archive:s.archive,writes:s.writes,renders:s.renders});}'
+    'document.getElementById("open-inbox").onclick=()=>{s.cur="inbox";render();};'
+    'document.getElementById("open-archive").onclick=()=>{s.cur="archive";render();};render();</script>'
+)
+
+# #852: hidden duplicates, changing child rows, strict visible duplicates, and absent controls.
+RECOVERY = (
+    '<!doctype html><meta charset="utf-8"><title>Sales Order</title><nav id="desk-nav">'
+    + ''.join(f'<a href="/erp/m{i}">Module {i}</a><button type="button">Quick {i}</button>' for i in range(20)) + '</nav>'
+    + ''.join('<section hidden><input name="customer" value="inactive"><input name="qty" value="99">'
+              '<input name="item_0" value="inactive-row"><input type="password" name="api_secret" value="erp-secret">'
+              '<button type="button" aria-label="Add Row"><svg></svg></button></section>' for _ in range(6))
+    + '<section id="active-panel"><input name="customer" value="Acme"><input name="qty" value="3">'
+    '<input type="password" name="api_secret" value="erp-secret"><aside id="totals">Total 3</aside>'
+    '<button id="add-row" type="button" aria-label="Add Row"><svg></svg></button>'
+    '<button class="row-act" type="button">Apply</button><button class="row-act" type="button">Apply</button>'
+    '<table><tbody id="line-rows"><tr><td><input name="item_0" value="SKU-1"></td></tr>'
+    '<tr><td><input name="item_1" value="SKU-2"></td></tr></tbody></table></section>'
+    '<script>const w={add:0,apply:0},sync=()=>document.body.dataset.writes=JSON.stringify(w);'
+    'document.getElementById("add-row").onclick=()=>{w.add++;document.getElementById("line-rows").innerHTML='
+    '\'<tr><td><input name="item_0" value="SKU-1-rev"></td></tr><tr><td><input name="item_1" value="SKU-2"></td></tr>'
+    '<tr><td><input name="item_2" value="SKU-3"></td></tr>\';sync();};'
+    'for(const b of document.querySelectorAll(".row-act"))b.onclick=()=>{w.apply++;sync();};sync();</script>'
+)
+
+
 class _Site(BaseHTTPRequestHandler):
     def do_GET(self):
-        data = (DENSE if self.path == '/dense' else PAGE).encode()
+        pages = {'/dense': DENSE, '/folder': FOLDER, '/recovery': RECOVERY}
+        data = pages.get(self.path, PAGE).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -160,3 +202,149 @@ class RealBrowserQueryWarningsTests(harness.RealBrowserTestCase):
         self.assertEqual(said, ["Query results were truncated; narrow the selector or increase limit"])
         reply = self.call("/api/query", {"tabId": self.tab.id, "selector": "a", "limit": 1})
         self.assertEqual((reply["count"], reply["total"], reply["truncated"]), (1, 60, True))
+
+    def _body_json(self, attr):
+        return json.loads(self.tab.query('body', fields=[attr], limit=1)[0][attr])
+
+    def test_folder_rerender_scoped_and_delta_reads_match_full_snapshots(self):
+        def ref_of(snap, label):
+            match = re.search(re.escape(label) + r' \[ref=(e\d+)\]', snap)
+            self.assertIsNotNone(match, f'{label} missing from:\n{snap}')
+            return match.group(1)
+
+        def run_workflow(full, check_stale=False):
+            self.tab.navigate(self.site.origin + '/folder')
+            start = perf_counter()
+            first = self.tab.snapshot() if full else self.tab.snapshot('#folder-panel')
+            texts, snapshots = [first], 1
+            stale_delete = ref_of(first, 'button "Delete trash.tmp"')
+            moved = self.tab.click(ref_of(first, 'button "Move alpha.pdf"'))
+            self.assertTrue(moved.get('snapshot_delta'), moved)
+            texts.append(moved['snapshot'])
+            if check_stale:
+                with self.assertRaises(kitsune.KitsuneError) as stale:
+                    self.tab.click(stale_delete)
+                self.assertEqual((stale.exception.code, stale.exception.state.get('reason')),
+                                 ('stale_ref', 'element_removed'))
+                self.assertEqual(self._body_json('data-state')['writes'], ['move:alpha.pdf'])
+            if full:
+                texts.append(self.tab.snapshot())
+                snapshots += 1
+            delete_ref = ref_of(texts[-1], 'button "Delete trash.tmp"')
+            for click_res in (self.tab.click(delete_ref), self.tab.click('#open-archive')):
+                self.assertTrue(click_res.get('snapshot_delta'), click_res)
+                texts.append(click_res['snapshot'])
+            if full:
+                texts.append(self.tab.snapshot())
+                snapshots += 1
+            elapsed_ms, verified = (perf_counter() - start) * 1000, texts[-1]
+            self.assertFalse(any('folder-pin-secret' in text for text in texts))
+            self.assertIn('link "alpha.pdf"', verified)
+            self.assertIn('link "keep.txt"', verified)
+            self.assertNotIn('link "trash.tmp"', verified)
+            return self._body_json('data-state'), snapshots, sum(len(t.encode()) for t in texts), elapsed_ms
+
+        expected = {'inbox': ['beta.csv', 'notes.md'], 'archive': ['keep.txt', 'alpha.pdf'],
+                    'writes': ['move:alpha.pdf', 'delete:trash.tmp'], 'renders': 4}
+        self.assertEqual(run_workflow(False, check_stale=True)[0], expected)
+        samples = {True: [], False: []}
+        for order in ((True, False), (False, True)):
+            states = []
+            for full in order:
+                state, *metrics = run_workflow(full)
+                samples[full].append(metrics)
+                states.append(state)
+            self.assertEqual(states, [expected, expected])
+        (full_reads, full_bytes), (scoped_reads, scoped_bytes) = samples[True][0][:2], samples[False][0][:2]
+        self.assertLess(scoped_reads, full_reads)
+        self.assertLess(scoped_bytes, full_bytes)
+        print(f'#851 folder rerender: full {full_reads} snapshots/{full_bytes} bytes/'
+              f'{median(x[2] for x in samples[True]):.1f} ms vs scoped+delta {scoped_reads} snapshots/'
+              f'{scoped_bytes} bytes/{median(x[2] for x in samples[False]):.1f} ms '
+              f'(writes={len(expected["writes"])}, renders={expected["renders"]})')
+
+    def test_recovery_scoped_css_and_hints_avoid_repeated_probes(self):
+        def run_path(individual):
+            self.tab.navigate(self.site.origin + '/recovery')
+            queries = errors = nbytes = 0
+            start = perf_counter()
+
+            def q(selector, fields=('name', 'value')):
+                nonlocal queries, errors, nbytes
+                queries += 1
+                try:
+                    rows, said = self.query(selector, fields=list(fields), limit=100)
+                except kitsune.KitsuneError as exc:
+                    errors += 1
+                    nbytes += len(str(exc).encode())
+                    raise
+                nbytes += len(json.dumps(rows, separators=(',', ':')).encode())
+                return rows, said
+
+            def fail_click(target, code, retryable):
+                nonlocal errors, nbytes
+                with self.assertRaises(kitsune.KitsuneError) as err:
+                    self.tab.click(target)
+                errors += 1
+                nbytes += len(str(err.exception).encode())
+                self.assertEqual((err.exception.code, err.exception.retryable), (code, retryable))
+                return err.exception
+
+            if individual:
+                for bad in ('button:has-text("Add Row")', 'input[name='):
+                    with self.assertRaises(kitsune.KitsuneError) as err:
+                        q(bad)
+                    self.assertEqual((err.exception.code, err.exception.retryable), ('unsupported_selector', False))
+                unscoped, _ = q('input[name="customer"]')
+                self.assertEqual((len(unscoped), 'inactive' in json.dumps(unscoped)), (7, True))
+                found = {n: (q(f'#active-panel input[name="{n}"]')[0] or [None])[0]
+                         for n in ('customer', 'qty', 'api_secret', 'coupon_code', 'tax_id')}
+                empty, said = q('complementary', fields=('text',))
+                self.assertEqual((empty, any('aside' in m for m in said)), ([], True))
+                summary = q('#active-panel aside', fields=('text',))[0][0]['text']
+                fail_click('text=Add Row', 'not_found', True)
+                self.assertNotIn('role=button', fail_click('text=Apply Discount', 'not_found', True).hint or '')
+                self.assertEqual(fail_click('#active-panel button.row-act', 'ambiguous_target', False).state.get('matches'), 2)
+                self.assertEqual(self._body_json('data-writes'), {'add': 0, 'apply': 0})
+                self.tab.click('#add-row')
+                rows_after = {n: r[0]['value'] for n in ('item_0', 'item_1', 'item_2', 'item_3')
+                              if (r := q(f'#line-rows input[name="{n}"]')[0])}
+            else:
+                panel, _ = q('#active-panel input[name], #active-panel aside', fields=('name', 'value', 'text'))
+                found = {r['name']: r for r in panel if 'name' in r}
+                summary = next(r['text'] for r in panel if r['tag'] == 'aside')
+                hinted = re.search(r'role=button\[name="Add Row"\]', fail_click('text=Add Row', 'not_found', True).hint or '')
+                self.assertIsNotNone(hinted)
+                self.assertEqual(self._body_json('data-writes'), {'add': 0, 'apply': 0})
+                self.tab.click(hinted.group(0))
+                rows_after = {r['name']: r['value'] for r in q('#line-rows input[name]')[0]}
+            elapsed_ms = (perf_counter() - start) * 1000
+            self.assertEqual(self._body_json('data-writes'), {'add': 1, 'apply': 0})
+            result = {'customer': found['customer']['value'], 'qty': found['qty']['value'],
+                      'api_secret_redacted': bool(found['api_secret'].get('redacted')),
+                      'coupon_code': found.get('coupon_code'), 'summary': summary, 'rows_after': rows_after}
+            encoded = json.dumps(result, separators=(',', ':'))
+            self.assertNotIn('erp-secret', encoded)
+            self.assertNotIn('inactive', encoded)
+            return result, queries, errors, nbytes, elapsed_ms
+
+        expected = {'customer': 'Acme', 'qty': '3', 'api_secret_redacted': True, 'coupon_code': None,
+                    'summary': 'Total 3', 'rows_after': {'item_0': 'SKU-1-rev', 'item_1': 'SKU-2', 'item_2': 'SKU-3'}}
+        samples = {True: [], False: []}
+        for order in ((True, False), (False, True)):
+            results = []
+            for individual in order:
+                res, *metrics = run_path(individual)
+                samples[individual].append(metrics)
+                results.append(res)
+            self.assertEqual(results, [expected, expected])
+        full_snap_bytes = len(self.tab.snapshot().encode())
+        (ind_q, ind_err, ind_bytes), (scp_q, scp_err, scp_bytes) = samples[True][0][:3], samples[False][0][:3]
+        self.assertLess(scp_q, ind_q)
+        self.assertLess(scp_err, ind_err)
+        self.assertLess(scp_bytes, ind_bytes)
+        self.assertLess(scp_bytes, full_snap_bytes)
+        print(f'#852 recovery: individual {ind_q} queries/{ind_err} errors/{ind_bytes} bytes/'
+              f'{median(x[3] for x in samples[True]):.1f} ms vs scoped+hint {scp_q} queries/{scp_err} errors/'
+              f'{scp_bytes} bytes/{median(x[3] for x in samples[False]):.1f} ms '
+              f'(useful_fields=6, full_snapshot={full_snap_bytes} bytes)')

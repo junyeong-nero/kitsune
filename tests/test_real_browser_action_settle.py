@@ -194,10 +194,10 @@ class RealBrowserActionSettleTests(harness.RealBrowserTestCase):
         return result, time.monotonic() - started
 
     def test_fill_readback_is_not_a_commit_after_focus_moves_or_the_field_is_replaced(self):
-        for mode, targeted, receives, saved in [('normal', False, 'width', '700'),
+        for mode, targeted, receives, saved in [('normal', False, 'width', '700'), ('normal', True, 'width', '700'),
                                                  ('move', False, 'other', '100'), ('move', True, 'width', '700'),
                                                  ('replace', False, 'BODY', '100'), ('replace', True, 'width', '700'),
-                                                 ('blur', True, 'width', '700')]:
+                                                 ('blur', False, 'width', '700'), ('blur', True, 'width', '700')]:
             with self.subTest(mode=mode, targeted=targeted):
                 url = self.site.origin + '/commit?' + mode
                 tab = self.open_tab(url)
