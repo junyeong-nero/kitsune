@@ -186,6 +186,22 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
                                                      'routes': ['/api/snapshot', '/api/fill', '/api/click']})
         self.run_scenario(run, KITSUNE_COMPACT_OPERATIONS='1')
 
+    def test_compact_display_leaves_default_ref_parsing_intact(self):
+        # #854: display with compact=True; omit it when parsing [ref=...] in scripts.
+        async def run(session, tab_id):
+            reply = await session.call_tool('browser_run_python', {'code': (
+                f't = browser.tab({tab_id})\n'
+                'print(t.snapshot(compact=True))\n'
+                'page = t.snapshot()\n'
+                'save = re.search(r\'button "Save" \\[ref=(e\\d+)\\]\', page).group(1)\n'
+                'result = t.click(save)["snapshot"]')})
+            self.assertFalse(reply.isError, reply)
+            payload = json.loads(reply.content[0].text)
+            self.assertRegex(payload['output'], r'e\d+ button "Save"')
+            self.assertIn('Saved', payload['result'])
+            self.assertIsInstance(payload['operations'], list)
+        self.run_scenario(run, KITSUNE_COMPACT_OPERATIONS='0')
+
     def test_a_script_opens_a_tab_returns_its_screenshot_as_an_image_and_closes_it(self):
         # #698: browser_take_screenshot is not listed and browser_tabs lists the handoff request only.
         async def run(session, tab_id):

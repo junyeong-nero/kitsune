@@ -84,13 +84,30 @@ class _PreviewTrial:
     previous = None
 
     def present(self, tab: kitsune.Tab, image: bytes, *, target: str | None = None,
-                scale: int = 1, force: bool = False) -> bytes | str:
+                scale: int = 1, force: bool = False, unchanged: str = "Preview unchanged") -> bytes | str:
         # The fixture counts document loads per tab, including a reload at the same URL.
         generation = tab.evaluate("() => sessionStorage.generation")
         key = (tab.browser.client.client_id, tab.id, generation, target, scale, sha256(image).digest())
         consecutive = key == self.previous
         self.previous = key
-        return "Preview unchanged" if consecutive and not force else image
+        return unchanged if consecutive and not force else image
+
+
+# #835 & #853: synthetic controls (no site data) for changed captures and unchanged-preview cues.
+PREVIEW_CONTROLS = """<!doctype html><title>Controls</title><style>
+body{background:#eee;margin:16px;font:14px sans-serif}
+#swatch{width:96px;height:40px;background:#fff;border:1px solid #111;margin-bottom:8px}
+button{appearance:none;background:#fff;color:#111;border:1px solid #111;outline:none;padding:4px 8px;user-select:none}
+button::-moz-focus-inner{border:0}</style><h1>Controls</h1><div id=swatch></div>
+<section id=panel aria-label="Actions"><button id=explore type=button>Cycle view</button>
+<button id=noop type=button aria-label="Apply idle">Apply</button>
+<button id=create type=button>Create database</button></section><output id=outcome data-kind=none>none</output><script>
+sessionStorage.generation = Number(sessionStorage.generation || 0) + 1;
+const q = id => document.getElementById(id), colors = ['#d33', '#36c', '#2a6']; let step = 0, tries = 0;
+q('explore').onclick = e => { q('swatch').style.background = colors[step++ % colors.length]; e.currentTarget.blur(); };
+q('noop').onclick = e => { e.currentTarget.setAttribute('aria-label', 'Apply noop ' + (++tries)); e.currentTarget.blur(); };
+q('create').onclick = e => { q('outcome').dataset.kind = 'database'; q('outcome').textContent = 'database'; e.currentTarget.blur(); };
+</script>"""
 
 
 # #805: the test releases the second render so even a slow first read sees the old node.
@@ -113,7 +130,7 @@ window.finishLoading = action => {
 class _Site(BaseHTTPRequestHandler):
     def do_GET(self):
         pages = {"/deals": DEALS, "/deals/48": DEAL, "/listing": LISTING, "/shadow": SHADOW,
-                 "/preview": PREVIEW, "/toolbar": TOOLBAR}
+                 "/preview": PREVIEW, "/controls": PREVIEW_CONTROLS, "/toolbar": TOOLBAR}
         data = (DONE if self.path.startswith("/done") else pages.get(self.path, PAGE)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -253,6 +270,94 @@ class RealBrowserPythonApiTests(harness.RealBrowserTestCase):
         self.assertEqual(shot["scale"], 2)
         self.assertEqual(scaled, original)
         self.assertIs(trial.present(tab, scaled, target="#copy", scale=2), scaled)
+
+    def test_preview_scoped_dom_and_unchanged_cue_controls(self):
+        # #853 & #835: scripted synthetic controls (not claims of real agent behavior) counting
+        # calls, captures, images sent, and base64/UTF-8 payload bytes (no token estimates).
+        from kitsune.server import UNCHANGED_PREVIEW_HINT
+
+        tab = self.tab
+        cue = "Preview unchanged; inspect tab.snapshot('#panel') or pass omit_unchanged=False."
+        size = lambda item: len(base64.b64encode(item)) if isinstance(item, bytes) else len(item.encode())
+
+        def run(mode: str):
+            tab.navigate("/controls")
+            trial = _PreviewTrial()
+            stats = {"calls": 0, "captures": 0, "images_sent": 0, "payload": 0}
+            raw, sent = [], []
+
+            def click(target: str):
+                self.assertTrue(tab.click(target)["ok"])
+                stats["calls"] += 1
+
+            def capture(opt_in: bool = False):
+                image = tab.screenshot(preview=True)
+                self.assertTrue(image.startswith(b"\x89PNG"))
+                feedback = UNCHANGED_PREVIEW_HINT if mode == 'continued_noop' else cue
+                shown = trial.present(tab, image, unchanged=feedback) if opt_in else image
+                stats["calls"] += 1
+                stats["captures"] += 1
+                stats["images_sent"] += isinstance(shown, bytes)
+                stats["payload"] += size(shown)
+                raw.append(image)
+                sent.append(shown)
+                return shown
+
+            def read_and_create(expected_noop: str | None = None):
+                snap = tab.snapshot("#panel")
+                stats["calls"] += 1
+                stats["payload"] += size(snap)
+                if expected_noop:
+                    self.assertIn(f'button "{expected_noop}"', snap)  # equal pixels != DOM
+                click(re.search(r'button "Create database" \[ref=(e\d+)\]', snap).group(1))
+
+            if mode == "changed_captures":
+                capture(True)
+                for target in ("#explore", "#explore", "#create"):
+                    click(target)
+                    capture(True)
+                self.assertEqual(len({sha256(img).digest() for img in raw}), 4)
+                self.assertTrue(all(isinstance(item, bytes) for item in sent))
+            elif mode == "scoped_dom":
+                read_and_create()
+            elif mode == "continued_noop":
+                capture(True)
+                for _ in range(2):
+                    click("#noop")
+                    self.assertEqual(capture(True), UNCHANGED_PREVIEW_HINT)
+                self.assertEqual(len({sha256(img).digest() for img in raw}), 1)
+                read_and_create("Apply noop 2")
+            else:
+                self.assertIsInstance(capture(True), bytes)
+                click("#noop")
+                self.assertEqual(capture(True), cue)
+                self.assertEqual(raw[0], raw[1])
+                read_and_create("Apply noop 1")
+
+            self.assertEqual(tab.evaluate("el => [el.dataset.kind, el.textContent]", "#outcome"),
+                             ["database", "database"])  # independent DOM outcome check
+            print(f"#853/#835 {mode}: {stats}")
+            return stats, trial, raw[0] if raw else None
+
+        changed, _, _ = run("changed_captures")
+        scoped, _, _ = run("scoped_dom")
+        self.assertEqual(scoped["captures"], 0)
+        self.assertLess(scoped["calls"], changed["calls"])
+        self.assertLess(scoped["payload"], changed["payload"])
+        continued, _, _ = run("continued_noop")
+        cued, trial, initial = run("cued_noop")
+        self.assertEqual(cued['images_sent'], continued['images_sent'])
+        for metric in ("captures", "calls", "payload"):
+            self.assertLess(cued[metric], continued[metric])
+
+        after = tab.screenshot(preview=True)
+        self.assertNotEqual(after, initial)  # changing pixels after commit
+        self.assertIs(trial.present(tab, after, unchanged=cue), after)
+        repeat = tab.screenshot(preview=True)
+        self.assertEqual((repeat, trial.present(tab, repeat, unchanged=cue)), (after, cue))
+        forced = tab.screenshot(preview=True, omit_unchanged=False)
+        self.assertTrue(forced == after and forced.startswith(b"\x89PNG"))
+        self.assertIs(trial.present(tab, forced, force=True, unchanged=cue), forced)
 
     def test_toolbar_wait_before_snapshot_vs_explicit_reselection(self):
         # #805: both paths cross the same render barrier. Time from first read/wait through
