@@ -123,3 +123,10 @@ More:
 [FAQ](https://junyeong-nero.github.io/kitsune/docs/faq/) ·
 [Benchmarks](https://github.com/junyeong-nero/kitsune-benchmark) ·
 [API reference](https://junyeong-nero.github.io/kitsune/docs/api-reference/)
+
+## Help test the Blood port
+
+[Kitsune Blood](https://github.com/junyeong-nero/kitsune-blood) is an experiment in porting Kitsune’s
+MCP server and browser bridge to [Blood](https://github.com/anomalyco/blood). The read-only prototype
+can list tabs and take page snapshots. Interested in helping? Try it on your browser, report differences
+from the Python version, or send a pull request.
