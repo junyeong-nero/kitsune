@@ -205,7 +205,8 @@ class RealBrowserDownloadTests(harness.RealBrowserTestCase):
                 saved = await python("r = tab.click('#export')\nprint(r['downloads'][0]['filename'])\n"
                                      "tab.click('#rename')")
                 self.assertRegex(saved["output"], r"^export(\(\d+\))?\.csv\n$")
-                self.assertEqual([entry["route"] for entry in saved["operations"]], ["/api/click", "/api/click"])
+                self.assertEqual((saved["operations"]["status"], saved["operations"]["routes"]),
+                                 ("ok", ["/api/click", "/api/click"]))
                 self.assertEqual(len(saved["downloads"]), 1, saved)
                 self.assertEqual(saved["downloads"][0]["operation"], 0)
                 self.assert_download({"downloads": [{k: v for k, v in saved["downloads"][0].items()

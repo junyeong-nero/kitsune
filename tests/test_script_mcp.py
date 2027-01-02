@@ -69,11 +69,14 @@ print(json.dumps(asyncio.run(main())))
 
 
 class ScriptMcpTests(unittest.TestCase):
-    def probe(self, enabled, *, compact=False):
-        """enabled None leaves KITSUNE_SCRIPTING unset."""
+    def probe(self, enabled, *, compact=None):
+        """enabled None leaves KITSUNE_SCRIPTING unset; compact None leaves KITSUNE_COMPACT_OPERATIONS unset."""
         # #743: KITSUNE_HELPERS=0, so results do not depend on the developer's ~/.kitsune/helpers.
-        env = {**{key: value for key, value in os.environ.items() if key != "KITSUNE_SCRIPTING"}, "KITSUNE_HELPERS": "0"}
-        env['KITSUNE_COMPACT_OPERATIONS'] = '1' if compact else '0'
+        env = {**{key: value for key, value in os.environ.items()
+                  if key not in ("KITSUNE_SCRIPTING", "KITSUNE_COMPACT_OPERATIONS")},
+               "KITSUNE_HELPERS": "0"}
+        if compact is not None:
+            env["KITSUNE_COMPACT_OPERATIONS"] = ("1" if compact else "0") if isinstance(compact, bool) else compact
         if enabled is not None:
             env["KITSUNE_SCRIPTING"] = "1" if enabled else "0"
         reply = subprocess.run([sys.executable, "-c", PROBE], env=env, capture_output=True, text=True, timeout=30)
@@ -298,18 +301,45 @@ class ScriptMcpTests(unittest.TestCase):
         self.assertEqual(result["example"], "tab.fill('e12', 'Ada'); r = tab.click('e15'); result = r['snapshot']")
         self.assertTrue(result["example_result"]["ok"], result["example_result"])
         self.assertEqual(result["example_result"]["result"], '- text "Saved Ada"')
-        self.assertEqual([entry["route"] for entry in result["example_result"]["operations"]],
-                         ["/api/fill", "/api/click"])
+        self.assertEqual(result["example_result"]["operations"],
+                         {"status": "ok", "tab_id": 7, "routes": ["/api/fill", "/api/click"]})
         description = " ".join(result["description"].split())
         for guidance in ("r['snapshot'] holds what changed, with refs", "the new page after navigating",
                          "prints nothing and sets no result returns its last action's snapshot"):
             self.assertIn(guidance, description)
 
-    def test_compact_trace_is_opt_in_and_keeps_route_order(self):
-        result = self.probe(True, compact=True)
-        self.assertEqual(result['example_result']['operations'], {
-            'status': 'ok', 'tab_id': 7, 'routes': ['/api/fill', '/api/click']})
-        self.assertIsInstance(result['failed']['operations'], list)
+    def test_compact_trace_is_default_and_zero_opts_out(self):
+        # #862: compact operations are on by default (unset/empty/1); KITSUNE_COMPACT_OPERATIONS=0 opts out.
+        expected_compact = {'status': 'ok', 'tab_id': 7, 'routes': ['/api/fill', '/api/click']}
+        for compact in (None, '', True):
+            with self.subTest(compact=compact):
+                result = self.probe(True, compact=compact)
+                self.assertEqual(result['example_result']['operations'], expected_compact)
+                self.assertIsInstance(result['failed']['operations'], list)
+        opted_out = self.probe(True, compact=False)
+        self.assertEqual(opted_out['example_result']['operations'], [
+            {'route': '/api/fill', 'status': 'ok', 'tab_id': 7},
+            {'route': '/api/click', 'status': 'ok', 'tab_id': 7}])
+        self.assertIsInstance(opted_out['failed']['operations'], list)
+
+    def test_compact_operations_env_parsing_and_startup_validation(self):
+        from kitsune import server
+
+        for value in (None, "", "   ", "1", " 1 "):
+            with self.subTest(enabled=value):
+                self.assertTrue(server._compact_operations(value))
+        for value in ("0", " 0 "):
+            with self.subTest(disabled=value):
+                self.assertFalse(server._compact_operations(value))
+        for value in ("true", "false", "yes", "2"):
+            with self.subTest(invalid=value):
+                with self.assertRaisesRegex(ValueError, "KITSUNE_COMPACT_OPERATIONS must be 0 or 1"):
+                    server._compact_operations(value)
+                env = {**os.environ, "KITSUNE_COMPACT_OPERATIONS": value}
+                reply = subprocess.run([sys.executable, "-c", "import kitsune.server"], env=env,
+                                       capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(reply.returncode, 0)
+                self.assertIn("KITSUNE_COMPACT_OPERATIONS must be 0 or 1", reply.stderr)
 
     def test_compact_trace_preserves_special_entries_and_recovery(self):
         from kitsune.server import _compact_success_trace

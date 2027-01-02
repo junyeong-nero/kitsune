@@ -707,7 +707,20 @@ def _omit_unchanged_previews(value: str | None) -> bool:
 
 
 OMIT_UNCHANGED_PREVIEWS = _omit_unchanged_previews(os.environ.get("KITSUNE_OMIT_UNCHANGED_PREVIEWS"))
-COMPACT_OPERATIONS = os.environ.get("KITSUNE_COMPACT_OPERATIONS") == "1"
+
+
+def _compact_operations(value: str | None) -> bool:
+    """Compact ordinary successful same-tab browser_run_python traces (#848, #862).
+
+    On by default (1); set KITSUNE_COMPACT_OPERATIONS=0 to restore per-operation records.
+    """
+    normalized = (value or "1").strip() or "1"
+    if normalized not in {"0", "1"}:
+        raise ValueError(f"KITSUNE_COMPACT_OPERATIONS must be 0 or 1, not {value!r}")
+    return normalized == "1"
+
+
+COMPACT_OPERATIONS = _compact_operations(os.environ.get("KITSUNE_COMPACT_OPERATIONS"))
 
 # Code-first surface: composition, which returns images too, plus the handoff request and direct recovery.
 # See docs/tools.md.
