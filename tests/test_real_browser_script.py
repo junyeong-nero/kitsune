@@ -336,7 +336,7 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertEqual(only_actions["output"], "")
             changed = only_actions["result"]
             self.assertEqual(set(changed), {"last_action", "snapshot", "snapshot_delta"})
-            self.assertEqual(changed["last_action"], only_actions["operations"][-1]["route"])
+            self.assertEqual(changed["last_action"], only_actions["operations"]["routes"][-1])
             self.assertEqual(changed["last_action"], "/api/click")
             self.assertIs(changed["snapshot_delta"], True)
             self.assertIn('text "Saved Grace"', changed["snapshot"])
@@ -368,7 +368,8 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertIn("name=Bo", submitted["result"]["navigated"]["url"])
             self.assertIn("Thanks", submitted["result"]["snapshot"])
             self.assertNotIn("snapshot_delta", submitted["result"])
-            self.assertEqual([entry["route"] for entry in submitted["operations"]], ["/api/fill", "/api/submit-form"])
+            self.assertEqual(submitted["operations"],
+                             {"status": "ok", "tab_id": tab_id, "routes": ["/api/fill", "/api/submit-form"]})
             done = await python("tab.wait_for(title='Done'); result = tab.info()['url']")
             self.assertIn("name=Bo", done["result"])
         self.run_scenario(run)
@@ -527,7 +528,8 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
 
             selected = await python(f"tab.navigate({long_site.origin!r})\n"
                                     "tab.fill('#draft', 'keep this draft')\nresult = tab.text()")
-            self.assertEqual([entry["status"] for entry in selected["operations"]], ["ok", "ok", "ok"])
+            self.assertEqual(selected["operations"],
+                             {"status": "ok", "tab_id": tab_id, "routes": ["/api/navigate", "/api/fill", "/api/page-text"]})
             self.assertTrue(selected["result"].startswith("배송과 반품 정책 안내 항목 0 참고 자료입니다. "), selected["result"][:80])
             # #630: a script reads the page whole, past the direct tool's 20,000 characters; only the
             # output limit cuts what is shown.
@@ -536,7 +538,8 @@ class RealBrowserScriptTests(harness.RealBrowserTestCase):
             self.assertIn(selected["result"][:5000], printed["output"], "print and result show the same start")
             snapshot = await python("print(tab.snapshot())\ntab.fill('#draft', 'after the read')")
             self.assertRegex(snapshot["output"], r"\[ref=e\d+\]")
-            self.assertEqual([entry["status"] for entry in snapshot["operations"]], ["ok", "ok"])
+            self.assertEqual(snapshot["operations"],
+                             {"status": "ok", "tab_id": tab_id, "routes": ["/api/snapshot", "/api/fill"]})
             wrapped = await python("result = {'scope': 'page', 'evidence': tab.snapshot()}")
             self.assertTrue(wrapped["result"].startswith('{"scope": "page", "evidence": "'), wrapped["result"][:80])
             fields = self.call("/api/forms", {"tabId": tab_id})["fields"]

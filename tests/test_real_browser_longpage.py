@@ -72,7 +72,8 @@ class RealBrowserLongpageTests(harness.RealBrowserTestCase):
                 self.assertIn("not page-wide absence", cut["hint"])
                 # #630: only the output limit cuts what is shown; the script read the page whole.
                 self.assertNotIn("Page text was cut", cut["output"])
-                self.assertEqual([op["status"] for op in cut["operations"]], ["ok", "ok"])
+                self.assertEqual(cut["operations"],
+                                 {"status": "ok", "tab_id": tab_id, "routes": ["/api/fill", "/api/page-text"]})
                 self.assertIs((await python(f"result = {EVIDENCE!r} in tab.text()"))["result"], True)
 
                 # Omitted rows must remain visible as a warning, not a page-wide "not found".
@@ -93,7 +94,8 @@ class RealBrowserLongpageTests(harness.RealBrowserTestCase):
                 self.assertIn(EVIDENCE, found["result"]["evidence"])
                 self.assertEqual(found["output"], "")
                 self.assertLess(len(json.dumps(found, ensure_ascii=False).encode()), 6000)
-                self.assertEqual([op["route"] for op in found["operations"]], ["/api/query", "/api/snapshot"])
+                self.assertEqual(found["operations"],
+                                 {"status": "ok", "tab_id": tab_id, "routes": ["/api/query", "/api/snapshot"]})
 
                 # Even with all matching rows returned, text snippets can omit later evidence;
                 # #613: a warning says so.
