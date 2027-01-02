@@ -79,6 +79,12 @@ Only if you want agents to run custom JavaScript in pages (`browser_evaluate`). 
 should use the [signed extension](installation.md#1-install-the-browser-extension), which installs
 once and auto-updates.
 
+Standard release Firefox does not persist unsigned temporary extensions across restarts without
+weakening add-on signature settings. Keeping the signed `.xpi` installed permanently lets Firefox
+fall back to it cleanly on restart while you temporarily swap in the
+[developer build](installation.md#developer-build) via `about:debugging` whenever `browser_evaluate`
+is needed.
+
 ## Which platforms are supported?
 
 macOS, Linux, and [Windows](windows.md). OS-level trusted clicks work on macOS, Windows, and Linux
