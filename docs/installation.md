@@ -212,6 +212,10 @@ Both builds share an add-on ID, so loading the developer build temporarily repla
 until you restart the browser. `browser_status` shows the active build under `extension_build`
 (`signed` or `dev`).
 
+In Firefox, `browser_evaluate` runs in the content script's isolated world rather than the page's
+main world, so `fetch()` calls inside evaluated code should resolve relative URLs to an absolute
+URL (e.g. `new URL('/path', location.href)`).
+
 ### Pinning a version
 
 Pin a specific PyPI release:

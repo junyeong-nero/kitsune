@@ -101,7 +101,7 @@ Kitsune's compact JSON.
 - **Snapshots:** Inline snapshots cap at 12,000 characters (`truncated: true`). Repeated sibling items collapse to `… N more similar items`—snapshot the container ref to expand them, or search them with `browser_find`.
 - **Sliders & keys:** `browser_fill_form` `type: "slider"` supports native and ARIA sliders; `browser_press_key` accepts an optional `repeat` (1–100).
 - **Dialogs:** Without a dialog policy, agent tabs auto-dismiss dialogs while user tabs display them; actions report them in `dialogs`. `browser_handle_dialog` sets how upcoming dialogs are handled (an already-open dialog returns `dialog_open`).
-- **Uploads, JS, console & network:** `browser_file_upload` fills the last-clicked (or only) file input. `browser_evaluate` requires the developer build. Console capture begins on first call. Network requests come from Performance Resource Timing (no headers or bodies).
+- **Uploads, JS, console & network:** `browser_file_upload` fills the last-clicked (or only) file input. `browser_evaluate` requires the developer build and runs in the Firefox content script's isolated world rather than the page's main world—resolve relative URLs for `fetch()` to an absolute URL (e.g. `new URL('/path', location.href)`). Console capture begins on first call. Network requests come from Performance Resource Timing (no headers or bodies).
 - **Screenshots:** PNG or JPEG (`scale` is ignored). Accepts an extra `tab_id` to capture another tab without selecting or showing it.
 - **Unsupported tools:** `browser_emulate_media` and `browser_run_code_unsafe` return `not_supported`.
 - **Relative filenames:** Resolved against `KITSUNE_OUTPUT_DIR`, else the client's first `file://` root, else the server working directory.
